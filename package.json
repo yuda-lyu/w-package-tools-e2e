@@ -1,6 +1,6 @@
 {
   "name": "w-package-tools-e2e",
-  "version": "1.0.61",
+  "version": "1.0.62",
   "dependencies": {
     "dotenv": "^18.0.10",
     "json5": "^2.2.3",
@@ -8,7 +8,7 @@
     "pngjs": "^7.0.0",
     "sharp": "^0.35.5",
     "w-playwright": "^1.0.7",
-    "wsemi": "^1.9.84"
+    "wsemi": "^1.9.85"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.32"
