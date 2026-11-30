@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
+import isPathInside from 'wsemi/src/isPathInside.mjs'
 import planE2eShards from './planE2eShards.mjs'
 import listDirLinks from './listDirLinks.mjs'
 import removeE2eInstance, { snapshotLinkTarget } from './removeE2eInstance.mjs'
@@ -402,18 +403,14 @@ async function runShardedE2e(opt = {}) {
     }
 
     //工作目錄不得為專案根或其上層(刪除範圍), 也不得落在連結目標內
-    let relRootFromWork = path.relative(workDir, root)
-    if (relRootFromWork === '' || (!relRootFromWork.startsWith('..') && !path.isAbsolute(relRootFromWork))) {
+    if (path.relative(workDir, root) === '' || isPathInside(workDir, root)) {
         throw new Error(`runShardedE2e: workDir 不可為專案根或其上層: ${workDir}`)
     }
     if (makeExcluded(['node_modules', 'test/pics', '.git'])(path.relative(root, workDir).replace(/\\/g, '/'))) {
         throw new Error(`runShardedE2e: workDir 不可位於 node_modules、test/pics、.git 內: ${workDir}`)
     }
     //工作目錄與輸出目錄在專案樹內時不複製
-    let inRoot = (p) => {
-        let r = path.relative(root, p)
-        return r !== '' && !r.startsWith('..') && !path.isAbsolute(r) ? r.replace(/\\/g, '/') : ''
-    }
+    let inRoot = (p) => (isPathInside(root, p) ? path.relative(root, p).replace(/\\/g, '/') : '')
     let isExcluded = makeExcluded([...exclude, inRoot(workDir), inRoot(outDir)].filter(Boolean))
 
     //列舉與分組

@@ -1,6 +1,11 @@
 import fs from 'fs'
 import path from 'path'
-import listDirLinks from './listDirLinks.mjs'
+import listDirLinks, { isLinkPath } from './listDirLinks.mjs'
+
+
+//目錄列舉所得之項目是否為不得往下走、不得搬動之連結: lstat 認得者, 或 Dirent 判為連結而 lstat 回報為資料夾者(掛載點型目錄連結)
+//(Dirent 判為連結而 lstat 回報為一般檔者不在此列: 無從往下走, 照一般檔處理, 其大小與修改時間仍列入比對)
+let isLinkEntry = (ent, st) => st.isSymbolicLink() || (ent.isSymbolicLink() && st.isDirectory())
 
 
 //失敗一律以此拋出: step 標明停在哪一步, 其後各步皆未執行(尤其遞迴刪除)
@@ -29,11 +34,11 @@ export function snapshotLinkTarget(dir, opt = {}) {
     }
     let entries = {}
     let walk = (d, lv) => {
-        for (let name of fs.readdirSync(d)) {
-            let p = path.join(d, name)
+        for (let ent of fs.readdirSync(d, { withFileTypes: true })) {
+            let p = path.join(d, ent.name)
             let rel = path.relative(abs, p).replace(/\\/g, '/')
             let st = fs.lstatSync(p)
-            if (st.isSymbolicLink()) {
+            if (isLinkEntry(ent, st)) {
                 entries[rel] = 'l'
             }
             else if (st.isDirectory()) {
@@ -125,18 +130,19 @@ function nextName(name, n) {
 }
 
 
-//搬移目錄內全部檔案至 to, 不覆蓋(排他複製, 撞名加序號); 複製成功才刪來源; 來源內之連結不跟進也不搬
+//搬移目錄內全部檔案至 to, 不覆蓋(排他複製, 撞名加序號); 複製成功才刪來源; 來源本身或其內之連結(含掛載點型目錄連結)不跟進也不搬
 function moveFilesNoOverwrite(from, to) {
     let moved = []
     let st = fs.lstatSync(from, { throwIfNoEntry: false })
-    if (!st || !st.isDirectory()) {
+    if (!st || !st.isDirectory() || isLinkPath(from)) {
         return moved
     }
     let walk = (dir) => {
-        for (let name of fs.readdirSync(dir)) {
+        for (let ent of fs.readdirSync(dir, { withFileTypes: true })) {
+            let name = ent.name
             let p = path.join(dir, name)
             let s = fs.lstatSync(p)
-            if (s.isSymbolicLink()) {
+            if (isLinkEntry(ent, s)) {
                 continue
             }
             if (s.isDirectory()) {

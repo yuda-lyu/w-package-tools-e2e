@@ -4,6 +4,7 @@ import crypto from 'crypto'
 import assert from 'assert'
 import warnDistStale from '../src/warnDistStale.mjs'
 import createDistGuard from '../src/createDistGuard.mjs'
+import { makeMountLink, removeMountLinks } from './tools/mountLink.mjs'
 
 
 //排程第 604 項③(dist 舊於 src 之告警)、④(dist 暫時覆蓋與原位元組還原); 中介資料落 ./test/_tmp/distTools(gitignore), 測完刪除
@@ -428,6 +429,320 @@ describe('createDistGuard(排程第 604 項④)', function() {
         assert.strict.deepStrictEqual(g.start(), { staleRestored: true, existed: false, nFiles: 0 })
         assert.strict.equal(fs.existsSync(fdDist), false)
         g.restore()
+    })
+
+})
+
+
+//R-DG-3 之路徑內判定(排程第 737 項; sgud/rule/rulebook_ready.md): 以路徑分段判定, 名稱以 '..' 起首之子項(..foo、...)在內;
+//每列 [輸入, 預期], 預期為 'ok'(useBuild 為 'ok:<檔數>')或固定訊息全文
+describe('createDistGuard 之路徑內判定(排程第 737 項)', function() {
+
+    let E_ANC = 'createDistGuard: distDir 不得為 projRoot 或其祖先'
+    let E_DIN = 'createDistGuard: distDir 須在 projRoot 之內'
+    let E_SIN = 'createDistGuard: snapDir 須在 projRoot 之內(且不得為 projRoot)'
+    let E_NEST = 'createDistGuard: snapDir 與 distDir 不得相同或互為祖孫'
+    let E_BNEST = 'createDistGuard: buildDir 與 distDir 不得相同或互為祖孫'
+    let isWin = process.platform === 'win32'
+
+    let base = path.join(fdTmp, 'pi', 'base')
+    let proj = path.join(base, 'proj')
+
+    let tryNew = (opt) => {
+        try {
+            createDistGuard({ projRoot: proj, log: null, ...opt })
+            return 'ok'
+        }
+        catch (err) {
+            return err.message
+        }
+    }
+    //rows: [[opt, 預期], ...]; 一次比對整張表, 失敗時列出哪幾列不符
+    let check = (rows) => assert.strict.deepStrictEqual(rows.map(([o]) => [o, tryNew(o)]), rows)
+
+    beforeEach(function() {
+        fs.rmSync(fdTmp, { recursive: true, force: true })
+    })
+    after(function() {
+        fs.rmSync(fdTmp, { recursive: true, force: true })
+    })
+
+    it('[DG-14] distDir: projRoot 本身與其祖先拒收、之外拒收、之內(含 ..foo、...、..a/b、a/..b)接受; 建立時不動任何檔', function() {
+        check([
+            [{ distDir: '.' }, E_ANC],
+            [{ distDir: proj }, E_ANC],
+            [{ distDir: 'dist/..' }, E_ANC],
+            [{ distDir: '..' }, E_ANC],
+            [{ distDir: 'x/../..' }, E_ANC],
+            [{ distDir: base }, E_ANC],
+            [{ distDir: '../x' }, E_DIN],
+            [{ distDir: '../..x' }, E_DIN],
+            [{ distDir: path.join(base, 'other') }, E_DIN],
+            [{ distDir: `${proj}2` }, E_DIN],
+            [{ distDir: 'dist' }, 'ok'],
+            [{ distDir: 'sub/dist' }, 'ok'],
+            [{ distDir: path.join(proj, 'dist') }, 'ok'],
+            [{ distDir: '..dist' }, 'ok'],
+            [{ distDir: '...' }, 'ok'],
+            [{ distDir: '..a/b' }, 'ok'],
+            [{ distDir: 'a/..b' }, 'ok'],
+            //祖先之下一層名稱以 '..' 起首: 仍是祖先(訊息為「祖先」而非「須在之內」)
+            [{ projRoot: path.join(base, '..up', 'proj'), distDir: base }, E_ANC],
+            [{ projRoot: path.join(base, '..proj'), distDir: base }, E_ANC],
+            [{ projRoot: path.join(base, '..proj'), distDir: 'dist' }, 'ok'],
+        ])
+        assert.strict.equal(fs.existsSync(fdTmp), false, '建立時不動任何檔')
+    })
+
+    it('[DG-15] snapDir: projRoot 本身與其外拒收、之內(含 ..bak、...、..a/g)接受', function() {
+        check([
+            [{ snapDir: '.' }, E_SIN],
+            [{ snapDir: proj }, E_SIN],
+            [{ snapDir: '..' }, E_SIN],
+            [{ snapDir: base }, E_SIN],
+            [{ snapDir: '../bak' }, E_SIN],
+            [{ snapDir: '../..bak' }, E_SIN],
+            [{ snapDir: path.join(base, 'bak') }, E_SIN],
+            [{ snapDir: `${proj}2` }, E_SIN],
+            [{ snapDir: 'bak' }, 'ok'],
+            [{ snapDir: 'test/_tmp/g' }, 'ok'],
+            [{ snapDir: path.join(proj, 'bak') }, 'ok'],
+            [{ snapDir: '..bak' }, 'ok'],
+            [{ snapDir: '...' }, 'ok'],
+            [{ snapDir: '..a/g' }, 'ok'],
+            [{ snapDir: '..dist' }, 'ok'],
+            [{ projRoot: path.join(base, '..up', 'proj'), snapDir: base }, E_SIN],
+            [{ projRoot: path.join(base, '..proj'), snapDir: base }, E_SIN],
+        ])
+    })
+
+    it('[DG-16] snapDir 與 distDir 相同或互為祖孫即拒收(含中間名稱以 .. 起首者); 同層之相似名稱接受', function() {
+        check([
+            [{ distDir: 'dist', snapDir: 'dist' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'dist/bak' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'dist/..bak' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'dist/..bak/x' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'dist/...' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'dist/a/..b' }, E_NEST],
+            [{ distDir: 'bak/dist', snapDir: 'bak' }, E_NEST],
+            [{ distDir: 'bak/..d', snapDir: 'bak' }, E_NEST],
+            [{ distDir: 'bak/..d/e', snapDir: 'bak' }, E_NEST],
+            [{ distDir: '..d', snapDir: '..d/s' }, E_NEST],
+            [{ distDir: '..d', snapDir: '..d' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'dist2' }, 'ok'],
+            [{ distDir: 'dist', snapDir: '..dist' }, 'ok'],
+            [{ distDir: 'dist', snapDir: 'dist/../bak2' }, 'ok'],
+            [{ distDir: '..d', snapDir: '..d2' }, 'ok'],
+        ])
+    })
+
+    it('[DG-17] Windows: 大小寫不分(祖先、之內、巢狀)、另一磁碟與 UNC 在外', function() {
+        if (!isWin) {
+            this.skip()
+        }
+        let up = (s) => s.toUpperCase()
+        check([
+            [{ distDir: up(proj) }, E_ANC],
+            [{ distDir: up(base) }, E_ANC],
+            [{ distDir: path.join(up(proj), 'dist') }, 'ok'],
+            [{ distDir: path.join(up(proj), '..Dist') }, 'ok'],
+            [{ projRoot: up(proj), distDir: path.join(proj.toLowerCase(), 'dist') }, 'ok'],
+            [{ snapDir: up(proj) }, E_SIN],
+            [{ snapDir: up(base) }, E_SIN],
+            [{ distDir: 'DIST', snapDir: 'dist/x' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'DIST' }, E_NEST],
+            [{ distDir: 'dist', snapDir: 'DIST/..bak' }, E_NEST],
+            [{ distDir: 'Bak/..D', snapDir: 'bak' }, E_NEST],
+            [{ distDir: 'Z:\\dist' }, E_DIN],
+            [{ distDir: 'Z:\\..dist' }, E_DIN],
+            [{ distDir: '\\\\server\\share\\dist' }, E_DIN],
+            [{ snapDir: 'Z:\\bak' }, E_SIN],
+            [{ snapDir: '\\\\server\\share\\bak' }, E_SIN],
+        ])
+    })
+
+    it('[DG-18] 含 NUL 之路徑(任何檔案操作皆不可用): 建立時即拒收, 不動任何檔', function() {
+        let nul = '\u0000'
+        check([
+            [{ distDir: `di${nul}st` }, E_DIN],
+            [{ snapDir: `ba${nul}k` }, E_SIN],
+            [{ projRoot: `${proj}${nul}x` }, E_DIN],
+        ])
+        assert.strict.equal(fs.existsSync(fdTmp), false)
+    })
+
+    //useBuild: buildDir 與 distDir 之巢狀判定; 拒收者 dist 與建置目錄皆不得被動(舊判定放行 dist/..build 時會刪掉建置目錄)
+    let mkBuildFx = () => {
+        fs.rmSync(fdTmp, { recursive: true, force: true })
+        write(path.join(proj, 'dist', 'index.html'), 'orig-index')
+        write(path.join(proj, 'dist', 'js', 'a.js'), 'orig-a')
+        write(path.join(proj, 'dist', 'sub', 's.txt'), 'in-dist-sub')
+        write(path.join(proj, 'dist', '..build', 'b.txt'), 'in-dist-dotdot')
+        write(path.join(proj, 'dist2', 'd2.txt'), 'sibling-prefix')
+        write(path.join(proj, '..build', 'c.txt'), 'sibling-dotdot')
+        write(path.join(proj, 'b3', 'f.txt'), 'normalized')
+        write(path.join(base, 'bsib', 'e.txt'), 'outside-proj')
+    }
+    let tryBuild = (buildDir, distDir = 'dist', pre = () => {}) => {
+        mkBuildFx()
+        pre()
+        let g = createDistGuard({ projRoot: proj, distDir, log: null })
+        g.start()
+        let fdD = path.resolve(proj, distDir)
+        let before = snap(fdD)
+        let r = ''
+        try {
+            r = `ok:${g.useBuild(buildDir).nFiles}`
+        }
+        catch (err) {
+            r = err.message
+        }
+        if (!r.startsWith('ok:')) {
+            assert.strict.deepStrictEqual(snap(fdD), before, `拒收後 dist 不得被動: ${buildDir}`)
+            assert.strict.ok(fs.existsSync(path.resolve(proj, buildDir)), `拒收後建置目錄不得被刪: ${buildDir}`)
+        }
+        try {
+            g.restore()
+        }
+        catch (err) {}
+        return r
+    }
+
+    it('[DG-19] useBuild: buildDir 為 dist 本身、祖先或其內(含 dist/..build)拒收且皆不被動; 同層、他處與正規化後在外者接受', function() {
+        let rows = [
+            ['dist', E_BNEST],
+            ['.', E_BNEST],
+            ['..', E_BNEST],
+            [proj, E_BNEST],
+            ['dist/sub', E_BNEST],
+            ['dist/..build', E_BNEST],
+            ['dist2', 'ok:1'],
+            ['..build', 'ok:1'],
+            ['../bsib', 'ok:1'],
+            [path.join(base, 'bsib'), 'ok:1'],
+            ['dist/../b3', 'ok:1'],
+        ]
+        assert.strict.deepStrictEqual(rows.map(([b]) => [b, tryBuild(b)]), rows)
+    })
+
+    it('[DG-20] useBuild: distDir 位於 buildDir 內(含中間名稱以 .. 起首)拒收且皆不被動', function() {
+        let pre = () => {
+            write(path.join(proj, 'bb', '..d', 'x.txt'), 'dist-in-build')
+            write(path.join(proj, 'bb', 'y.txt'), 'build-file')
+        }
+        let pre2 = () => {
+            write(path.join(proj, '..d', 'o.txt'), 'dist-dotdot')
+            write(path.join(proj, '..d', '..e', 'p.txt'), 'build-in-dist')
+        }
+        assert.strict.deepStrictEqual([tryBuild('bb', 'bb/..d', pre), tryBuild('..d/..e', '..d', pre2), tryBuild('..d', '..d', pre2)], [E_BNEST, E_BNEST, E_BNEST])
+    })
+
+    it('[DG-21] useBuild(Windows): 大小寫不分之巢狀拒收; 另一根(\\\\?\\ 前置)之他處目錄接受', function() {
+        if (!isWin) {
+            this.skip()
+        }
+        let rows = [
+            ['DIST', E_BNEST],
+            ['Dist/..BUILD', E_BNEST],
+            [proj.toUpperCase(), E_BNEST],
+            [`\\\\?\\${path.join(base, 'bsib')}`, 'ok:1'],
+        ]
+        assert.strict.deepStrictEqual(rows.map(([b]) => [b, tryBuild(b)]), rows)
+    })
+
+})
+
+
+//R-DG-3 之連結守門(sgud/rule/rulebook_ready.md): distDir、snapDir、buildDir 本身為掛載點型目錄連結(lstat 回報為資料夾)者, 與一般 junction 同樣拒絕, 指向處不被動
+describe('createDistGuard 之掛載點型目錄連結', function() {
+
+    this.timeout(30000)
+
+    let base = path.join(fdTmp, 'mnt')
+    let proj = path.join(base, 'proj')
+    let fdDist = path.join(proj, 'dist')
+    let ext = path.join(base, 'ext')
+    let clear = () => {
+        removeMountLinks()
+        for (let p of [fdDist, path.join(proj, 'snap'), path.join(proj, 'bld')]) {
+            if (fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) {
+                fs.rmdirSync(p)
+            }
+        }
+        fs.rmSync(fdTmp, { recursive: true, force: true })
+    }
+    let msg = (fn) => {
+        try {
+            fn()
+            return 'ok'
+        }
+        catch (err) {
+            return err.message.replace(/\(.*$/s, '')
+        }
+    }
+    beforeEach(function() {
+        if (process.platform !== 'win32') {
+            this.skip()
+        }
+        clear()
+        write(path.join(proj, 'tmp', 'build', 'index.html'), 'build')
+        fs.mkdirSync(ext, { recursive: true })
+    })
+    after(clear)
+
+    it('[DG-22] dist 本身: start 拒絕且未備份; start 後 dist 被換成連結者 restore 拒絕、備份保留; 兩種連結同訊息, 指向處不變', function() {
+        write(path.join(ext, 'keep.txt'), 'keep-ext')
+        let before = snap(ext)
+        let fpM = path.join(proj, 'test', '_tmp', 'dist-guard', 'manifest.json')
+        let E = 'createDistGuard: dist 不是目錄, 不處理'
+        for (let kind of ['junction', 'mount']) {
+            let mk = () => (kind === 'mount' ? makeMountLink(ext, fdDist) : fs.symlinkSync(ext, fdDist, 'junction'))
+            mk()
+            let g = createDistGuard({ projRoot: proj, log: null })
+            assert.strict.deepStrictEqual([kind, msg(() => g.start()), fs.existsSync(fpM)], [kind, E, false])
+            fs.rmdirSync(fdDist)
+            write(path.join(fdDist, 'a.js'), 'orig')
+            g.start()
+            fs.rmSync(fdDist, { recursive: true, force: true })
+            mk()
+            assert.strict.deepStrictEqual([kind, msg(() => g.restore()), fs.existsSync(fpM)], [kind, E, true])
+            fs.rmdirSync(fdDist)
+            assert.strict.deepStrictEqual([kind, msg(() => g.restore()), fs.readFileSync(path.join(fdDist, 'a.js'), 'utf8')], [kind, 'ok', 'orig'])
+            fs.rmSync(fdDist, { recursive: true, force: true })
+        }
+        assert.strict.deepStrictEqual(snap(ext), before)
+    })
+
+    it('[DG-23] snapDir 與 buildDir 本身: start 拒絕該 snapDir、useBuild 拒絕該 buildDir(dist 不被動); 兩種連結同訊息, 指向處不變', function() {
+        let extBuild = path.join(base, 'extBuild')
+        write(path.join(extBuild, 'foreign.js'), 'foreign')
+        for (let kind of ['junction', 'mount']) {
+            let mk = (target, link) => (kind === 'mount' ? makeMountLink(target, link) : fs.symlinkSync(target, link, 'junction'))
+            write(path.join(fdDist, 'a.js'), 'orig')
+            let snapDir = path.join(proj, 'snap')
+            mk(ext, snapDir)
+            let m1 = msg(() => createDistGuard({ projRoot: proj, snapDir, log: null }).start())
+            let linkKept = fs.readdirSync(proj, { withFileTypes: true }).some((d) => d.name === 'snap' && d.isSymbolicLink())
+            assert.strict.deepStrictEqual([kind, m1, linkKept, fs.readdirSync(ext)], [kind, 'createDistGuard: snapDir 不是目錄, 不處理', true, []])
+            fs.rmdirSync(snapDir)
+            let bld = path.join(proj, 'bld')
+            mk(extBuild, bld)
+            let g = createDistGuard({ projRoot: proj, log: null })
+            g.start()
+            assert.strict.deepStrictEqual([kind, msg(() => g.useBuild(bld)), fs.readdirSync(fdDist)], [kind, 'createDistGuard: buildDir 不存在或不是目錄', ['a.js']])
+            g.restore()
+            fs.rmdirSync(bld)
+        }
+        assert.strict.deepStrictEqual(Object.keys(snap(extBuild).files), ['foreign.js'])
+    })
+
+    it('[DG-24] dist 內之掛載點型連結: start 照舊拒絕, 未建立備份, 指向處不變', function() {
+        write(path.join(ext, 'keep.txt'), 'keep-ext')
+        write(path.join(fdDist, 'a.js'), 'orig')
+        makeMountLink(ext, path.join(fdDist, 'mnt'))
+        assert.throws(() => createDistGuard({ projRoot: proj, log: null }).start(), /dist 內之 mnt 為目錄連結或符號連結/)
+        assert.strict.equal(fs.existsSync(path.join(proj, 'test', '_tmp', 'dist-guard', 'manifest.json')), false)
+        assert.strict.equal(fs.readFileSync(path.join(ext, 'keep.txt'), 'utf8'), 'keep-ext')
     })
 
 })

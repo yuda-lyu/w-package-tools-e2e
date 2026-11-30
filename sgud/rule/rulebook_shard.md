@@ -1,6 +1,6 @@
 # 規則帳本: e2e 分組多開(`runShardedE2e`、`tools/shardE2e.mjs`)
 
-本檔為 `sgud/rule/rulebook.md` 之分檔(類型: 全量執行之多開工具).編列依據: 主控 opensrcOper 2026-11-04 派工 se302(全套測試中 e2e 佔絕大多數時間; 主控實測埠位移之臨時實例多開全綠,要正式導入;實測腳本 `C:\opensrcOper\dnow\20261104071854\poc\`).規範來源: 全域技能 role-coder-for-test-e2e `references/full-run-and-instances.md` §5.API 細節見 `README.md` §2.11 與各檔 JSDoc;取捨與實測事實見 `sgud/exp/experience.md`「注意事項: 分組多開」.
+本檔為 `sgud/rule/rulebook.md` 之分檔(類型: 全量執行之多開工具).編列依據: 主控 opensrcOper 2026-11-04 派工 se302(全套測試中 e2e 佔絕大多數時間; 主控實測埠位移之臨時實例多開全綠,要正式導入;實測腳本在主控任務資料夾).規範來源: 全域技能 role-coder-for-test-e2e `references/full-run-and-instances.md` §5.API 細節見 `README.md` §2.11 與各檔 JSDoc;取捨與實測事實見 `sgud/exp/experience.md`「注意事項: 分組多開」.
 
 ## 1. 模組與單一擁有者
 
@@ -17,7 +17,7 @@
 
 ## 2. 規則與測試對照
 
-測試檔: `test/unit-planE2eShards.test.mjs`(S-G*、S-M*)、`test/unit-removeE2eInstance.test.mjs`(S-R*、S-L*、S-T*)、`test/api-shardE2e.test.mjs`(S-I*、S-A*)、`test/unit-shardProcIdentity.test.mjs`(S-P*、S-V*)、`test/api-shardKillIdentity.test.mjs`(S-W*).
+測試檔: `test/unit-planE2eShards.test.mjs`(S-G*、S-M*)、`test/unit-removeE2eInstance.test.mjs`(S-R*、S-L*、S-T*)、`test/api-shardE2e.test.mjs`(S-I*、S-A*)、`test/api-shardE2ePaths.test.mjs`(S-D*)、`test/unit-shardProcIdentity.test.mjs`(S-P*、S-V*)、`test/api-shardKillIdentity.test.mjs`(S-W*)、`test/api-shardProcAlive.test.mjs`(S-TH*, 測試輔助).
 
 | 編號 | 規則 | 實作 | 測試 |
 |---|---|---|---|
@@ -38,7 +38,9 @@
 | S-P3 | 含 `officialOnly` 之第 0 組只用位移 0, 被占用時等待(至多 `portWaitMs`), 收到訊號即停; 逾時同 S-P1 拋錯 | 同上 | `[S-A3]`、`[S-A3b]` |
 | S-P4 | 預約持有至收尾(含例外路徑)後釋放; 各組以 `E2E_PORT_HOLD` 繼承, 組內 `reserveE2ePorts` 沿用不換埠; 工具被硬殺時預約由下次回收 | 同上 | `[S-A1]`、`[S-A3b]`、`[S-A4]`、`[S-A5]`、`[S-A6]`、`[S-A7]` |
 | S-L1 | 複製前以不跟進連結之方式列出來源樹(不含排除項)之連結, 有即拋錯列出; 建立後回驗實例內之連結恰為 `node_modules`、`test/pics` | `listDirLinks`、`runShardedE2e` | `[S-I20]`、`[S-L*]` |
+| S-L2 | 刪除、清除前之連結判定以目錄列舉之 Dirent 為準, 不只看 `lstat`: 指向磁碟區 GUID 路徑之掛載點型目錄連結 `lstat` 回報為資料夾. `listDirLinks` 逐項以 `Dirent.isSymbolicLink()` 判定、判為連結即不往下走; 路徑本身以 `isLinkPath`(`lstat` 認得者, 否則上層列舉之 Dirent; 列舉不到該名稱或上層不可列舉時退用 wsemi `fsIsFolder`); `snapshotLinkTarget` 與搬回證據: `lstat` 認得之連結, 或 Dirent 判為連結而 `lstat` 回報為資料夾者, 不往下走、不搬(Dirent 判為連結而實為一般檔者照一般檔) | `listDirLinks`(`isLinkPath` 之唯一擁有者)、`removeE2eInstance` 之 `isLinkEntry` | `[S-L5]`～`[S-L7]`、`[S-R11]`～`[S-R13]`、`[S-T3]`、`[S-T4]`、`[S-D9]`、`[DG-22]`～`[DG-24]` |
 | S-E1 | 排除 `node_modules .git docs tmp testPending logs sgud test/pics test/_tmp` 與 `exclude`(皆相對專案根, 同名子夾不受影響); `workDir`、`outDir` 在專案樹內時亦不複製; 實例內建空 `logs`; `.env` 等只以 OS 複製, 不讀內容 | `copyTree` | `[S-I22]`、`[S-I1]` |
+| S-D1 | 路徑內判定一律經 wsemi `isPathInside`(「本身亦算」寫為 `path.relative(a,b)===''` 或之): `workDir` 為專案根本身或其上層即拒收; `workDir`、`outDir` 嚴格位於專案樹內時不複製; 名稱以 `..` 起首(`..work`、`..proj`)屬內; Windows 不分大小寫; 只判字串. 排除清單之相對路徑比對(S-E1 之 `makeExcluded`)與 `exclude` 之格式核對(分段拒 `..`)不屬此判定 | `runShardedE2e` | `[S-D1]`～`[S-D8]` |
 | S-X1 | 各組以 `E2E_PORT_OFFSET=<配發之位移>`(`E2E_PORT_HOLD`)、cwd 為實例根執行 `node node_modules/mocha/bin/mocha.js --no-parallel <檔> <mochaArgs> --reporter <本套件報告器>`; 隱藏視窗; log 分寫 | `runGroup` | `[S-I1]` |
 | S-X2 | 每 `progressMs`(預設 5 分)印一行進度; 每組逾 `groupTimeoutMs`(預設 4 小時)樹狀終止並判未跑完 | 同上 | `[S-I23]`、`[S-I11]` |
 | S-X3 | 開跑後立即取樣一次, 之後每 `treeSampleMs`(預設 10 秒; pe309 由 30 秒縮短, 單次約 0.46～0.49 秒, 佔整機上限 0.57～0.61%; 實測見 pe309 報告)取樣: 根以持有之 `child` 尚未 exit 為證, 取行程表之真實起始時間(不用 `Date.now()`); 其餘只沿存活父子鏈走(S-V2), 已結束者移出 `known`, 誤認不會入 `known` 與鎖檔 | `sampleNow`、`sampleShardKnown` | `[S-I15]`、`[S-V3]`～`[S-V3d]`、`[S-W2]`、`[S-W3]` |
@@ -63,6 +65,7 @@
 | S-V8 | 每次下殺留紀錄: PID、映像名、起始時間、判定依據、階段、結果; 寫 `[shard]` 輸出、回傳值、`summary.json`(例外路徑有下殺時亦寫), 並記 `knownCount`. `run.stop` 之樹狀終止以當下行程表逐筆列出 | `mkKillRecord`、`recordStop`、`runShardedE2e` | `[S-V12]`、`[S-W1]`、`[S-W4]`、`[S-W10]`、`[S-I12]`、`[S-I13]`、`[S-I15]` |
 | S-V9 | 鎖檔: `procCreateMs` 為行程表之真實起始時間; `known` 只含身分已確認者; 舊格式(`groups`、`procStartMs`)不相容; se302～pe307 之 `runId` 忽略 | `runShardedE2e` | `[S-W3]`、`[S-W7]` |
 | S-V10 | `only`: 身分已確認者中只殺所列(restart、自動換埠只動該埠之監聽者) | `reapShardProcesses` | `[S-V19]`、`[PR73b]` |
+| S-TH1 | 測試輔助: 夾具行程(mocha、服務)是否仍在一律以「PID＋起始時間」判, 不只看 PID 是否存在(PID 會回收): 夾具紀錄含 `at`(寫紀錄之當下), 行程表內同 PID 且起始不晚於 `at` 者即該行程; PID 存在而查不到行程表時不視為已結束. `execNoSample`(使孤兒未曾被取樣之 `exec` 替身)同判; 依紀錄 PID 下殺前先確認仍是該行程 | `test/tools/procAlive.mjs`(`isSameProcess`、`isGone`、`execNoSample`) | `[S-TH1]`～`[S-TH5]` |
 
 ## 3. 輸入空間表(收尾)
 
@@ -91,12 +94,15 @@
 
 ## 5. 改動範圍 → e2e 檔
 
-本工具不碰瀏覽器, 無對應之 e2e 檔; 改動後跑 `test/unit-planE2eShards.test.mjs`、`test/unit-removeE2eInstance.test.mjs`、`test/unit-shardProcIdentity.test.mjs`、`test/api-shardKillIdentity.test.mjs`、`test/api-shardE2e.test.mjs`、`test/unit-WPackageToolsE2e.test.mjs`.固定埠: 19200、19210、19300、19310、19400、19500(須空閒); 埠被占用改下一槽之案會用到 19500、19600 以內.
+本工具不碰瀏覽器, 無對應之 e2e 檔; 改動後跑 `test/unit-planE2eShards.test.mjs`、`test/unit-removeE2eInstance.test.mjs`、`test/unit-shardProcIdentity.test.mjs`、`test/api-shardKillIdentity.test.mjs`、`test/api-shardE2e.test.mjs`、`test/api-shardE2ePaths.test.mjs`(不用固定埠)、`test/unit-WPackageToolsE2e.test.mjs`; 改 `test/tools/procAlive.mjs` 跑 `test/api-shardProcAlive.test.mjs`、`test/api-shardE2e.test.mjs`; 改 `src/listDirLinks.mjs` 另跑 `test/unit-distTools.test.mjs`(`createDistGuard` 引用 `isLinkPath`).固定埠: 19200、19210、19300、19310、19400、19500(須空閒); 埠被占用改下一槽之案會用到 19500、19600 以內.
 
-**變異測試只跑 `unit-shardProcIdentity`、`api-shardKillIdentity`**: 這兩檔之下殺一律走注入、不轉送; `api-shardE2e` 為真實下殺, 判定被變異時可能傷到無關行程, 只有不動判定之變異(如只移除紀錄)才可跑.
+**變異測試只跑 `unit-shardProcIdentity`、`api-shardKillIdentity`**: 這兩檔之下殺一律走注入、不轉送; `api-shardE2e` 為真實下殺, 判定被變異時可能傷到無關行程, 只有不動判定之變異(如只移除紀錄、只減少下殺)才可跑; 使孤兒存活之變異另須於每項之後收掉本批次起之夾具服務(PID 於服務啟動時記下, 且起始晚於該項開始者).**路徑內判定(S-D1)之變異只跑 `api-shardE2ePaths`**: 其守門拒收案皆 `plan:true`、實跑案之 `workDir` 內有探測連結; 守門或排除失效時不會複製專案根進自己之內.`api-shardE2e` `[S-I5]` 之 `workDir`＝專案根案亦有探測連結, 但該檔仍屬上句之限制.
 
 ## 6. 變更紀錄
 
+- 2026-11-30(pte737c): S-TH1(測試輔助改以 PID＋起始時間判行程是否仍在; 只改測試).
+- 2026-11-30(pte737b): S-L2(掛載點型目錄連結視為連結; README §5 之 2026-11-30 條).
+- 2026-11-30(pte737): S-D1(`workDir` 守門與 `workDir`／`outDir` 之排除改經 wsemi `isPathInside`; README §5 之 2026-11-30 條).
 - 2026-11-04(se302): 新增 `runShardedE2e`、`planE2eShards`、`listDirLinks`、`removeE2eInstance`、`tools/shardE2e.mjs`、`tools/shardE2eReporter.cjs`.既有 API 之行為與簽章未變; 共用入口多四個鍵.
 - 2026-11-04(pe307): 新增 S-V*、S-W*; 改 S-K1、S-S1、S-X3、S-F2; 鎖檔格式改變; `findProcessDescendants` 語意收緊(README §5).
 - 2026-11-05(pe309): 拿掉環境區塊與工作目錄證據(S-V3、S-V4、S-V6、S-V9 改寫; `[S-V9b]`、`[S-V10b]`、`[S-I26]` 刪除, `[S-I12b]`、`[S-I28]`、`[S-V17*]`、`[S-W6]` 改寫); `treeSampleMs` 30→10 秒; 新增 S-P2～S-P4(被占用改下一個空槽、officialOnly 等待、預約)與 S-V10; 行程身分搬至 `src/reapShardProcesses.mjs`(README §5).

@@ -177,6 +177,16 @@
 - **Windows 下特定位址與萬用位址可並存**: 只試綁 `0.0.0.0` 會漏掉只綁 `127.0.0.1` 之占用者, 預檢五種試綁定都試(原四個位址, pe316 增 `ipv6Only` 之 `::`; `[S-I19]` 三種占用皆實測); 試綁比 `listenerPids` 快, 只有失敗才查占用者(每埠約 1 秒).
 - **mocha 之統計不解析 log**: 測試自身可印「3 failing」, spec 輸出也沒有檔名, 無法得各檔耗時; 改以繼承 Spec 之報告器寫 JSON. 報告器須 `.cjs`, mocha 以 `require` 載入; `require.resolve('mocha', { paths: [cwd] })` 經 junction 解析到實際路徑, 與執行中之 mocha 同一模組.
 - **log 直接寫 outDir, 不複製**: 工具被硬殺時 log 仍在, 且 mocha 持有之檔案把柄不在實例內, 不會擋實例之刪除.
+- **路徑內判定之守門測試, 守門失效時須仍安全(2026-11-30 pte737)**: `workDir`＝專案根之拒收案若以實跑呼叫, 守門一旦失效(變異、回歸), `copyTree` 會把專案根複製進自己之內, 直到路徑過長(依讀碼推論, 未實跑). 作法: 拒收案用 `plan:true`(守門在 plan 返回之前); 要實跑者在 `workDir` 內放 junction 探測物——一旦未被排除, 來源樹連結檢查於複製前拋錯(`[S-D4]`、`[S-I5]`).
+- **`path.relative` 之「之內」勿以字串前綴 `'..'` 判斷**: 名稱以 `..` 起首之子項(`..foo`、`...`)之 relative 亦以 `..` 起首; 前綴判定同時造成「誤拒」與「誤放」(後者使刪除對象之巢狀守門失效). 一律用 wsemi `isPathInside`; 「本身亦算」寫 `path.relative(a,b)===''` 或之(Windows 下 `relative` 本不分大小寫, 不必另做小寫化).
+- **`[S-I12b]` 偶發失敗(2026-11-30 pte737b 發現、pte737c 修測試輔助; 規則 S-TH1)**:
+  - 表現: 斷言「占埠之監聽者列入 killSkipped 且帶埠號」失敗, killSkipped 只有 `teardown` 階段兩筆、沒有帶埠號者.
+  - 判讀: 帶埠號之紀錄只在 `teardown-port` 之查表成功時寫入; 查得到表而查不到占埠者時仍會多寫 `teardown-port` 階段之孤兒紀錄. 故「只有 teardown 兩筆」＝ `teardown-port` 那次查表拿不到表(或埠被判為已釋放). 修後之斷言訊息附工具之警告, 看「取行程表失敗(階段 teardown-port)」即知.
+  - 是否為產品退化: 單案各連跑 40 次(同一指令, 兩版每 20 次一批依 A-B-B-A 交錯), 改前已提交碼 0/40、改後工作樹 0/40; 前一輪累計工作樹 2/23、改前 0/26. 收尾之查表、查埠、下殺判定三處無改動 → 判非退化.
+  - 成因(**推論, 兩次實際失敗未留診斷、其後 120 次未再現**): 舊 `execNoSample` 以 `pidExists(mochaPid)` 判 mocha 仍在; mocha 結束至 `teardown-port` 查表相隔約 15 秒(等埠釋放), 其間 PID 若被他行程取得即永遠回失敗. 模擬(自第二次 `kill(pid,0)` 起回存在)舊輔助得同一失敗, 新輔助通過. 另一可能之成因(行程表查詢本身失敗)未排除: 80 次之 560 次查表無一失敗(最長 1.2 秒).
+  - 作法: 判「紀錄之行程是否仍在」一律 PID＋起始時間(`test/tools/procAlive.mjs`); 依紀錄 PID 下殺前亦同判. 只看 PID 之「已結束」斷言同病, 已一併改.
+  - 診斷手法: 以 `NODE_OPTIONS=--import=<預載>` 記 `process.kill(pid,0)` 之結果與 powershell 子指令之離開碼／耗時(包 `child_process.spawnSync` 後 `syncBuiltinESMExports()`), 不改測試與產品即得每次之查表序列.
+- **`lstat` 認不出掛載點型目錄連結(2026-11-30 pte737 探測、pte737b 修正; 規則 S-L2)**: 指向 `\\?\Volume{GUID}\...` 之 junction, `lstatSync().isSymbolicLink()` 為 false(`isDirectory()` true)而 `readdirSync` 之 Dirent 為連結. 依 `lstat` 列舉會走進去, 實測: 拆掉指向處內之連結、把指向處之 `testPending` 檔搬走. 要點: ①子項用 `readdirSync({ withFileTypes: true })`; ②路徑本身沒有 Dirent, 要列舉上層找該名稱; wsemi `fsIsFolder` 以實際位置判定, 認不出指向同一上層內他項者, 只作退路; ③Windows 之 Dirent 把其他重剖析點也判為連結(依 libuv 行為之推論, 本機只實測掛載點型), 故「不往下走」之判定限 `lstat` 回報為資料夾者, 一般檔照舊比對; ④夾具: `mountvol <磁碟> /L` 取 GUID 路徑(不需系統管理員), 寫在 `.mjs` 內不經 Bash 引數, `rmdirSync` 只拆連結; 建立後斷言前提(lstat 非連結、Dirent 為連結), 否則案例沒有鑑別力; ⑤本機無權限建立符號連結(EPERM), 符號連結之判定以目錄列舉替身驗.
 
 ## 注意事項: 測試不連 CDN(2026-11-25 te2e632; 規則見 `sgud/rule/rulebook_cdn.md`)
 

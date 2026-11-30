@@ -3,6 +3,7 @@ import path from 'path'
 import assert from 'assert'
 import listDirLinks from '../src/listDirLinks.mjs'
 import removeE2eInstance, { snapshotLinkTarget, diffLinkTarget } from '../src/removeE2eInstance.mjs'
+import { makeMountLink, removeMountLinks, withFakeDirent } from './tools/mountLink.mjs'
 
 
 //臨時實例之移除(全域技能 full-run-and-instances §5.5): 尚有連結時絕不遞迴刪除; 目標完好以連結目標內之哨兵檔實測
@@ -314,6 +315,191 @@ describe('listDirLinks', function() {
 })
 
 
+//掛載點型目錄連結(junction 指向 \\?\Volume{GUID}\...): lstat 回報為資料夾, 目錄列舉之 Dirent 判為連結(sgud/rule/rulebook_shard.md S-L2);
+//真連結之案限 Windows, 判定另以目錄列舉之替身於各平台驗
+describe('掛載點型目錄連結之列舉與移除', function() {
+
+    this.timeout(30000)
+
+    let fd = path.join(fdRoot, 'mnt')
+    let isWin = process.platform === 'win32'
+    //指向處: 一個檔與一個指向 other 之一般 junction(走進指向處即會列到它、拆到它)
+    let mkExt = (base, name = 'ext') => {
+        let ext = path.join(base, name)
+        let other = path.join(base, `${name}-other`)
+        fs.mkdirSync(ext, { recursive: true })
+        fs.mkdirSync(other, { recursive: true })
+        fs.writeFileSync(path.join(ext, 'keep.txt'), `keep-${name}`)
+        fs.writeFileSync(path.join(other, 'o.txt'), `other-${name}`)
+        let inner = path.join(ext, 'inner')
+        fs.symlinkSync(other, inner, 'junction')
+        let intact = () => assert.strict.deepStrictEqual(
+            [fs.readdirSync(ext).sort(), fs.readFileSync(path.join(ext, 'keep.txt'), 'utf8'), fs.lstatSync(inner).isSymbolicLink(), fs.readFileSync(path.join(inner, 'o.txt'), 'utf8')],
+            [['inner', 'keep.txt'], `keep-${name}`, true, `other-${name}`],
+            `指向處須不變: ${name}`)
+        return { ext, inner, intact }
+    }
+    let clear = () => {
+        removeMountLinks()
+        if (fs.existsSync(fd)) {
+            let walk = (d) => {
+                for (let e of fs.readdirSync(d, { withFileTypes: true })) {
+                    let p = path.join(d, e.name)
+                    if (e.isSymbolicLink()) {
+                        fs.rmdirSync(p)
+                    }
+                    else if (e.isDirectory()) {
+                        walk(p)
+                    }
+                }
+            }
+            walk(fd)
+            fs.rmSync(fd, { recursive: true, force: true })
+        }
+    }
+    beforeEach(clear)
+    after(function() {
+        clear()
+        fs.rmSync(fdRoot, { recursive: true, force: true })
+    })
+
+    it('[S-L5] 樹內之掛載點型連結(指向他處、指向同層他項)列出且不往下走, target 為 null; 一般 junction 照舊', function() {
+        if (!isWin) {
+            this.skip()
+        }
+        let a = mkExt(fd)
+        let tree = path.join(fd, 'tree')
+        fs.mkdirSync(path.join(tree, 'a'), { recursive: true })
+        fs.mkdirSync(path.join(tree, 'sib', 'real'), { recursive: true })
+        makeMountLink(a.ext, path.join(tree, 'a', 'mnt'))
+        makeMountLink(path.join(tree, 'sib', 'real'), path.join(tree, 'sib', 'mnt2'))
+        fs.symlinkSync(a.ext, path.join(tree, 'j1'), 'junction')
+        let r = listDirLinks(tree)
+        assert.strict.deepStrictEqual(r.map((v) => [v.rel, v.target === null]), [['a/mnt', true], ['j1', false], ['sib/mnt2', true]])
+        assert.strict.deepStrictEqual(listDirLinks(tree, { skip: (rel) => rel === 'a' }).map((v) => v.rel), ['j1', 'sib/mnt2'])
+        a.intact()
+    })
+
+    it('[S-L6] 根本身為掛載點型連結(指向他處、指向同層他項且大小寫不同)只回傳該連結; 一般 junction 根照舊; 實體資料夾根照常列舉', function() {
+        if (!isWin) {
+            this.skip()
+        }
+        let a = mkExt(fd)
+        fs.mkdirSync(path.join(fd, 'sib', 'real', 'x'), { recursive: true })
+        fs.symlinkSync(a.ext, path.join(fd, 'sib', 'real', 'x', 'j'), 'junction')
+        let m1 = makeMountLink(a.ext, path.join(fd, 'm1'))
+        let m2 = makeMountLink(path.join(fd, 'sib', 'real'), path.join(fd, 'sib', 'mnt2'))
+        fs.symlinkSync(a.ext, path.join(fd, 'j1'), 'junction')
+        let rel = (p) => listDirLinks(p).map((v) => [v.rel, v.path])
+        assert.strict.deepStrictEqual(rel(m1), [['', m1]])
+        let upper = path.join(fd, 'sib', 'MNT2')
+        assert.strict.deepStrictEqual(rel(upper), [['', upper]])
+        assert.strict.deepStrictEqual(rel(m2), [['', m2]])
+        assert.strict.deepStrictEqual(rel(path.join(fd, 'j1')), [['', path.join(fd, 'j1')]])
+        assert.strict.deepStrictEqual(listDirLinks(path.join(fd, 'sib', 'real')).map((v) => v.rel), ['x/j'])
+        a.intact()
+    })
+
+    it('[S-L7] 判定依目錄列舉之 Dirent(替身): 子項與根; 上層列舉不到該名稱或上層不可列舉時仍辨識掛載點型連結, 實體資料夾不誤判', function() {
+        let a = mkExt(fd)
+        let tree = path.join(fd, 'tree')
+        let x = path.join(tree, 'x')
+        fs.mkdirSync(x, { recursive: true })
+        fs.symlinkSync(a.ext, path.join(x, 'j'), 'junction')
+        assert.strict.deepStrictEqual(listDirLinks(tree).map((v) => v.rel), ['x/j'])
+        assert.strict.deepStrictEqual(withFakeDirent({ links: [x] }, () => listDirLinks(tree)).map((v) => v.rel), ['x'])
+        assert.strict.deepStrictEqual(withFakeDirent({ links: [tree] }, () => listDirLinks(tree)).map((v) => v.rel), [''])
+        assert.strict.deepStrictEqual(withFakeDirent({ drop: [tree] }, () => listDirLinks(tree)).map((v) => v.rel), ['x/j'])
+        assert.strict.deepStrictEqual(withFakeDirent({ deny: [fd] }, () => listDirLinks(tree)).map((v) => v.rel), ['x/j'])
+        if (isWin) {
+            //退路(fsIsFolder)只認得實際位置在他處者: 指向處置於另一上層
+            let far = mkExt(path.join(fd, 'far'))
+            let m = makeMountLink(far.ext, path.join(fd, 'm1'))
+            assert.strict.deepStrictEqual(withFakeDirent({ drop: [m] }, () => listDirLinks(m)).map((v) => v.rel), [''])
+            assert.strict.deepStrictEqual(withFakeDirent({ deny: [fd] }, () => listDirLinks(m)).map((v) => v.rel), [''])
+            far.intact()
+        }
+        a.intact()
+    })
+
+    //實例夾具: <fd>/proj/tmp/e2e-shards/inst0/proj
+    let mkInst = () => {
+        let proj = path.join(fd, 'proj')
+        let work = path.join(proj, 'tmp', 'e2e-shards')
+        let inst = path.join(work, 'inst0')
+        let dst = path.join(inst, 'proj')
+        fs.mkdirSync(dst, { recursive: true })
+        fs.writeFileSync(path.join(dst, 'own.txt'), 'own')
+        return { proj, work, inst, dst }
+    }
+
+    it('[S-R11] 實例內之掛載點型連結被列出並只拆連結本身: 指向處(含其內之連結)不變, 實例移除', function() {
+        if (!isWin) {
+            this.skip()
+        }
+        let a = mkExt(fd)
+        let c = mkInst()
+        makeMountLink(a.ext, path.join(c.dst, 'mnt'))
+        let r = removeE2eInstance({ instRoot: c.inst, workDir: c.work, log: () => {} })
+        assert.strict.deepStrictEqual([r.links, fs.existsSync(c.inst)], [['proj/mnt'], false])
+        a.intact()
+    })
+
+    it('[S-R12] testPending 內之掛載點型連結、testPending 本身為掛載點型連結: 指向處之檔不搬走; 判為連結而實為一般檔者照常搬回', function() {
+        let a = mkExt(fd)
+        let c = mkInst()
+        let from = path.join(c.dst, 'testPending')
+        let to = path.join(c.proj, 'testPending')
+        fs.mkdirSync(from, { recursive: true })
+        fs.writeFileSync(path.join(from, 'own.png'), 'own-evidence')
+        if (isWin) {
+            makeMountLink(a.ext, path.join(from, 'mnt'))
+        }
+        let r = withFakeDirent({ links: [path.join(from, 'own.png')] }, () => removeE2eInstance({ instRoot: c.inst, workDir: c.work, pendingMoves: [{ from, to }], log: () => {} }))
+        assert.strict.deepStrictEqual([r.moved, fs.readdirSync(to)], [[path.join(to, 'own.png')], ['own.png']])
+        a.intact()
+        if (isWin) {
+            let c2 = mkInst()
+            let b = mkExt(fd, 'ext2')
+            let from2 = path.join(c2.dst, 'testPending')
+            makeMountLink(b.ext, from2)
+            let r2 = removeE2eInstance({ instRoot: c2.inst, workDir: c2.work, pendingMoves: [{ from: from2, to }], log: () => {} })
+            assert.strict.deepStrictEqual([r2.moved, r2.links, fs.readdirSync(to)], [[], ['proj/testPending'], ['own.png']])
+            b.intact()
+        }
+    })
+
+    it('[S-R13] 實例根本身為掛載點型連結: 與一般 junction 相同(拆該連結後回驗失敗即停), 指向處不變', function() {
+        if (!isWin) {
+            this.skip()
+        }
+        let got = []
+        for (let kind of ['junction', 'mount']) {
+            let a = mkExt(fd, `ext-${kind}`)
+            let c = mkInst()
+            fs.rmSync(c.inst, { recursive: true, force: true })
+            if (kind === 'mount') {
+                makeMountLink(a.ext, c.inst)
+            }
+            else {
+                fs.symlinkSync(a.ext, c.inst, 'junction')
+            }
+            let step = ''
+            try {
+                removeE2eInstance({ instRoot: c.inst, workDir: c.work, log: () => {} })
+            }
+            catch (err) {
+                step = err.step
+            }
+            got.push([kind, step, fs.existsSync(c.inst)])
+            a.intact()
+        }
+        assert.strict.deepStrictEqual(got, [['junction', 'relist', false], ['mount', 'relist', false]])
+    })
+
+})
+
+
 describe('snapshotLinkTarget／diffLinkTarget', function() {
 
     let fd = path.join(fdRoot, 'snap')
@@ -326,6 +512,41 @@ describe('snapshotLinkTarget／diffLinkTarget', function() {
 
     after(function() {
         fs.rmSync(fdRoot, { recursive: true, force: true })
+    })
+
+    it('[S-T3] 掛載點型目錄連結記為連結、不往下走: 指向處之改動不影響快照; 一般 junction 照舊', function() {
+        if (process.platform !== 'win32') {
+            this.skip()
+        }
+        let base = path.join(fdRoot, 'snapMnt')
+        let ext = path.join(base, 'ext')
+        let tgt = path.join(base, 'tgt')
+        fs.mkdirSync(ext, { recursive: true })
+        fs.mkdirSync(path.join(tgt, 'real'), { recursive: true })
+        fs.writeFileSync(path.join(ext, 'keep.txt'), 'k')
+        fs.writeFileSync(path.join(tgt, 'real', 'f.txt'), '1')
+        try {
+            makeMountLink(ext, path.join(tgt, 'mnt'))
+            fs.symlinkSync(ext, path.join(tgt, 'jn'), 'junction')
+            let before = snapshotLinkTarget(tgt, { meta: false })
+            assert.strict.deepStrictEqual(before.entries, { 'jn': 'l', 'mnt': 'l', 'real': 'd', 'real/f.txt': 'f' })
+            fs.writeFileSync(path.join(ext, 'added.txt'), 'a')
+            assert.strict.deepStrictEqual(diffLinkTarget(before, snapshotLinkTarget(tgt, { meta: false })), { missing: [], changed: [], added: [] })
+        }
+        finally {
+            removeMountLinks()
+            fs.rmdirSync(path.join(tgt, 'jn'))
+        }
+    })
+
+    it('[S-T4] 目錄列舉判為連結之資料夾記為連結(替身); 判為連結而實為一般檔之重剖析點仍記大小與修改時間', function() {
+        let base = path.join(fdRoot, 'snapFake')
+        fs.mkdirSync(path.join(base, 'd'), { recursive: true })
+        fs.writeFileSync(path.join(base, 'd', 'inner.txt'), 'i')
+        fs.writeFileSync(path.join(base, 'f.txt'), 'ff')
+        let r = withFakeDirent({ links: [path.join(base, 'd'), path.join(base, 'f.txt')] }, () => snapshotLinkTarget(base))
+        let st = fs.lstatSync(path.join(base, 'f.txt'))
+        assert.strict.deepStrictEqual(r.entries, { 'd': 'l', 'f.txt': `${st.size}:${st.mtimeMs}` })
     })
 
     it('[S-T1] depth 與 meta; 不存在之目錄 exists 為 false', function() {

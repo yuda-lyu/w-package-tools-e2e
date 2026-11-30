@@ -1,6 +1,6 @@
 {
   "name": "w-package-tools-e2e",
-  "version": "1.0.64",
+  "version": "1.0.65",
   "dependencies": {
     "dotenv": "^18.0.10",
     "json5": "^2.2.3",
@@ -8,10 +8,10 @@
     "pngjs": "^7.0.0",
     "sharp": "^0.35.5",
     "w-playwright": "^1.0.7",
-    "wsemi": "^1.9.87"
+    "wsemi": "^1.9.88"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.32"
+    "w-package-tools": "^1.1.33"
   },
   "scripts": {
     "test": "mocha --no-parallel \"test/*.test.mjs\" --timeout 180000",

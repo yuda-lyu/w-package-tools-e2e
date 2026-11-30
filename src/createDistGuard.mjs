@@ -1,7 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
+import isPathInside from 'wsemi/src/isPathInside.mjs'
 import pidExists from './pidExists.mjs'
+import { isLinkPath } from './listDirLinks.mjs'
 
 
 const MANIFEST = 'manifest.json'
@@ -38,19 +40,15 @@ function listTree(dir, who) {
 }
 
 
-//a 是否為 b 本身或其祖先(皆為絕對路徑; Windows 不分大小寫)
+//a 是否為 b 本身或其祖先(Windows 不分大小寫); 「之內」以 wsemi isPathInside 判定(路徑分段: '..foo' 之類名稱仍在內; 只判字串, 不解析連結)
 function isSameOrAncestor(a, b) {
-    let norm = (p) => {
-        let s = path.resolve(p)
-        return process.platform === 'win32' ? s.toLowerCase() : s
-    }
-    let ra = norm(a)
-    let rb = norm(b)
-    if (ra === rb) {
-        return true
-    }
-    let rel = path.relative(ra, rb)
-    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+    return path.relative(a, b) === '' || isPathInside(a, b)
+}
+
+
+//fp 是否為實體資料夾本身(非連結; 含 lstat 回報為資料夾之掛載點型目錄連結亦非); fp 不存在時拋錯
+function isRealDir(fp) {
+    return fs.lstatSync(fp).isDirectory() && !isLinkPath(fp)
 }
 
 
@@ -65,8 +63,10 @@ function isSameOrAncestor(a, b) {
  * 故：備份途中被結束(無 manifest)時 dist/ 尚未被動，下次 start 丟棄不完整之備份重做；備份完成後任一時點(含建置、useBuild、restore 途中)被結束，
  * 下次 start 先以 manifest 還原 dist/ 再重新備份——dist/ 最終回到「第一次備份時」之位元組(期間若刻意改過 dist/，亦會被還原，start 會印出)。
  * 一律同步 fs(restore 可於 exit／signal 備援內呼叫，非同步不會被等待)。dist/ 內有目錄連結即拋錯不處理(避免遞迴刪除穿過連結)。
+ * dist、snapDir、buildDir 本身須為實體資料夾：為連結者(含lstat回報為資料夾之掛載點型目錄連結)同樣拋錯不處理。
  * 路徑守門(兩者皆為遞迴刪除之對象)：distDir、snapDir 皆須在 projRoot 之內且不得為 projRoot(distDir 亦不得為磁碟根或 projRoot 之祖先)，
  * 兩者不得相同或互為祖孫；刪除 snapDir 前確認其內只有本工具所建之項目(files、manifest.json)，誤指到既有目錄者拋錯不刪。
+ * 「之內」「祖孫」以路徑分段判定(wsemi isPathInside；名稱以'..'起首者如'..dist'仍在之內；Windows不分大小寫；只判路徑字串，不解析符號連結、junction)。
  * 同一 snapDir 同時只能由一個行程使用：manifest 記錄持有者 PID，start 見持有者仍存活即拋錯(不自癒、不動 dist；PID 重用之誤判只會使其拒絕)。
  * 路徑類 opt(projRoot、distDir、snapDir)與 useBuild 之 buildDir、mode 給了而無效即拋錯(fail-closed)：皆為遞迴刪除之對象或是否清空之決定，
  * 比照輸入參數檢測規格之「安全相關 opt 為 K3 之例外」，不改用預設；log、onStep 非函數者視為未給。
@@ -141,7 +141,7 @@ function createDistGuard(opt = {}) {
         if (!fs.existsSync(fdSnap)) {
             return
         }
-        if (!fs.lstatSync(fdSnap).isDirectory()) {
+        if (!isRealDir(fdSnap)) {
             throw new Error(`createDistGuard: snapDir 不是目錄, 不處理(${fdSnap})`)
         }
         let others = fs.readdirSync(fdSnap).filter((n) => !SNAP_ENTRIES.includes(n))
@@ -195,7 +195,7 @@ function createDistGuard(opt = {}) {
     let restoreCore = () => {
         let m = readManifest()
         if (fs.existsSync(fdDist)) {
-            if (!fs.lstatSync(fdDist).isDirectory()) {
+            if (!isRealDir(fdDist)) {
                 throw new Error(`createDistGuard: dist 不是目錄, 不處理(備份保留於 ${fdSnap})`)
             }
             listTree(fdDist, 'dist') //含連結即拋錯, 不刪
@@ -240,7 +240,7 @@ function createDistGuard(opt = {}) {
         }
         rmSnap() //無 manifest 之殘留(備份途中被結束; 此時 dist 尚未被動過)或已還原之舊備份
         let existed = fs.existsSync(fdDist)
-        if (existed && !fs.lstatSync(fdDist).isDirectory()) {
+        if (existed && !isRealDir(fdDist)) {
             throw new Error(`createDistGuard: dist 不是目錄, 不處理(${fdDist})`)
         }
         let m = { existed, pid: process.pid, files: [], dirs: [] }
@@ -292,7 +292,7 @@ function createDistGuard(opt = {}) {
             throw new Error('createDistGuard: buildDir 須為非空字串')
         }
         let fdBuild = path.resolve(projRoot, buildDir)
-        if (!fs.existsSync(fdBuild) || !fs.lstatSync(fdBuild).isDirectory()) {
+        if (!fs.existsSync(fdBuild) || !isRealDir(fdBuild)) {
             throw new Error(`createDistGuard: buildDir 不存在或不是目錄(${fdBuild})`)
         }
         if (isSameOrAncestor(fdBuild, fdDist) || isSameOrAncestor(fdDist, fdBuild)) {

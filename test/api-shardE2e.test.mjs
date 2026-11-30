@@ -5,9 +5,11 @@ import assert from 'assert'
 import EventEmitter from 'events'
 import { spawn, spawnSync } from 'child_process'
 import { fileURLToPath, pathToFileURL } from 'url'
+import isPathInside from 'wsemi/src/isPathInside.mjs'
 import listDirLinks from '../src/listDirLinks.mjs'
 import pidExists from '../src/pidExists.mjs'
 import runShardedE2e, { listProcessTable, reapShardProcesses } from '../src/runShardedE2e.mjs'
+import { execNoSample, isGone } from './tools/procAlive.mjs'
 
 
 //runShardedE2e 之真實整合: test/_tmp/shardE2e/ 下建小專案(小型 HTTP 服務 + mocha 檔, 以 resolveE2ePort 取埠), 真 spawn mocha、真 junction、真殺行程。
@@ -69,7 +71,8 @@ export function record(o) {
 }
 export async function hit(file) {
     let j = await (await fetch('http://127.0.0.1:' + port + '/')).json()
-    record({ file, port, servedBy: j.port, cwd: process.cwd(), offset: process.env.E2E_PORT_OFFSET, hold: process.env.E2E_PORT_HOLD, envExists: fs.existsSync('.env'), mochaPid: process.pid, svcPid: j.pid })
+    //at: 寫紀錄之當下(mochaPid、svcPid 此時由該二行程持有), 供以「PID＋起始時間」判行程是否仍在(test/tools/procAlive.mjs)
+    record({ file, port, servedBy: j.port, cwd: process.cwd(), offset: process.env.E2E_PORT_OFFSET, hold: process.env.E2E_PORT_HOLD, envExists: fs.existsSync('.env'), mochaPid: process.pid, svcPid: j.pid, at: Date.now() })
 }
 //等取樣把服務記入鎖檔(實例位於 <workDir>/inst<N>/<專案名>)
 export async function waitSampled(pid) {
@@ -306,18 +309,8 @@ exit 0
 }
 
 
-//使孤兒「未曾被取樣」: mocha 存活期間行程表一律回失敗(取樣與鎖檔都記不到), mocha 結束後才給真實表; 其餘(下殺)走真實。mocha 開跑後第一次取樣有時趕得上服務, 不注入則結果不定
-function execNoSample(fx) {
-    return (prog, args, o) => {
-        if (o.src === 'table') {
-            let rec = fx.records()[0]
-            if (!rec || pidExists(rec.mochaPid)) {
-                return { status: 1, stdout: '' }
-            }
-        }
-        return spawnSync(prog, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: o.timeout, maxBuffer: o.maxBuffer, windowsHide: true })
-    }
-}
+//行程類斷言失敗時一併印出工具之警告與收尾紀錄(查表失敗、下殺判定、埠未釋放), 偶發時當次即有成因證據
+let shardWarns = (logs) => logs.filter((l) => /警告|未釋放|下殺|✘/.test(l)).join('\n')
 
 
 //結束時拆掉夾具內之連結後才刪除(含真實 mocha 之 junction)
@@ -391,7 +384,7 @@ describe('runShardedE2e', function() {
                 let s = fs.readFileSync(g.logPath, 'utf8')
                 assert.strict.ok(/passing/.test(s), g.logPath)
                 assert.strict.ok(!s.includes(SECRET))
-                assert.strict.ok(g.logPath.startsWith(r.outDir))
+                assert.strict.ok(isPathInside(r.outDir, g.logPath), g.logPath)
             }
             assert.strict.ok(!logs.join('\n').includes(SECRET))
             assert.strict.ok(fs.existsSync(path.join(r.outDir, 'summary.json')))
@@ -471,8 +464,16 @@ describe('runShardedE2e', function() {
             await assert.rejects(runShardedE2e({ root: fx.root, ports: [65500], instances: 2, availMemGb: 64, ...silent }), /超過 65535/)
             await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], officialOnly: ['e2e-x.test.mjs'], ...silent }), /officialOnly 含不存在之檔名/)
             await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], testDir: 'none', ...silent }), /沒有 e2e-\*\.test\.mjs/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: fx.root, ...silent }), /workDir 不可為專案根或其上層/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: path.dirname(fx.root), ...silent }), /workDir 不可為專案根或其上層/)
+            //探測連結: workDir 之守門一旦失效, 來源樹連結檢查於複製之前拋錯, 不會把專案根複製進自己之內
+            let fdProbe = path.join(fx.root, '_probeLink')
+            fs.symlinkSync(path.join(fx.root, 'src'), fdProbe, 'junction')
+            try {
+                await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: fx.root, ...silent }), /workDir 不可為專案根或其上層/)
+                await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: path.dirname(fx.root), ...silent }), /workDir 不可為專案根或其上層/)
+            }
+            finally {
+                fs.rmdirSync(fdProbe)
+            }
             await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: path.join(fx.root, 'node_modules', 'x'), ...silent }), /workDir 不可位於/)
             await assert.rejects(runShardedE2e({}), /root 為必填字串/)
             await assert.rejects(runShardedE2e({ root: path.join(fx.root, 'none') }), /root 不存在/)
@@ -597,7 +598,7 @@ describe('runShardedE2e', function() {
             let { pm } = await runApi(fx, { instances: 2, durations: { 'e2e-a.test.mjs': 2, 'e2e-b.test.mjs': 1 }, treeSampleMs: 200 })
             let r = await pm
             let rec = fx.records().find((v) => v.file === 'a')
-            assert.strict.equal(pidExists(rec.svcPid), false, '孤兒服務應已被終止')
+            assert.strict.equal(isGone(rec.svcPid, rec.at), true, '孤兒服務應已被終止')
             //fixture 等取樣後才硬殺: 依據必為 identity; 未曾被取樣之情形見 [S-I12b]
             let killed = r.kills.find((v) => v.pid === rec.svcPid)
             assert.ok(killed, JSON.stringify(r.kills))
@@ -617,24 +618,26 @@ describe('runShardedE2e', function() {
         //pe309: 改寫。原為「依環境變數標記確認身分後下殺」; 拿掉環境區塊與工作目錄證據後, 未曾被取樣之孤兒(不論工作目錄在實例內外)一律不殺, 占埠者大聲報錯
         it('[S-I12b] 根被硬殺且服務未曾被取樣(工作目錄在實例內): 不下殺, 大聲報錯、實例保留、離開碼非 0; 停掉後重跑清除', async function() {
             let fx = mkFixture({ a: 'hardkill' })
-            let { pm, logs } = await runApi(fx, { instances: 1, exec: execNoSample(fx) })
+            let { pm, logs } = await runApi(fx, { instances: 1, exec: execNoSample(fx.records) })
             let r = await pm
             let rec = fx.records().find((v) => v.file === 'a')
             try {
                 assert.strict.equal(r.knownCount.total, 0, '未曾被取樣')
-                assert.strict.equal(pidExists(rec.svcPid), true, '未確認身分不得下殺')
+                assert.strict.equal(isGone(rec.svcPid, rec.at), false, '未確認身分不得下殺')
                 assert.strict.ok(!r.kills.some((v) => v.pid === rec.svcPid), JSON.stringify(r.kills))
-                assert.strict.ok(r.killSkipped.some((v) => v.pid === rec.svcPid && v.reason === 'no-evidence' && v.port === rec.port), JSON.stringify(r.killSkipped))
+                assert.strict.ok(r.killSkipped.some((v) => v.pid === rec.svcPid && v.reason === 'no-evidence' && v.port === rec.port), `${JSON.stringify(r.killSkipped)}\n${shardWarns(logs)}`)
                 assert.strict.notEqual(r.exitCode, 0)
                 assert.strict.ok(r.teardownErrors.some((e) => e.includes(`埠 ${rec.port} 未釋放`) && e.includes(`PID ${rec.svcPid}`)), r.teardownErrors.join('|'))
                 assert.strict.ok(logs.some((l) => l.includes(`埠 ${rec.port} 之監聽者 PID ${rec.svcPid}`) && /無身分證據, 不下殺/.test(l)), logs.join('\n'))
                 assert.strict.equal(fs.existsSync(path.join(fx.workDir, 'inst0', 'proj')), true, '實例保留待查')
             }
             finally {
-                //只殺本測試自建之服務(紀錄內之 PID, 仍占本測試之埠)
-                spawnSync('taskkill', ['/F', '/PID', String(rec.svcPid)], { stdio: 'ignore', windowsHide: true })
+                //只殺本測試自建之服務(紀錄內之 PID, 仍占本測試之埠; 已確認不在者不下殺, 其 PID 可能已屬他人)
+                if (!isGone(rec.svcPid, rec.at)) {
+                    spawnSync('taskkill', ['/F', '/PID', String(rec.svcPid)], { stdio: 'ignore', windowsHide: true })
+                }
             }
-            await until(() => !pidExists(rec.svcPid), '服務已停')
+            await until(() => isGone(rec.svcPid, rec.at), '服務已停')
             fs.writeFileSync(path.join(fx.root, 'test', 'e2e-a.test.mjs'), 'describe(\'a\', function() {\n    it(\'x\', function() {})\n})\n')
             let r2 = await (await runApi(fx, { instances: 1 })).pm
             assert.strict.equal(r2.exitCode, 0)
@@ -657,8 +660,8 @@ describe('runShardedE2e', function() {
             //子行程是被終止, 不是等到閘門逾時才自己結束: 各組皆未跑完、也沒有因逾時而失敗之案
             assert.strict.deepEqual(r.groups.map((g) => [g.complete, g.failing]), [[false, 0], [false, 0]])
             for (let rec of recs) {
-                assert.strict.equal(pidExists(rec.mochaPid), false)
-                assert.strict.equal(pidExists(rec.svcPid), false)
+                assert.strict.equal(isGone(rec.mochaPid, rec.at), true)
+                assert.strict.equal(isGone(rec.svcPid, rec.at), true)
                 assert.strict.equal(await bindFree(rec.port), true)
             }
             assert.strict.equal(proc.listenerCount('SIGTERM'), 0)
@@ -687,7 +690,7 @@ describe('runShardedE2e', function() {
             let { code } = await c.closed
             assert.strict.equal(code, process.platform === 'win32' ? 149 : 143, c.out())
             assert.strict.ok(/收到 SIG(BREAK|TERM)/.test(c.out()), c.out())
-            assert.strict.equal(pidExists(rec.svcPid), false)
+            assert.strict.equal(isGone(rec.svcPid, rec.at), true)
             assert.strict.equal(await bindFree(rec.port), true)
             assertInstancesGone(fx)
             assertTargetsIntact(fx)
@@ -733,7 +736,7 @@ exit $LASTEXITCODE
             }
             await until(() => /離開碼 130/.test(readOut()), `收尾完成; 輸出: ${readOut()}`)
             assert.strict.ok(/收到 SIGINT/.test(readOut()), readOut())
-            assert.strict.equal(pidExists(rec.svcPid), false)
+            assert.strict.equal(isGone(rec.svcPid, rec.at), true)
             assert.strict.equal(await bindFree(rec.port), true)
             assertInstancesGone(fx)
             assertTargetsIntact(fx)
@@ -758,15 +761,15 @@ exit $LASTEXITCODE
             c.child.kill('SIGKILL')
             await c.closed
             assert.strict.equal(fs.existsSync(path.join(fx.workDir, 'inst0', 'proj')), true, '硬殺後實例殘留')
-            assert.strict.equal(pidExists(rec.svcPid), true, '硬殺後服務成孤兒')
+            assert.strict.equal(isGone(rec.svcPid, rec.at), false, '硬殺後服務成孤兒')
             fs.writeFileSync(fx.fpGate, 'open') //本次讓閘門直接放行
             let { pm, logs } = await runApi(fx, { instances: 1 })
             let r = await pm
             assert.strict.ok(logs.some((l) => /接手已死之鎖/.test(l)), logs.join('\n'))
             assert.strict.ok(logs.some((l) => /清除上次中斷之殘留實例/.test(l)), logs.join('\n'))
             assert.strict.equal(r.exitCode, 0, logs.join('\n'))
-            assert.strict.equal(pidExists(rec.mochaPid), false)
-            assert.strict.equal(pidExists(rec.svcPid), false, '孤兒服務應已被終止')
+            assert.strict.equal(isGone(rec.mochaPid, rec.at), true)
+            assert.strict.equal(isGone(rec.svcPid, rec.at), true, '孤兒服務應已被終止')
             let killed = r.kills.find((v) => v.pid === rec.svcPid)
             assert.ok(killed, JSON.stringify(r.kills))
             assert.strict.deepEqual([killed.basis, killed.phase, killed.result], ['identity', 'stale-lock', 'killed'])
@@ -778,23 +781,25 @@ exit $LASTEXITCODE
         //[S-I26](工作目錄位於實例內即下殺)已刪除: 依據 instance-cwd 不復存在; 同一情境之新行為見 [S-I12b]
         it('[S-I27] 孤兒之取捨: 未曾被取樣且工作目錄在實例外之服務不下殺, 大聲報錯、實例保留、離開碼非 0; 停掉後重跑清除', async function() {
             let fx = mkFixture({ a: 'hardkillOutside' })
-            let { pm, logs } = await runApi(fx, { instances: 1, exec: execNoSample(fx) })
+            let { pm, logs } = await runApi(fx, { instances: 1, exec: execNoSample(fx.records) })
             let r = await pm
             let rec = fx.records().find((v) => v.file === 'a')
             try {
-                assert.strict.equal(pidExists(rec.svcPid), true, '未確認身分不得下殺')
+                assert.strict.equal(isGone(rec.svcPid, rec.at), false, '未確認身分不得下殺')
                 assert.strict.ok(!r.kills.some((v) => v.pid === rec.svcPid), JSON.stringify(r.kills))
-                assert.strict.ok(r.killSkipped.some((v) => v.pid === rec.svcPid && v.reason === 'no-evidence'), JSON.stringify(r.killSkipped))
+                assert.strict.ok(r.killSkipped.some((v) => v.pid === rec.svcPid && v.reason === 'no-evidence'), `${JSON.stringify(r.killSkipped)}\n${shardWarns(logs)}`)
                 assert.strict.notEqual(r.exitCode, 0)
                 assert.strict.ok(r.teardownErrors.some((e) => e.includes(`埠 ${rec.port} 未釋放`) && e.includes(`PID ${rec.svcPid}`)), r.teardownErrors.join('|'))
                 assert.strict.ok(logs.some((l) => l.includes(`埠 ${rec.port} 之監聽者 PID ${rec.svcPid}`) && /無身分證據, 不下殺/.test(l)), logs.join('\n'))
                 assert.strict.equal(fs.existsSync(path.join(fx.workDir, 'inst0', 'proj')), true, '實例保留待查')
             }
             finally {
-                //只殺本測試自建之服務(紀錄內之 PID, 仍占本測試之埠)
-                spawnSync('taskkill', ['/F', '/PID', String(rec.svcPid)], { stdio: 'ignore', windowsHide: true })
+                //只殺本測試自建之服務(紀錄內之 PID, 仍占本測試之埠; 已確認不在者不下殺, 其 PID 可能已屬他人)
+                if (!isGone(rec.svcPid, rec.at)) {
+                    spawnSync('taskkill', ['/F', '/PID', String(rec.svcPid)], { stdio: 'ignore', windowsHide: true })
+                }
             }
-            await until(() => !pidExists(rec.svcPid), '服務已停')
+            await until(() => isGone(rec.svcPid, rec.at), '服務已停')
             fs.writeFileSync(path.join(fx.root, 'test', 'e2e-a.test.mjs'), 'describe(\'a\', function() {\n    it(\'x\', function() {})\n})\n')
             let r2 = await (await runApi(fx, { instances: 1 })).pm
             assert.strict.equal(r2.exitCode, 0)
