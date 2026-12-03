@@ -9,7 +9,7 @@
 - 會改變使用端標準圖像素之變更: 框幾何(`BOX_PAD`／`BOX_STROKE`／圓角、`itemsUnionBox` 之 fit 與 inkPad、`inkRect`、`gridContentBox`、`canvasInkRects`)、截圖序列(`captureStable` 之 settle、靜態影格、遮罩)、啟動旗標(`chromiumLaunchArgs`, 改動即全量重產)、依賴升版(w-playwright 所釘之 playwright-core 帶入之 Chromium, 2026-11-13 起本套件不直接依賴 playwright; pixelmatch 主版號之色差度量與 `src/pixelmatchOpt.mjs` 之任一選項, 2026-11-09 起為 pixelmatch 8, 見「pixelmatch 8 之比對參數」).改之前先評估, 發版說明明列, 使用端須重產受影響之圖並逐張審.
 - 深層引用 `w-package-tools-e2e/src/<名>.mjs`, 無 `main`／`exports`: 任何檔都可被引用; 套件內不能以套件名引用自己, 測試一律以 `../src/` 相對引用.
 - 共用入口 `src/WPackageToolsE2e.mjs`(2026-09-29, 仿 w-dispatch-ai 之 `WDispatchAi.mjs`): 匯入 `src/` 內其他全部模組並加 `BOX_PAD`／`BOX_STROKE`／`INK_PAD`, 依 README §1 分組排列; 引用它會一併載入全部模組與依賴(w-playwright、sharp).`tools/*.mjs` 為可執行腳本(引用即解析 argv, 無參數時 `process.exit(2)`), 絕不可匯入入口.`test/unit-WPackageToolsE2e.test.mjs` 以目錄列舉守門: `src/` 新增模組未登錄於入口即失敗(已以暫放未登錄之探針模組驗證會擋).
-- 依賴只用 w-playwright(經 `launchBrowser`; 2026-11-13 起取代 playwright, 規則見 `sgud/rule/rulebook_launch.md`)、pixelmatch、pngjs、sharp、json5, 以及 wsemi(2026-10-30 起, 僅 `listenerPids` 深層引用 `wsemi/src/execProcessPortPidsSync.mjs`, 不經 wsemi 主入口之 dist 全包); 不引入 lodash.外部副作用(exec、spawn、fetch、process、globalThis、寫檔函數或落點)皆可由 opt 注入, 行程類原語因此能以假物件單元測試.
+- 依賴只用 w-playwright(經 `launchBrowser`; 2026-11-13 起取代 playwright, 規則見 `sgud/rule/rulebook_launch.md`)、pixelmatch、pngjs、sharp、json5, 以及 wsemi(2026-10-30 起; 深層引用 `wsemi/src/<名>.mjs`, 清單見 `README.md` 之依賴說明, 不經 wsemi 主入口之 dist 全包; dayjs 由 wsemi 提供, `package.json` 不宣告); 不引入 lodash.外部副作用(exec、spawn、fetch、process、globalThis、寫檔函數或落點)皆可由 opt 注入, 行程類原語因此能以假物件單元測試.
 
 ## 功能與目的(2026-09-30 現況)
 
@@ -242,6 +242,12 @@
 - **「檔案存在而讀不出」屬暫時性(複審 C 小注)**: `readHolder` 對不存在與讀不出一律回 `null`;寫入前須以 `fs.existsSync` 區分,存在而讀不出(寫到一半、被占用)計入 `write-failed` 重試,否則被當成「預約檔不存在」而不重試(`[NO09c]`).
 - **`async` 之注入函數**: `tableAsync` 若為 `async (cb) => {...}` 而拋錯,回傳之 Promise 被拒絕,原先無人處理(unhandled rejection),且要等到逾時才算失敗;現附 `.then(undefined, () => finish(null))`(`[NO02e]`).
 - **`unref` 之取捨**: 重試與逾時計時器皆 `unref`(不阻擋行程結束,與原本 `cp.unref()` 一致),代價是「`await noteOwn()` 而行程別無事件迴圈保持者」(如純腳本、服務行程亦已結束)時,Promise 可能永不解開而行程結束;mocha 與使用端(有服務行程、測試執行器)不受影響,JSDoc 已寫明.
+
+## 注意事項: 日期與時間字串(2026-12-04 rwpe; 主控第 846 項; 規則見 `sgud/rule/rulebook_shard.md` S-O5)
+
+- 日期處理優先用 wsemi 之日期函數, 不自寫曆法運算; 本套件唯一之**本機時間**格式化為 `runShardedE2e` 之預設輸出夾名(`nowms2strp` 後插分隔).
+- 證據檔名(`assertBaselineMatch`、`createBaselineCollector`、`reviewPendingShots` 之 since)、日誌與行程紀錄為 **UTC** ISO(原生 `toISOString`), 刻意不改: wsemi 之 `now*` 皆為本機時間, 改用即改變時區語意, 且 since 比較與使用端已留存之證據檔名依賴 UTC.
+- 驗本機時間語意之作法: node 子行程以 `env.TZ` 指定時區並斷言 `getTimezoneOffset`(Git Bash 之 `TZ=區/城` 不傳給原生程式); 假時鐘用 `Date` 子類只固定無參數之建構(dayjs 取「現在」亦經此), 期望值手算.
 
 ## 注意事項: 套件維護與驗證(2026-09-29, 移入)
 

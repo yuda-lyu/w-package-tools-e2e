@@ -17,7 +17,7 @@
 
 ## 2. 規則與測試對照
 
-測試檔: `test/unit-planE2eShards.test.mjs`(S-G*、S-M*)、`test/unit-removeE2eInstance.test.mjs`(S-R*、S-L*、S-T*)、`test/api-shardE2e.test.mjs`(S-I*、S-A*)、`test/api-shardE2ePaths.test.mjs`(S-D*)、`test/unit-shardProcIdentity.test.mjs`(S-P*、S-V*)、`test/api-shardKillIdentity.test.mjs`(S-W*)、`test/api-shardProcAlive.test.mjs`(S-TH*, 測試輔助).
+測試檔: `test/unit-planE2eShards.test.mjs`(S-G*、S-M*)、`test/unit-removeE2eInstance.test.mjs`(S-R*、S-L*、S-T*)、`test/api-shardE2e.test.mjs`(S-I*、S-A*)、`test/api-shardE2ePaths.test.mjs`(S-D*)、`test/unit-shardProcIdentity.test.mjs`(S-P*、S-V*)、`test/api-shardKillIdentity.test.mjs`(S-W*)、`test/api-shardProcAlive.test.mjs`(S-TH*, 測試輔助)、`test/unit-shardOutDirStamp.test.mjs`(S-O5; 時區以 node 子行程 `test/tools/shardStampChild.mjs` 之 `env.TZ` 指定並斷言 `getTimezoneOffset`, 假時鐘只固定無參數之 `new Date()`).
 
 | 編號 | 規則 | 實作 | 測試 |
 |---|---|---|---|
@@ -54,6 +54,7 @@
 | S-O2 | 印 mocha 同格式之 `N passing`、`M failing`、`P pending`(一律印三行)與失敗標題; 回傳含各組結果與實際耗時 | 同上 | `[S-I1]`、`[S-I7]` |
 | S-O3 | 印可貼回之 `durations`(分); `updateDurations` 才寫回, 只改 `durations` 內實測到之鍵 | 同上 | `[S-I1]`、`[S-I2]` |
 | S-O4 | 測試層以 root after 呼叫 `process.exit` 時 run end 不發生: 報告器每個事件皆寫檔, 工具以 `total` 判定是否跑完 | `shardE2eReporter`、`runShardedE2e` | `[S-I8]` |
+| S-O5 | 未給 `outDir`(非字串或空字串視為未給)時為 `<root>/tmp/e2e-shards-out/<時間>`; `<時間>` 為**執行主機之本機時間** `YYYYMMDD-HHmmss-SSS`(供人對照主機時鐘找輸出夾; 本機時間為刻意, 非固定時區), 由 wsemi `nowms2strp` 產生後插入分隔, 本套件不自寫曆法格式化(主控 2026-12-03 第 846 項; 年份 0000～0999 補足四位, 實際「現在」不會發生) | `stamp`、`runShardedE2e` | `[S-O5]` |
 | S-CLI | `--plan` 不取鎖、不建立任何東西; 參數錯誤離開碼 2; 開跑前之問題離開碼 1 | `tools/shardE2e.mjs` | `[S-I3]` |
 | S-V1 | **不變式: 未經正面確認身分之行程一律不殺**(取樣、收尾、鎖檔殘留、占埠監聽者皆同). 可下殺: `identity`(PID 與起始時間完全相同, 容差 0)、`chain:<父>`(S-V2); 根為 `own-child-handle` | `reapShardProcesses` | `[S-V1]`、`[S-V1b]`、`[S-V2]`、`[S-V4]`、`[S-V5]`、`[S-W1]` |
 | S-V2 | 只沿存活父子鏈走: 父身分已確認且存活, 子之起始不早於父. 已結束之父不走其下(ParentProcessId 不清除且 PID 會回收); 起始早於存活之父者為假關係 | `walkLiveTree`、`findProcessDescendants` | `[S-P1]`～`[S-P4]`、`[S-V5]` |
@@ -91,15 +92,17 @@
 - **接線檢查是文字掃描**(S-C4): 只證明有提及, 不證明接線正確; 正確性由專案導入時之首次等價驗證負責(全域技能 §5.2 第 7 點).
 - POSIX 路徑(`ps`、`kill -9`)只有注入測試, 未實機跑過; 本機為 Windows.
 - `durations` 不含 mocha 載入檔案之時間與 root 層 hook.
+- 輸出夾名(S-O5)經共用 dayjs 之格式化: 同一行程之 dayjs 若被擴充 `preParsePostFormat` 且全域語系設為 `ar` 等非 ASCII 數字之語系, 夾名成為該語系數字且不插分隔(實測; 只設語系不影響). 屬 wsemi `now*2strp` 之行為, 已列回饋.
 
 ## 5. 改動範圍 → e2e 檔
 
-本工具不碰瀏覽器, 無對應之 e2e 檔; 改動後跑 `test/unit-planE2eShards.test.mjs`、`test/unit-removeE2eInstance.test.mjs`、`test/unit-shardProcIdentity.test.mjs`、`test/api-shardKillIdentity.test.mjs`、`test/api-shardE2e.test.mjs`、`test/api-shardE2ePaths.test.mjs`(不用固定埠)、`test/unit-WPackageToolsE2e.test.mjs`; 改 `test/tools/procAlive.mjs` 跑 `test/api-shardProcAlive.test.mjs`、`test/api-shardE2e.test.mjs`; 改 `src/listDirLinks.mjs` 另跑 `test/unit-distTools.test.mjs`(`createDistGuard` 引用 `isLinkPath`).固定埠: 19200、19210、19300、19310、19400、19500(須空閒); 埠被占用改下一槽之案會用到 19500、19600 以內.
+本工具不碰瀏覽器, 無對應之 e2e 檔; 改動後跑 `test/unit-planE2eShards.test.mjs`、`test/unit-removeE2eInstance.test.mjs`、`test/unit-shardProcIdentity.test.mjs`、`test/api-shardKillIdentity.test.mjs`、`test/api-shardE2e.test.mjs`、`test/api-shardE2ePaths.test.mjs`(不用固定埠)、`test/unit-WPackageToolsE2e.test.mjs`; 改 `test/tools/procAlive.mjs` 跑 `test/api-shardProcAlive.test.mjs`、`test/api-shardE2e.test.mjs`; 改 `src/listDirLinks.mjs` 另跑 `test/unit-distTools.test.mjs`(`createDistGuard` 引用 `isLinkPath`); 改輸出夾名(S-O5, `stamp`)或升 wsemi 跑 `test/unit-shardOutDirStamp.test.mjs`.固定埠: 19200、19210、19300、19310、19400、19500(須空閒); 埠被占用改下一槽之案會用到 19500、19600 以內.
 
 **變異測試只跑 `unit-shardProcIdentity`、`api-shardKillIdentity`**: 這兩檔之下殺一律走注入、不轉送; `api-shardE2e` 為真實下殺, 判定被變異時可能傷到無關行程, 只有不動判定之變異(如只移除紀錄、只減少下殺)才可跑; 使孤兒存活之變異另須於每項之後收掉本批次起之夾具服務(PID 於服務啟動時記下, 且起始晚於該項開始者).**路徑內判定(S-D1)之變異只跑 `api-shardE2ePaths`**: 其守門拒收案皆 `plan:true`、實跑案之 `workDir` 內有探測連結; 守門或排除失效時不會複製專案根進自己之內.`api-shardE2e` `[S-I5]` 之 `workDir`＝專案根案亦有探測連結, 但該檔仍屬上句之限制.
 
 ## 6. 變更紀錄
 
+- 2026-12-04(rwpe): S-O5(預設輸出夾名之時間字串改由 wsemi `nowms2strp` 產生, 刪除自寫格式化; 格式與本機時間語意不變, 唯一差異為年份小於 1000 時補足四位〔實際「現在」不會發生〕; wsemi 依賴 `^1.9.97`).
 - 2026-11-30(pte737c): S-TH1(測試輔助改以 PID＋起始時間判行程是否仍在; 只改測試).
 - 2026-11-30(pte737b): S-L2(掛載點型目錄連結視為連結; README §5 之 2026-11-30 條).
 - 2026-11-30(pte737): S-D1(`workDir` 守門與 `workDir`／`outDir` 之排除改經 wsemi `isPathInside`; README §5 之 2026-11-30 條).

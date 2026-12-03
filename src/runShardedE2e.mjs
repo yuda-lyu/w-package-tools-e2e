@@ -4,6 +4,7 @@ import path from 'path'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
+import nowms2strp from 'wsemi/src/nowms2strp.mjs'
 import planE2eShards from './planE2eShards.mjs'
 import listDirLinks from './listDirLinks.mjs'
 import removeE2eInstance, { snapshotLinkTarget } from './removeE2eInstance.mjs'
@@ -275,11 +276,9 @@ function isPortOffsetAdopted(root, testDir) {
 }
 
 
-//時間字串(輸出夾名)
+//時間字串(輸出夾名): 執行主機之本機時間YYYYMMDD-HHmmss-SSS(供人對照主機時鐘找輸出夾); wsemi nowms2strp回傳YYYYMMDDHHmmssSSS, 只插入分隔
 function stamp() {
-    let d = new Date()
-    let z = (n, w = 2) => String(n).padStart(w, '0')
-    return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}-${z(d.getMilliseconds(), 3)}`
+    return nowms2strp().replace(/(\d{6})(\d{3})$/, '-$1-$2')
 }
 
 
@@ -335,7 +334,7 @@ function printPlan(plan, table, portStep, log) {
  * @param {Number} [opt.availMemGb] 輸入可用記憶體(GB)，預設os.freemem()，供測試注入
  * @param {String} [opt.testDir='test'] 輸入測試檔目錄字串(相對root)，預設'test'
  * @param {String} [opt.workDir='<root>/tmp/e2e-shards'] 輸入實例與鎖檔之工作目錄字串，相對路徑以root解析，實例位於<workDir>/inst<N>/<專案名>；實例含.env等憑證副本，須位於gitignore範圍內
- * @param {String} [opt.outDir='<root>/tmp/e2e-shards-out/<時間>'] 輸入各組log、統計與summary.json之輸出目錄字串，相對路徑以root解析
+ * @param {String} [opt.outDir='<root>/tmp/e2e-shards-out/<時間>'] 輸入各組log、統計與summary.json之輸出目錄字串，相對路徑以root解析；<時間>為執行主機之本機時間YYYYMMDD-HHmmss-SSS
  * @param {Array} [opt.mochaArgs=['--timeout','180000']] 輸入附加於檔案之後之mocha參數陣列，不可含--reporter、-R、--baseline、--parallel、-p
  * @param {Number} [opt.groupTimeoutMs=14400000] 輸入每組之執行上限毫秒數，逾時樹狀終止該組並判為未跑完，預設14400000(4小時)
  * @param {Number} [opt.progressMs=300000] 輸入進度列印間隔毫秒數，預設300000(5分)
