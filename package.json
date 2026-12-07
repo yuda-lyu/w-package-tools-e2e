@@ -1,17 +1,18 @@
 {
   "name": "w-package-tools-e2e",
-  "version": "1.0.77",
+  "version": "1.0.78",
+  "description": "Playwright之e2e測試與標準圖比對共用工具",
   "dependencies": {
     "dotenv": "^18.0.10",
     "json5": "^2.2.3",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
     "sharp": "^0.35.6",
-    "w-playwright": "^1.0.11",
-    "wsemi": "^1.9.106"
+    "w-playwright": "^1.0.12",
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36"
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --no-parallel \"test/*.test.mjs\" --timeout 180000",
@@ -24,7 +25,12 @@
   "keywords": [
     "package",
     "tool",
-    "build"
+    "build",
+    "e2e",
+    "playwright",
+    "screenshot",
+    "標準圖",
+    "pixel baseline"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"
