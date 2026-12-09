@@ -1,6 +1,6 @@
 {
   "name": "w-package-tools-e2e",
-  "version": "1.0.82",
+  "version": "1.0.83",
   "description": "Playwright之e2e測試與標準圖比對共用工具",
   "dependencies": {
     "dotenv": "^18.0.10",
@@ -9,7 +9,7 @@
     "pngjs": "^7.0.0",
     "sharp": "^0.35.6",
     "w-playwright": "^1.0.14",
-    "wsemi": "^1.9.111"
+    "wsemi": "^1.9.112"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.40"
