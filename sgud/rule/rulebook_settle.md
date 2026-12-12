@@ -1,6 +1,6 @@
 # 規則帳本: settle 掛鉤之元件辨識(`waitDrawerReady`)
 
-本檔為規則帳本分檔(索引見 `rulebook.md`),記 `src/waitDrawerReady.mjs` 如何從頁面中認出 WDrawer,以及對應測試.編列依據: Gitea #35(使用端提出:`waitDrawerReady` 之裸 `[state]` 會比對到 w-component-vue 2.5.35 新增 `state` 屬性之元件;2026-11-01 修正,報告 `C:\opensrcOper\dnow\20261031234910\agent-out\pte35-修正報告.md`).
+本檔為規則帳本分檔(索引見 `rulebook.md`),記 `src/waitDrawerReady.mjs` 如何從頁面中認出 WDrawer,以及對應測試.編列依據: Gitea #35(使用端提出:`waitDrawerReady` 之裸 `[state]` 會比對到 w-component-vue 2.5.35 新增 `state` 屬性之元件;2026-11-01 修正).
 
 ## 1. 帶 `state` 屬性之元件全表(w-component-vue 2.5.35)
 

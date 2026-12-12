@@ -5,7 +5,7 @@ import checkPortFree, { waitPortsFree } from '../src/checkPortFree.mjs'
 
 //checkPortFree 之試綁定順序、第 5 種(ipv6Only 之 ::)與無 IPv6 之處置(pe316)。
 //以替身取代 net.createServer(不碰真實埠; 真實占用者見 api-checkPortFree): 依 listen 收到之 { host, ipv6Only } 決定回應。
-//規格 C:/opensrcOper/dspec/e2e埠與多套件同跑.md E1、E4; 帳本 sgud/rule/rulebook_port.md R-26。
+//規格〈e2e埠與多套件同跑〉E1、E4; 帳本 sgud/rule/rulebook_port.md R-26。
 
 
 let origCreate = net.createServer

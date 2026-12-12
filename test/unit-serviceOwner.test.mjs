@@ -8,7 +8,7 @@ import { PORT_QUERY_TIMEOUT_MS } from '../src/listenerPids.mjs'
 import { psOut, ok } from './tools/portPidsFake.mjs'
 
 
-//就緒核對與 restart 查詢失敗之單元測試(規格 C:/opensrcOper/dspec/e2e埠與多套件同跑.md E4、E5; 帳本 sgud/rule/rulebook_port.md R-15～R-20)。
+//就緒核對與 restart 查詢失敗之單元測試(規格〈e2e埠與多套件同跑〉E4、E5; 帳本 sgud/rule/rulebook_port.md R-15～R-20)。
 //行程表與監聽者一律注入, 不碰真實埠與行程; 真實行程見 api-serviceOwner。
 
 
