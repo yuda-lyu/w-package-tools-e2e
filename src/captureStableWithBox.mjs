@@ -5,6 +5,64 @@ import waitStyleSheets from './waitStyleSheets.mjs'
 import waitScrollIdle from './waitScrollIdle.mjs'
 
 
+//被蓋住檢查之上緣探測點: 目標上緣往下之像素數(水平取中點)
+const COVER_TOP_PROBE_PX = 6
+
+
+//於頁面內對單一元素做版面判定(經 evaluate 序列化, 須自足, 不得引用模組內之變數)
+//  arg.mode 'tall'：回傳目標是否「比其可視區(視窗與各層捲動/裁切祖先之交集)大且已部分入鏡」(捲入前判定)
+//  arg.mode 'cover'：回傳 { kind, desc } 或 null——kind 'center' 為中心點被他物蓋住、'top' 為上緣探測點(arg.probePx)被他物蓋住, desc 為蓋住者之簡述；
+//    最上層元素為目標本身、其子孫或祖先者不算蓋住(同改版前之中心點判定)；中心與上緣皆被蓋住時只回中心；
+//    上緣僅於「目標高度不大於其可視區、上緣在視窗內、高度大於探測距離」時判定(高於可視區者多為整個檢視面板，其上緣可能合法地位於標題帶之下，判之會大面積新誤報，故不判且上緣被蓋住時漏報，見帳本 rulebook_cover.md §3；上緣不在視窗內時 elementFromPoint 無從判定)
+function inspectInPage(el, arg) {
+    let r = el.getBoundingClientRect()
+    let vis = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        let cs = window.getComputedStyle(p)
+        if (/(auto|scroll|hidden)/.test(`${cs.overflowX} ${cs.overflowY}`)) {
+            let pr = p.getBoundingClientRect()
+            vis = { left: Math.max(vis.left, pr.left), top: Math.max(vis.top, pr.top), right: Math.min(vis.right, pr.right), bottom: Math.min(vis.bottom, pr.bottom) }
+        }
+    }
+    let tallV = r.height > (vis.bottom - vis.top) + 1
+    if (arg.mode === 'tall') {
+        let inView = r.right > vis.left && r.left < vis.right && r.bottom > vis.top && r.top < vis.bottom
+        let tooBig = tallV || r.width > (vis.right - vis.left) + 1
+        return inView && tooBig
+    }
+    if (r.width <= 0 || r.height <= 0) {
+        return null
+    }
+    let hitAt = (x, y) => {
+        let h = document.elementFromPoint(x, y)
+        if (!h || el.contains(h) || h.contains(el)) {
+            return null
+        }
+        let cls = (typeof h.className === 'string' && h.className.trim()) ? `.${h.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''
+        let shield = (h.closest('[style*="overscroll-behavior"]') ? '(彈窗遮罩層內)' : '')
+        let txt = (h.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 30)
+        return `${h.tagName.toLowerCase()}${cls}${shield}${txt ? `「${txt}」` : ''}`
+    }
+    let cx = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1)
+    let cy = Math.min(Math.max(r.top + r.height / 2, 0), window.innerHeight - 1)
+    if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) {
+        return null
+    }
+    let dc = hitAt(cx, cy)
+    if (dc) {
+        return { kind: 'center', desc: dc }
+    }
+    let ty = r.top + arg.probePx
+    if (!tallV && r.top >= 0 && ty < r.bottom && ty <= window.innerHeight - 1) {
+        let dt = hitAt(cx, ty)
+        if (dt) {
+            return { kind: 'top', desc: dt }
+        }
+    }
+    return null
+}
+
+
 /**
  * 全頁穩定截圖並以紅框標注本張之觀看或操作區(截圖後以sharp合成，不注入DOM)，可另遮黑非決定性區域
  *
@@ -21,6 +79,12 @@ import waitScrollIdle from './waitScrollIdle.mjs'
  * 確屬設計如此者(極少)須顯式傳 allowNoBox:true。
  * 被蓋住檢查(2026-09-28)：選擇器/Locator 目標(與量測型目標之 probe)之中心點(夾在視窗內)以 elementFromPoint 取最上層元素，
  * 若非目標本身、其子孫或祖先(例如彈窗遮罩、蓋在上面之面板)即視為「框了被蓋住的東西」——技能 §7.3-4 規定改框蓋在上面者。
+ * 上緣一帶(2026-12-12，排程第 476 項)：另取「目標上緣往下 6px 之水平中點」做同一判定(訊息為「…之上緣(往下 6px)被 … 蓋住」)——
+ * 目標上緣被固定標題帶、黏性表頭、浮出面板等蓋住而中心未蓋住者，過去照樣通過而紅框落在蓋住者上(技能 §7.3-5：目標須完整在可視範圍內)。
+ * 擇此而不取「捲動容器之可視上緣」：後者只認得捲動容器之裁切，認不得固定覆蓋層等任何蓋在上緣之元素，且須先找到捲動容器。
+ * 上緣僅於「目標高度不大於其可視區(視窗與各層捲動/裁切祖先之交集)、上緣在視窗內(top≥0)、高度大於 6px」時判定；
+ * 大於可視區之目標(使用者本來就看不到其上緣)、上緣已捲出視窗者不判上緣；同一目標只報一次(中心優先，中心與上緣皆被蓋住時訊息同改版前)。
+ * 此為變嚴：原通過而上緣被蓋住 7px 以上(探測點被蓋住)之版面，預設('throw')改為拋錯；盤查期可設 coverCheck:'warn' 或 E2E_COVER_CHECK=warn 先列出(見 README §5)。
  * coverCheck：'throw'(預設，可由環境變數 E2E_COVER_CHECK 覆寫)、'warn'(印 [box-covered] 告警，供全量盤查)、'off'(確屬設計者)。
  * 量框前之就緒(2026-11-24起)：①等樣式表載入(排程第 529 項；讀 opt.waitStyles／styleTimeoutMs／waitStylesFn，與 captureStable 同一組選項且照常透傳)——
  * 框於截圖前量，CSS 未載入時量到的是素頁之版面；本處只等待不拋錯，strict 之判定由 captureStable 做。
@@ -103,20 +167,7 @@ async function captureStableWithBox(page, target, opt = {}) {
                 }
             }
             let firstLoc = isLoc(first) ? first.first() : page.locator(first).first()
-            let tall = (await firstLoc.count()) > 0 && await firstLoc.evaluate((el) => {
-                let r = el.getBoundingClientRect()
-                let vis = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
-                for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
-                    let cs = window.getComputedStyle(p)
-                    if (/(auto|scroll|hidden)/.test(`${cs.overflowX} ${cs.overflowY}`)) {
-                        let pr = p.getBoundingClientRect()
-                        vis = { left: Math.max(vis.left, pr.left), top: Math.max(vis.top, pr.top), right: Math.min(vis.right, pr.right), bottom: Math.min(vis.bottom, pr.bottom) }
-                    }
-                }
-                let inView = r.right > vis.left && r.left < vis.right && r.bottom > vis.top && r.top < vis.bottom
-                let tooBig = r.height > (vis.bottom - vis.top) + 1 || r.width > (vis.right - vis.left) + 1
-                return inView && tooBig
-            }, null, { timeout: scrollTimeoutMs }).catch(() => false)
+            let tall = (await firstLoc.count()) > 0 && await firstLoc.evaluate(inspectInPage, { mode: 'tall' }, { timeout: scrollTimeoutMs }).catch(() => false)
             if (tall && scrollTall === false) {
                 //不捲動：框其可見部分
             }
@@ -167,27 +218,8 @@ async function captureStableWithBox(page, target, opt = {}) {
         }
     }
 
-    //被蓋住檢查: 選擇器/Locator 目標之中心點最上層元素須為目標本身、其子孫或祖先; 否則目標被他物(彈窗遮罩等)蓋住
+    //被蓋住檢查: 選擇器/Locator 目標之中心點、上緣(往下 COVER_TOP_PROBE_PX 之水平中點)之最上層元素須為目標本身、其子孫或祖先; 否則目標被他物(彈窗遮罩、固定標題帶等)蓋住
     if (coverCheck !== 'off') {
-        let hitTest = (el) => {
-            let r = el.getBoundingClientRect()
-            if (r.width <= 0 || r.height <= 0) {
-                return null
-            }
-            let cx = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1)
-            let cy = Math.min(Math.max(r.top + r.height / 2, 0), window.innerHeight - 1)
-            if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) {
-                return null
-            }
-            let h = document.elementFromPoint(cx, cy)
-            if (!h || el.contains(h) || h.contains(el)) {
-                return null
-            }
-            let cls = (typeof h.className === 'string' && h.className.trim()) ? `.${h.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''
-            let shield = (h.closest('[style*="overscroll-behavior"]') ? '(彈窗遮罩層內)' : '')
-            let txt = (h.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 30)
-            return `${h.tagName.toLowerCase()}${cls}${shield}${txt ? `「${txt}」` : ''}`
-        }
         let covered = []
         for (let t of items) {
             //量測型目標帶 probe(Locator 或選擇器)者照常檢查(例：itemsUnionBox 包住單一 Locator); 其餘量測型與矩形不檢查
@@ -195,16 +227,19 @@ async function captureStableWithBox(page, target, opt = {}) {
             if (!it || isRect(it)) {
                 continue
             }
+            let arg = { mode: 'cover', probePx: COVER_TOP_PROBE_PX }
             let hit = null
             if (isLoc(it)) {
-                hit = await it.first().evaluate(hitTest, null, { timeout: 2000 }).catch(() => null)
+                hit = await it.first().evaluate(inspectInPage, arg, { timeout: 2000 }).catch(() => null)
             }
             else {
                 let h = await page.$(it).catch(() => null)
-                hit = h ? await h.evaluate(hitTest).catch(() => null) : null
+                hit = h ? await h.evaluate(inspectInPage, arg).catch(() => null) : null
             }
             if (hit) {
-                covered.push(`${isLoc(it) ? 'Locator' : String(it)} 之中心被 ${hit} 蓋住`)
+                //同一目標只報一次(中心優先: 中心與上緣皆被蓋住時為整片遮罩, 訊息同改版前)
+                let name = isLoc(it) ? 'Locator' : String(it)
+                covered.push(hit.kind === 'top' ? `${name} 之上緣(往下 ${COVER_TOP_PROBE_PX}px)被 ${hit.desc} 蓋住` : `${name} 之中心被 ${hit.desc} 蓋住`)
             }
         }
         if (covered.length > 0) {

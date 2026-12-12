@@ -1,0 +1,420 @@
+import assert from 'assert'
+import fs from 'fs'
+import path from 'path'
+import { spawnSync } from 'child_process'
+import { pathToFileURL } from 'url'
+import { PNG } from 'pngjs'
+import compareImageDirs from '../src/compareImageDirs.mjs'
+
+
+//compareImageDirs 之擴充(帳本 sgud/rule/rulebook_compare.md R-CI-1～R-CI-8; 排程第 1107 項①, 使用端「升版視覺比對」之回饋):
+//  各檔 maxChannelDelta、回傳 onlyInA 與 summary.onlyInA、opt.sideBySideDir(左 A、中 B、右為差異遮罩之並排圖)。皆為加法, 既有欄位與預設行為不變。
+//中介檔落 test/_tmp/compareImageDirsExt, 測完即刪
+
+
+let root = path.resolve('./test/_tmp/compareImageDirsExt')
+let dirA = path.join(root, 'A')
+let dirB = path.join(root, 'B')
+let dirS = path.join(root, 'S')
+
+
+//逐像素相異之底圖(各像素各通道之值由位置決定, 搬位置或通道即不同), patch 為 [x, y, [r, g, b, a]] 陣列
+let mkPng = (w, h, patch = [], salt = 0) => {
+    let p = new PNG({ width: w, height: h })
+    for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+            let i = (y * w + x) * 4
+            p.data[i] = (x * 37 + y * 11 + salt) % 200
+            p.data[i + 1] = (x * 13 + y * 29 + 50 + salt) % 200
+            p.data[i + 2] = (x * 7 + y * 53 + 100 + salt) % 200
+            p.data[i + 3] = 255
+        }
+    }
+    for (let [x, y, rgba] of patch) {
+        let i = (y * w + x) * 4
+        p.data[i] = rgba[0]
+        p.data[i + 1] = rgba[1]
+        p.data[i + 2] = rgba[2]
+        p.data[i + 3] = rgba[3]
+    }
+    return p
+}
+let enc = (p, opt) => PNG.sync.write(p, opt)
+let write = (d, name, buf) => {
+    fs.mkdirSync(d, { recursive: true })
+    fs.writeFileSync(path.join(d, name), buf)
+}
+//取 (x, y) 之 RGBA
+let px = (p, x, y) => {
+    let i = (y * p.width + x) * 4
+    return [p.data[i], p.data[i + 1], p.data[i + 2], p.data[i + 3]]
+}
+//B 為 A 加上 patch(各 patch 之值 = A 之該像素各通道加 delta[r,g,b,a])
+let shifted = (a, pts) => {
+    let b = PNG.sync.read(PNG.sync.write(a))
+    for (let [x, y, d] of pts) {
+        let i = (y * a.width + x) * 4
+        for (let c = 0; c < 4; c++) {
+            b.data[i + c] = Math.max(0, Math.min(255, a.data[i + c] + d[c]))
+        }
+    }
+    return b
+}
+let listFiles = (d) => (fs.existsSync(d) ? fs.readdirSync(d).sort() : [])
+let walk = (d) => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])) : [])
+
+
+describe('compareImageDirs 擴充: maxChannelDelta、onlyInA、sideBySideDir', function() {
+
+    beforeEach(function() {
+        fs.rmSync(root, { recursive: true, force: true })
+    })
+    after(function() {
+        fs.rmSync(root, { recursive: true, force: true })
+    })
+
+    //[CI12] 置於檔首(mutcheck 補案): 輸出夾驗證若變成無窮迴圈(同步懸置), 同行程內之案例會把整個 mocha 卡住而只能逾時; 改於全新子行程跑並設總時限,
+    //  懸置即成為紅案(搭 --bail 時先於其餘會懸置之案例失敗, 不致拖到工具逾時)
+    it('[CI12] 輸出夾驗證(既有之輸出夾、不存在而上層既有、自身為檔案)於全新子行程內於時限內完成, 不懸置', function() {
+        this.timeout(60000)
+        let a = mkPng(5, 5)
+        write(dirA, 'd.png', enc(shifted(a, [[2, 2, [50, 0, 0, 0]]])))
+        write(dirB, 'd.png', enc(a))
+        fs.mkdirSync(dirS, { recursive: true }) //既有之輸出夾(驗證之上溯迴圈對既有路徑須立即結束)
+        let plain = path.join(root, 'plain-file')
+        fs.writeFileSync(plain, 'x')
+        let script = [
+            `import compareImageDirs from ${JSON.stringify(pathToFileURL(path.resolve('./src/compareImageDirs.mjs')).href)}`,
+            `let [A, B, S, N, P] = JSON.parse(process.argv[1])`,
+            `let out = []`,
+            `out.push(compareImageDirs(A, B, { sideBySideDir: S }).files[0].sideBySide)`,
+            `out.push(compareImageDirs(A, B, { sideBySideDir: N }).files[0].sideBySide)`,
+            `try { compareImageDirs(A, B, { sideBySideDir: P }) } catch (err) { out.push(err.message) }`,
+            `console.log(JSON.stringify(out))`,
+        ].join('\n')
+        let nested = path.join(dirS, 'sub', 'deeper')
+        let r = spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify([dirA, dirB, dirS, nested, plain])], { encoding: 'utf8', timeout: 20000, windowsHide: true })
+        assert.strictEqual(r.status, 0, `status=${r.status} signal=${r.signal} error=${r.error && r.error.code} stderr=${String(r.stderr).slice(0, 300)}`)
+        assert.deepStrictEqual(JSON.parse(r.stdout.trim()), [path.join(dirS, 'd.png'), path.join(nested, 'd.png'), 'compareImageDirs: invalid opt.sideBySideDir: path or its nearest existing parent is not a directory'])
+    })
+
+    it('[CI01] maxChannelDelta: 相異像素之 RGBA 四通道差之最大值(取各通道、各像素之最大); 相同者 0; missingInB、sizeMismatch 為 null', function() {
+        let a = mkPng(8, 6)
+        //單通道各一檔: 最大差落在不同通道, 只算 R 或只算 RGB 者無法全對
+        let cases = {
+            'r.png': [[1, 1, [5, 0, 0, 0]]],
+            'g.png': [[2, 2, [0, 40, 0, 0]]],
+            'b.png': [[3, 3, [0, 0, -12, 0]]],
+            'a.png': [[4, 4, [0, 0, 0, -90]]],
+            //多像素: 各通道差 R 7、G 31、B 16(基準值 14 + 16 = 30, 不被截為 0)、alpha 差 3 → 最大 31; 最大者非首個亦非末個像素
+            'multi.png': [[0, 0, [7, 0, 0, 0]], [5, 3, [0, 31, 0, 0]], [7, 5, [0, 0, 16, -3]]],
+        }
+        let want = { 'r.png': 5, 'g.png': 40, 'b.png': 12, 'a.png': 90, 'multi.png': 31 }
+        for (let [f, pts] of Object.entries(cases)) {
+            write(dirA, f, enc(shifted(a, pts)))
+            write(dirB, f, enc(a))
+        }
+        //位元組相同、RGBA 相同但編碼不同(掃描列濾波)、只在 A、尺寸不同
+        write(dirA, 'same.png', enc(a))
+        write(dirB, 'same.png', enc(a))
+        write(dirA, 'reenc.png', enc(a, { filterType: 0 }))
+        write(dirB, 'reenc.png', enc(a, { filterType: 4 }))
+        write(dirA, 'new.png', enc(a))
+        write(dirA, 'size.png', enc(mkPng(8, 7)))
+        write(dirB, 'size.png', enc(a))
+        let r = compareImageDirs(dirA, dirB)
+        let by = Object.fromEntries(r.files.map((f) => [f.file, f]))
+        for (let [f, v] of Object.entries(want)) {
+            assert.strictEqual(by[f].maxChannelDelta, v, `${f}: ${JSON.stringify(by[f])}`)
+        }
+        assert.strictEqual(by['same.png'].bytesEqual, true)
+        assert.strictEqual(by['same.png'].maxChannelDelta, 0)
+        assert.strictEqual(by['reenc.png'].bytesEqual, false)
+        assert.strictEqual(by['reenc.png'].rgbaEqual, true)
+        assert.strictEqual(by['reenc.png'].maxChannelDelta, 0, 'RGBA 相同(位元組不同): 0')
+        assert.strictEqual(by['new.png'].status, 'missingInB')
+        assert.strictEqual(by['new.png'].maxChannelDelta, null)
+        assert.strictEqual(by['size.png'].status, 'sizeMismatch')
+        assert.strictEqual(by['size.png'].maxChannelDelta, null)
+        //任一檔皆有此欄位(型別為 number 或 null)
+        assert.ok(r.files.every((f) => f.maxChannelDelta === null || Number.isInteger(f.maxChannelDelta)), JSON.stringify(r.files.map((f) => f.maxChannelDelta)))
+    })
+
+    it('[CI02] maxChannelDelta 與等價層、容差層無關: 登錄漂移點內之相異像素仍計入最大差; 容差內之相異亦計入', function() {
+        let a = mkPng(8, 6)
+        write(dirA, 'eng-x.png', enc(shifted(a, [[1, 1, [8, 0, 0, 0]]])))
+        write(dirB, 'eng-x.png', enc(a))
+        let r = compareImageDirs(dirA, dirB, { drift: [{ x: 1, y: 1, maxDelta: 9 }] })
+        let f = r.files[0]
+        assert.strictEqual(f.equivalent, true, '前提: 漂移點內視為等價')
+        assert.strictEqual(f.maxChannelDelta, 8, '等價者之最大差仍如實回報(不歸零)')
+        assert.strictEqual(f.rgbaDiff, 1)
+    })
+
+    it('[CI03] onlyInA: 在 A 而不在 B 之檔名(已排序), 與 status:missingInB 同一集合; summary.onlyInA 為其筆數; 其餘 summary 鍵與值不變', function() {
+        let a = mkPng(4, 4)
+        write(dirA, 'zz-new.png', enc(a))
+        write(dirA, 'aa-new.png', enc(a))
+        write(dirA, 'both.png', enc(a))
+        write(dirA, 'note.txt', Buffer.from('not a png'))
+        write(dirB, 'both.png', enc(a))
+        write(dirB, 'only-b.png', enc(a))
+        let r = compareImageDirs(dirA, dirB)
+        assert.deepStrictEqual(r.onlyInA, ['aa-new.png', 'zz-new.png'])
+        assert.deepStrictEqual(r.onlyInA, r.files.filter((f) => f.status === 'missingInB').map((f) => f.file))
+        assert.deepStrictEqual(r.onlyInB, ['only-b.png'])
+        assert.deepStrictEqual(r.summary, { total: 3, bytesEqual: 1, rgbaEqual: 1, equivalent: 1, withinTolerance: 1, exceeded: 0, missingInB: 2, sizeMismatch: 0, onlyInB: 1, onlyInA: 2 })
+        assert.strictEqual(r.summary.onlyInA, r.summary.missingInB, '兩者同一集合')
+        //無檔: 空陣列與 0; A 目錄不存在亦然(與既有行為相同: 視為無檔)
+        let r0 = compareImageDirs(path.join(root, 'none'), dirB)
+        assert.deepStrictEqual([r0.files, r0.onlyInA, r0.summary.onlyInA, r0.onlyInB], [[], [], 0, ['both.png', 'only-b.png']])
+        //套用 pattern: 只在 A 之 txt 在 pattern 外, 不列入
+        let r1 = compareImageDirs(dirA, dirB, { pattern: /\.txt$/ })
+        assert.deepStrictEqual([r1.onlyInA, r1.files.length], [['note.txt'], 1])
+    })
+
+    it('[CI04] 未給 sideBySideDir(含 undefined、null)不寫任何檔、不建任何夾, 各檔 sideBySide 為 null', function() {
+        let a = mkPng(6, 6)
+        write(dirA, 'd.png', enc(shifted(a, [[2, 2, [30, 0, 0, 0]]])))
+        write(dirB, 'd.png', enc(a))
+        let snap = () => [...walk(root), ...fs.readdirSync(root).filter((e) => fs.statSync(path.join(root, e)).isDirectory()).map((e) => `[dir]${e}`)].sort()
+        let before = snap()
+        for (let opt of [undefined, {}, { sideBySideDir: undefined }, { sideBySideDir: null }]) {
+            let r = compareImageDirs(dirA, dirB, opt)
+            assert.strictEqual(r.files[0].sideBySide, null, JSON.stringify(opt))
+            assert.deepStrictEqual(snap(), before, `${JSON.stringify(opt)}: 不得寫任何檔或建夾`)
+        }
+        assert.ok(!fs.existsSync(dirS))
+    })
+
+    it('[CI05] sideBySideDir: 只對「非 RGBA 相同」之檔寫一張同名 PNG(寬 3 倍、高同); 位元組相同、RGBA 相同(編碼不同)、缺檔、尺寸不同者不寫; 輸出夾無其他檔', function() {
+        let a = mkPng(8, 6)
+        let b = shifted(a, [[1, 1, [10, 0, 0, 0]]])
+        write(dirA, 'diff.png', enc(b))
+        write(dirB, 'diff.png', enc(a))
+        write(dirA, 'same.png', enc(a))
+        write(dirB, 'same.png', enc(a))
+        write(dirA, 'reenc.png', enc(a, { filterType: 0 }))
+        write(dirB, 'reenc.png', enc(a, { filterType: 4 }))
+        write(dirA, 'new.png', enc(a))
+        write(dirA, 'size.png', enc(mkPng(8, 7)))
+        write(dirB, 'size.png', enc(a))
+        let r = compareImageDirs(dirA, dirB, { sideBySideDir: dirS })
+        assert.deepStrictEqual(listFiles(dirS), ['diff.png'])
+        let by = Object.fromEntries(r.files.map((f) => [f.file, f]))
+        assert.strictEqual(by['diff.png'].sideBySide, path.join(path.resolve(dirS), 'diff.png'))
+        for (let f of ['same.png', 'reenc.png', 'new.png', 'size.png']) {
+            assert.strictEqual(by[f].sideBySide, null, f)
+        }
+        let out = PNG.sync.read(fs.readFileSync(by['diff.png'].sideBySide))
+        assert.deepStrictEqual([out.width, out.height], [8 * 3, 6])
+        //來源之 A、B 不被動到
+        assert.ok(fs.readFileSync(path.join(dirA, 'same.png')).equals(enc(a)))
+    })
+
+    it('[CI06] 並排圖內容: 左段 = A 逐像素、中段 = B 逐像素、右段 = 差異遮罩(相異像素紅 255,0,0,255; 相同像素淡化之灰); 互換 A、B 則左中互換', function() {
+        let w = 9
+        let h = 7
+        let a = mkPng(w, h)
+        //相異像素: 單通道(R、G、B 各一處)、只有 alpha、差 1 級; 其餘相同
+        let pts = [[0, 0, [1, 0, 0, 0]], [3, 2, [0, 25, 0, 0]], [5, 4, [0, 0, -40, 0]], [8, 6, [0, 0, 0, -77]], [4, 5, [0, 0, 1, 0]]]
+        let b = shifted(a, pts)
+        write(dirA, 'p.png', enc(a))
+        write(dirB, 'p.png', enc(b))
+        let r = compareImageDirs(dirA, dirB, { sideBySideDir: dirS })
+        let out = PNG.sync.read(fs.readFileSync(path.join(dirS, 'p.png')))
+        assert.deepStrictEqual([out.width, out.height], [w * 3, h])
+        let isDiff = new Set(pts.map(([x, y]) => `${x},${y}`))
+        let nRed = 0
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                assert.deepStrictEqual(px(out, x, y), px(a, x, y), `左段 (${x},${y}) 應為 A`)
+                assert.deepStrictEqual(px(out, w + x, y), px(b, x, y), `中段 (${x},${y}) 應為 B`)
+                let m = px(out, 2 * w + x, y)
+                if (isDiff.has(`${x},${y}`)) {
+                    nRed++
+                    assert.deepStrictEqual(m, [255, 0, 0, 255], `右段 (${x},${y}) 相異像素應標紅`)
+                }
+                else {
+                    let [ar, ag, ab] = px(a, x, y)
+                    let g = Math.round((ar + ag + ab) / 3 * 0.25 + 191)
+                    assert.deepStrictEqual(m, [g, g, g, 255], `右段 (${x},${y}) 相同像素應淡化為灰 ${g}`)
+                }
+            }
+        }
+        assert.strictEqual(nRed, pts.length)
+        assert.strictEqual(r.files[0].rgbaDiff, pts.length, '遮罩之紅色像素數 = rgbaDiff')
+        //互換: 左為(原)B、中為(原)A, 遮罩之紅點集合不變
+        fs.rmSync(dirS, { recursive: true, force: true })
+        compareImageDirs(dirB, dirA, { sideBySideDir: dirS })
+        let sw = PNG.sync.read(fs.readFileSync(path.join(dirS, 'p.png')))
+        assert.deepStrictEqual([px(sw, 0, 0), px(sw, w, 0)], [px(b, 0, 0), px(a, 0, 0)])
+        assert.deepStrictEqual(px(sw, 2 * w + 3, 2), [255, 0, 0, 255])
+    })
+
+    it('[CI07] 登錄漂移點內(等價)之相異檔亦寫並排圖(判準為「非 RGBA 相同」); 並排圖之有無不影響其餘回傳欄位', function() {
+        let a = mkPng(8, 6)
+        write(dirA, 'eng-x.png', enc(shifted(a, [[1, 1, [8, 0, 0, 0]]])))
+        write(dirB, 'eng-x.png', enc(a))
+        write(dirA, 'big.png', enc(shifted(a, [[2, 2, [120, 0, 0, 0]], [3, 3, [0, 0, 90, 0]]])))
+        write(dirB, 'big.png', enc(a))
+        write(dirA, 'same.png', enc(a))
+        write(dirB, 'same.png', enc(a))
+        write(dirA, 'new.png', enc(a))
+        write(dirB, 'old.png', enc(a))
+        let opt = { drift: [{ x: 1, y: 1, maxDelta: 9, files: /^eng-/ }], maxDiffPixels: 5 }
+        let plain = compareImageDirs(dirA, dirB, opt)
+        let withSbs = compareImageDirs(dirA, dirB, { ...opt, sideBySideDir: dirS })
+        assert.deepStrictEqual(listFiles(dirS), ['big.png', 'eng-x.png'])
+        let strip = (r) => ({ ...r, files: r.files.map(({ sideBySide, ...rest }) => rest) })
+        assert.deepStrictEqual(strip(withSbs), strip(plain), '其餘回傳欄位逐一相同')
+        assert.strictEqual(withSbs.files.find((f) => f.file === 'eng-x.png').equivalent, true)
+    })
+
+    it('[CI08] 輸出夾: 不存在則(含多層)建立; 相對路徑依工作目錄; 再次執行覆寫同名並排圖; 工作目錄之外不留檔', function() {
+        let a = mkPng(5, 5)
+        write(dirA, 'd.png', enc(shifted(a, [[2, 2, [50, 0, 0, 0]]])))
+        write(dirB, 'd.png', enc(a))
+        let rel = path.relative(process.cwd(), path.join(root, 'out', 'deep', 'er'))
+        assert.ok(!path.isAbsolute(rel) && rel.startsWith('test'), rel)
+        let r = compareImageDirs(dirA, dirB, { sideBySideDir: rel })
+        assert.deepStrictEqual(listFiles(path.join(root, 'out', 'deep', 'er')), ['d.png'])
+        assert.strictEqual(r.files[0].sideBySide, path.resolve(rel, 'd.png'))
+        //改 A 之內容後再跑: 同名檔被覆寫為新內容
+        write(dirA, 'd.png', enc(shifted(a, [[2, 2, [50, 0, 0, 0]], [4, 4, [0, 60, 0, 0]]])))
+        compareImageDirs(dirA, dirB, { sideBySideDir: rel })
+        let out = PNG.sync.read(fs.readFileSync(path.join(root, 'out', 'deep', 'er', 'd.png')))
+        assert.deepStrictEqual(px(out, 10 + 4, 4), [255, 0, 0, 255], '第二次之相異點(4,4)已在遮罩')
+    })
+
+    it('[CI09] sideBySideDir 為寫入目標: 給了而無效(非字串、空字串、空白、含 NUL、與 dirA 或 dirB 同一夾、自身或最近之既有上層為檔案)即拒絕, 固定訊息不回顯值, 先於任何寫入', function() {
+        let a = mkPng(5, 5)
+        write(dirA, 'd.png', enc(shifted(a, [[2, 2, [50, 0, 0, 0]]])))
+        write(dirB, 'd.png', enc(a))
+        let bytesA = fs.readFileSync(path.join(dirA, 'd.png'))
+        let bytesB = fs.readFileSync(path.join(dirB, 'd.png'))
+        let secret = 'zzSECRETzz'
+        let bad = [123, true, {}, [], ['x'], () => dirS, '', '   ', `a\0${secret}`, Object(dirS)]
+        for (let v of bad) {
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: v }), (err) => {
+                assert.strictEqual(err.message, 'compareImageDirs: invalid opt.sideBySideDir: must be a non-empty path string', String(typeof v))
+                assert.ok(!err.message.includes(secret))
+                return true
+            }, `值 ${typeof v} ${JSON.stringify(v)}`)
+        }
+        assert.ok(!fs.existsSync(dirS), '無效值先於寫入: 不建夾')
+        //與來源同夾(會以並排圖覆寫來源圖): 絕對、相對、結尾斜線、含 . 與 .. 之寫法皆拒(連結別名與 Windows 大小寫見 [CI10])
+        //含 . 與 .. 者以字串接成(path.join 會先正規化, 等於直接傳 dirB, 送不進未正規化之路徑)
+        let raw = `${dirB}${path.sep}x${path.sep}..`
+        assert.notStrictEqual(raw, path.normalize(raw), '前提: 送入者為未正規化之字串')
+        let same = [dirA, dirA + path.sep, path.relative(process.cwd(), dirB), raw, `${dirA}${path.sep}.`]
+        for (let v of same) {
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: v }), /must differ from dirA and dirB/, v)
+        }
+        assert.ok(fs.readFileSync(path.join(dirA, 'd.png')).equals(bytesA), '來源 A 未被覆寫')
+        assert.ok(fs.readFileSync(path.join(dirB, 'd.png')).equals(bytesB), '來源 B 未被覆寫')
+        //自身為既有檔案、或最近之既有上層為檔案: 以固定詞彙先拒(不待首次寫入才以系統訊息失敗; 無差異檔時亦拒)
+        let fileAsDir = path.join(root, 'plain-file')
+        fs.writeFileSync(fileAsDir, 'x')
+        let notDir = /invalid opt\.sideBySideDir: path or its nearest existing parent is not a directory$/
+        for (let v of [fileAsDir, path.join(fileAsDir, 'sub', 'deeper')]) {
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: v }), notDir, v)
+            assert.throws(() => compareImageDirs(dirA, dirA, { sideBySideDir: v }), notDir, `${v}(無差異檔)`)
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: v }), (err) => !err.message.includes(root), '訊息不含路徑')
+        }
+        assert.strictEqual(fs.readFileSync(fileAsDir, 'utf8'), 'x', '既有檔案未被動到')
+        assert.deepStrictEqual(fs.readdirSync(root).filter((e) => e !== 'A' && e !== 'B').sort(), ['plain-file'], '未建任何夾')
+        //dirA 之子夾為合法輸出夾(不是來源夾本身)
+        compareImageDirs(dirA, dirB, { sideBySideDir: path.join(dirA, 'sbs') })
+        assert.deepStrictEqual(listFiles(path.join(dirA, 'sbs')), ['d.png'])
+        assert.ok(fs.readFileSync(path.join(dirA, 'd.png')).equals(bytesA))
+    })
+
+    it('[CI10] sideBySideDir 為來源夾之別名(目錄連結; Windows 另含大小寫不同之寫法)亦拒, 且來源圖不被覆寫(README §2.14 之主張)', function() {
+        let a = mkPng(5, 5)
+        write(dirA, 'd.png', enc(shifted(a, [[2, 2, [50, 0, 0, 0]]])))
+        write(dirB, 'd.png', enc(a))
+        let bytesA = fs.readFileSync(path.join(dirA, 'd.png'))
+        let link = path.join(root, 'alias-of-A')
+        fs.symlinkSync(dirA, link, 'junction') //Windows 為 junction(免系統管理員權限), 其他平台為目錄符號連結
+        try {
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: link }), /must differ from dirA and dirB/, '連結別名')
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: `${link}${path.sep}.` }), /must differ from dirA and dirB/, '連結別名(帶 ., 未經 path.join 正規化)')
+            if (process.platform === 'win32') {
+                assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: dirA.toUpperCase() }), /must differ from dirA and dirB/, '大小寫不同')
+                assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: dirB.toLowerCase() }), /must differ from dirA and dirB/, '大小寫不同(B)')
+            }
+            assert.deepStrictEqual(listFiles(dirA), ['d.png'], '拒絕先於寫入: 來源夾內未多出檔')
+            assert.ok(fs.readFileSync(path.join(dirA, 'd.png')).equals(bytesA), '來源 A 未被覆寫')
+        }
+        finally {
+            fs.rmSync(link, { force: true }) //只移除連結本身(不跟進)
+            assert.ok(fs.existsSync(path.join(dirA, 'd.png')), '移除連結後來源夾仍完好')
+        }
+    })
+
+    it('[CI11] 給了 sideBySideDir 而無任何應寫之檔(全相同、只缺檔、只尺寸不同)時不建輸出夾(首次要寫時才建), 各檔 sideBySide 為 null', function() {
+        let a = mkPng(6, 5)
+        write(dirA, 'same.png', enc(a))
+        write(dirB, 'same.png', enc(a))
+        write(dirA, 'reenc.png', enc(a, { filterType: 0 }))
+        write(dirB, 'reenc.png', enc(a, { filterType: 4 }))
+        write(dirA, 'new.png', enc(a))
+        write(dirA, 'size.png', enc(mkPng(6, 6)))
+        write(dirB, 'size.png', enc(a))
+        let out = path.join(root, 'out', 'deep')
+        let r = compareImageDirs(dirA, dirB, { sideBySideDir: out })
+        assert.deepStrictEqual(r.files.map((f) => f.sideBySide), [null, null, null, null], '無一檔寫出')
+        assert.ok(!fs.existsSync(path.join(root, 'out')), '無應寫之檔: 輸出夾(含上層)皆不建立')
+        //有差異檔時才建: 同一輸出夾, 加入一個差異檔後建立
+        write(dirA, 'diff.png', enc(shifted(a, [[1, 1, [9, 0, 0, 0]]])))
+        write(dirB, 'diff.png', enc(a))
+        compareImageDirs(dirA, dirB, { sideBySideDir: out })
+        assert.deepStrictEqual(listFiles(out), ['diff.png'])
+    })
+
+    //[CI13][CI14] mutcheck 補案: 既有欄位之逐欄全等與容差邊界、不存在路徑之大小寫同一性
+    it('[CI13] 各檔回傳物件之全欄位(逐欄全等): 缺檔、尺寸不同、位元組相同、RGBA 相同而編碼不同、RGBA 相異; withinTolerance 以 numDiff <= maxDiffPixels 判(預設 100, 含等號)', function() {
+        let a = mkPng(8, 6)
+        //三個相異像素(R +100 於 (1,1)、G -100 於 (4,2)、B +100 於 (6,5); 皆不被截值), 最大通道差 100
+        let b = shifted(a, [[1, 1, [100, 0, 0, 0]], [4, 2, [0, -100, 0, 0]], [6, 5, [0, 0, 100, 0]]])
+        write(dirA, 'diff.png', enc(b))
+        write(dirB, 'diff.png', enc(a))
+        write(dirA, 'same.png', enc(a))
+        write(dirB, 'same.png', enc(a))
+        write(dirA, 'reenc.png', enc(a, { filterType: 0 }))
+        write(dirB, 'reenc.png', enc(a, { filterType: 4 }))
+        write(dirA, 'new.png', enc(a))
+        write(dirA, 'size.png', enc(mkPng(8, 7)))
+        write(dirB, 'size.png', enc(a))
+        let r = compareImageDirs(dirA, dirB)
+        let by = Object.fromEntries(r.files.map((f) => [f.file, f]))
+        let nd = by['diff.png'].numDiff
+        assert.ok(nd >= 1 && nd <= 100, `前提: 相異像素數須落在預設容差內(1～100), 實得 ${nd}`)
+        assert.deepStrictEqual(by['diff.png'], { file: 'diff.png', status: 'ok', bytesEqual: false, rgbaEqual: false, rgbaDiff: 3, rgbaDiffBox: { x0: 1, y0: 1, x1: 6, y1: 5 }, maxChannelDelta: 100, equivalent: false, numDiff: nd, withinTolerance: true, sideBySide: null })
+        assert.deepStrictEqual(by['same.png'], { file: 'same.png', status: 'ok', bytesEqual: true, rgbaEqual: true, rgbaDiff: 0, rgbaDiffBox: null, maxChannelDelta: 0, equivalent: true, numDiff: 0, withinTolerance: true, sideBySide: null })
+        assert.deepStrictEqual(by['reenc.png'], { file: 'reenc.png', status: 'ok', bytesEqual: false, rgbaEqual: true, rgbaDiff: 0, rgbaDiffBox: null, maxChannelDelta: 0, equivalent: true, numDiff: 0, withinTolerance: true, sideBySide: null })
+        assert.deepStrictEqual(by['new.png'], { file: 'new.png', status: 'missingInB', bytesEqual: false, rgbaEqual: false, rgbaDiff: null, rgbaDiffBox: null, maxChannelDelta: null, equivalent: false, numDiff: null, withinTolerance: false, sideBySide: null })
+        assert.deepStrictEqual(by['size.png'], { file: 'size.png', status: 'sizeMismatch', bytesEqual: false, rgbaEqual: false, rgbaDiff: null, rgbaDiffBox: null, maxChannelDelta: null, equivalent: false, numDiff: null, withinTolerance: false, sideBySide: null })
+        //容差之邊界(含等號): maxDiffPixels 等於 numDiff 仍在容差內, 少 1 即超出; 0 時超出
+        let at = (maxDiffPixels) => compareImageDirs(dirA, dirB, { maxDiffPixels }).files.find((f) => f.file === 'diff.png')
+        assert.strictEqual(at(nd).withinTolerance, true, `maxDiffPixels = numDiff(${nd})`)
+        assert.strictEqual(at(nd - 1).withinTolerance, false, 'maxDiffPixels = numDiff - 1')
+        assert.strictEqual(at(0).withinTolerance, false, 'maxDiffPixels = 0')
+        assert.strictEqual(compareImageDirs(dirA, dirB, { maxDiffPixels: nd - 1 }).summary.exceeded, 1, 'exceeded 隨之')
+    })
+
+    it('[CI14] sideBySideDir 與來源夾之同一性比對: 兩者皆不存在時, Windows 以大小寫不分判同一夾(拒), 其他平臺大小寫相異視為不同夾(不拒)', function() {
+        let a = path.join(root, 'CaseA')
+        let alias = path.join(root, 'casea')
+        assert.ok(!fs.existsSync(a) && !fs.existsSync(alias), '前提: 兩者皆不存在(存在者取真實路徑, 大小寫已統一, 看不出差別)')
+        if (process.platform === 'win32') {
+            assert.throws(() => compareImageDirs(a, dirB, { sideBySideDir: alias }), /must differ from dirA and dirB/)
+            assert.throws(() => compareImageDirs(dirA, a, { sideBySideDir: alias }), /must differ from dirA and dirB/)
+        }
+        else {
+            assert.doesNotThrow(() => compareImageDirs(a, dirB, { sideBySideDir: alias }))
+        }
+    })
+
+})

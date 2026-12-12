@@ -6,10 +6,11 @@ import reserveE2ePorts from '../src/reserveE2ePorts.mjs'
 import createServiceManager from '../src/createServiceManager.mjs'
 import pidExists from '../src/pidExists.mjs'
 import { fpSrv, spawnOccupant, assertOccupantIntact, stopChild } from './tools/portOccupant.mjs'
+import getJson from './tools/httpGetJson.mjs'
 
 
 //就緒核對、restart 查不到監聽者、reselect 用盡之實機測試: 真實監聽行程與真實占用者, 占用者 PID 不變、仍回應。
-//規格 C:/opensrcOper/dspec/e2e埠與多套件同跑.md E4、E5; 帳本 sgud/rule/rulebook_port.md R-15～R-20。
+//規格 dspec〈e2e埠與多套件同跑〉E4、E5; 帳本 sgud/rule/rulebook_port.md R-15～R-20。
 //固定埠(不隨機; 避開 19620、19630、19640 與其位移, 19711～19716、19800、19801): 19650 起, 每案自行遞增。
 
 
@@ -63,7 +64,7 @@ async function assertOwnGone(child) {
 
 
 async function answerOf(url) {
-    return (await fetch(url)).json()
+    return getJson(url) //新連線(不經 fetch 之連線池): restart 之前後各問一次時, 不取到舊服務留下之閒置連線
 }
 
 

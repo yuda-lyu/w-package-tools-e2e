@@ -1,7 +1,8 @@
 //自動換埠實機測試之夾具服務: 真實監聽。
 //  node portFixtureSrv.mjs back <埠>                 後端: 回傳自身之埠與 PID
 //  node portFixtureSrv.mjs front <埠> <後端基準埠>   前端: 依繼承之 E2E_PORT_OFFSET 找後端(同 vue.config.js 之 proxy), 回傳自身與後端之回應
-//  node portFixtureSrv.mjs occupant <埠> [位址] [v6only]  占用者: 由測試自建, 回傳固定標記; 第 4 參數 v6only＝位址 :: 且 ipv6Only(不與雙棧 :: 同形, 四種舊試綁定皆偵測不到)
+//  node portFixtureSrv.mjs occupant <埠> [位址] [v6only]  占用者: 由測試自建, 回傳固定標記; 第 4 參數 v6only＝位址 :: 且 ipv6Only(不與雙棧 :: 同形, 四種舊試綁定皆偵測不到);
+//                                                    環境變數 PF_KEEPALIVE_MS 縮短其 keepAliveTimeout; GET /__conns 回傳各請求之 { connection, rport }
 //  node portFixtureSrv.mjs tcp <埠> [位址]           占用者(非 HTTP): 接受連線後不回應, HTTP 探測一直不通
 //  node portFixtureSrv.mjs portfinder <埠>           同 vue-cli 之 portfinder: 埠被占用就靜默改用下一個
 //  node portFixtureSrv.mjs dual <埠>                 同一行程監聽 127.0.0.1 與 ::1
@@ -80,12 +81,26 @@ else {
         s.setHeader('content-type', 'application/json')
         s.end(JSON.stringify(body))
     }
+    //占用者另記每個請求之 connection 標頭與用戶端埠(經 /__conns 取回), 供測試核對驗證請求是否各用新連線、不要求 keep-alive(test/api-portOccupantKeepAlive.test.mjs)
+    let conns = []
     let srv = http.createServer((q, s) => {
+        if (role === 'occupant') {
+            if (q.url === '/__conns') {
+                s.setHeader('content-type', 'application/json')
+                s.end(JSON.stringify(conns))
+                return
+            }
+            conns.push({ connection: q.headers.connection || '', rport: q.socket.remotePort })
+        }
         handler(q, s).catch((err) => {
             s.statusCode = 500
             s.end(JSON.stringify({ role, port, pid: process.pid, error: err.message }))
         })
     })
+    //PF_KEEPALIVE_MS: 縮短占用者之 keepAliveTimeout(預設 5000ms), 使注入延遲之測試不必等 5 秒以上
+    if (role === 'occupant' && Number(process.env.PF_KEEPALIVE_MS) > 0) {
+        srv.keepAliveTimeout = Number(process.env.PF_KEEPALIVE_MS)
+    }
     srv.on('error', (err) => {
         console.error(`bind failed: ${err.code}`)
         process.exit(3)

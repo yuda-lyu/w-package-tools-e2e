@@ -3853,6 +3853,12 @@ clampTo：'buffer'(框夾在整張截圖內)或'viewport'(框夾在截圖當下�
 確屬設計如此者(極少)須顯式傳 allowNoBox:true。
 被蓋住檢查(2026-09-28)：選擇器/Locator 目標(與量測型目標之 probe)之中心點(夾在視窗內)以 elementFromPoint 取最上層元素，
 若非目標本身、其子孫或祖先(例如彈窗遮罩、蓋在上面之面板)即視為「框了被蓋住的東西」——技能 §7.3-4 規定改框蓋在上面者。
+上緣一帶(2026-12-12，排程第 476 項)：另取「目標上緣往下 6px 之水平中點」做同一判定(訊息為「…之上緣(往下 6px)被 … 蓋住」)——
+目標上緣被固定標題帶、黏性表頭、浮出面板等蓋住而中心未蓋住者，過去照樣通過而紅框落在蓋住者上(技能 §7.3-5：目標須完整在可視範圍內)。
+擇此而不取「捲動容器之可視上緣」：後者只認得捲動容器之裁切，認不得固定覆蓋層等任何蓋在上緣之元素，且須先找到捲動容器。
+上緣僅於「目標高度不大於其可視區(視窗與各層捲動/裁切祖先之交集)、上緣在視窗內(top≥0)、高度大於 6px」時判定；
+大於可視區之目標(使用者本來就看不到其上緣)、上緣已捲出視窗者不判上緣；同一目標只報一次(中心優先，中心與上緣皆被蓋住時訊息同改版前)。
+此為變嚴：原通過而上緣被蓋住 7px 以上(探測點被蓋住)之版面，預設('throw')改為拋錯；盤查期可設 coverCheck:'warn' 或 E2E_COVER_CHECK=warn 先列出(見 README §5)。
 coverCheck：'throw'(預設，可由環境變數 E2E_COVER_CHECK 覆寫)、'warn'(印 [box-covered] 告警，供全量盤查)、'off'(確屬設計者)。
 量框前之就緒(2026-11-24起)：①等樣式表載入(排程第 529 項；讀 opt.waitStyles／styleTimeoutMs／waitStylesFn，與 captureStable 同一組選項且照常透傳)——
 框於截圖前量，CSS 未載入時量到的是素頁之版面；本處只等待不拋錯，strict 之判定由 captureStable 做。
@@ -3863,7 +3869,7 @@ coverCheck：'throw'(預設，可由環境變數 E2E_COVER_CHECK 覆寫)、'warn
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="captureStableWithBox.mjs.html">captureStableWithBox.mjs</a>, <a href="captureStableWithBox.mjs.html#line55">line 55</a>
+        <a href="captureStableWithBox.mjs.html">captureStableWithBox.mjs</a>, <a href="captureStableWithBox.mjs.html#line119">line 119</a>
     </li></ul></dd>
     
 
@@ -5462,13 +5468,23 @@ console.log(await collectDomText(page))
 等價層(2026-09-28)：equivalent＝rgbaEqual，或RGBA相異之像素全數落在opt.drift登錄之漂移點(座標＋各通道差上限)內——
 不以「pixelmatch計數0」為等價：threshold 0.1時整片均勻亮度差在約23～29級(隨明度)以內之像素一律不計，會掩蓋肉眼可見之全域變化。
 各檔另報rgbaDiff(RGBA相異像素數)與rgbaDiffBox(其外接框)，供歸因。
-以dirA之檔案為準逐一比對；只存在於dirB者列於onlyInB(部分產製時屬正常，由呼叫端判斷)</p></li></ul></dd>
+以dirA之檔案為準逐一比對；只存在於dirB者列於onlyInB(部分產製時屬正常，由呼叫端判斷)</p>
+<p>追加(2026-12-12，皆為加法，既有欄位、簽章與預設行為不變)：
+①maxChannelDelta：RGBA相異像素中各通道(R、G、B、A)差絕對值之最大值，RGBA逐像素相同者為0，missingInB與sizeMismatch為null；
+與等價層、容差層無關(登錄漂移點內之相異像素亦計入)，供判斷「差異有多大」(整片均勻小差異pixelmatch計數為0，但maxChannelDelta不為0)。
+②onlyInA與summary.onlyInA：只存在於dirA之檔名(已排序)與其筆數，與status為'missingInB'之各檔為同一集合(供新增畫面之盤點，不必自行由files濾出)。
+③opt.sideBySideDir：給了才於該目錄寫「並排圖」，只對「RGBA不相同、尺寸相同」之檔(bytesEqual、rgbaEqual、missingInB、sizeMismatch者不寫)各寫一張同名PNG，
+寬為來源之3倍、高同：左為A、中為B、右為差異遮罩(相異像素為紅(255,0,0)、相同像素以A之灰階淡化為(g,g,g)，g＝round(R、G、B平均×0.25＋191))；
+尺寸不同者不產生(無從逐像素對應；status為'sizeMismatch'，由呼叫端另處理)。各檔以sideBySide欄報寫出之絕對路徑，未寫者為null；
+未給此選項時不寫任何檔、不建任何資料夾。輸出目錄不存在時遞迴建立(首次要寫時才建)，同名檔覆寫，目錄內其他檔不動。
+此選項為寫入目標路徑：給了而無效(非字串、空白字串、含NUL、與dirA或dirB為同一目錄、自身或最近之既有上層為檔案而非目錄)即拋錯，訊息為固定詞彙、不回顯值，先於讀取來源檔與任何寫入(驗證只查路徑中繼資料)；undefined、null視為未給。
+輸出目錄請勿設為dirA或dirB之直接子項且名稱符合opt.pattern(例如dirA/out.png)：該目錄會於下次執行被當成輸入檔列出(列舉不篩檔案類型，與未給此選項時同)。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="compareImageDirs.mjs.html">compareImageDirs.mjs</a>, <a href="compareImageDirs.mjs.html#line35">line 35</a>
+        <a href="compareImageDirs.mjs.html">compareImageDirs.mjs</a>, <a href="compareImageDirs.mjs.html#line52">line 52</a>
     </li></ul></dd>
     
 
@@ -5519,7 +5535,12 @@ console.log(await collectDomText(page))
 
 let r = compareImageDirs('./test/_tmp/regen-out', './test/pics/tokens')
 console.log(r.summary)
-// => { total: 50, bytesEqual: 50, rgbaEqual: 50, equivalent: 50, withinTolerance: 50, exceeded: 0, missingInB: 0, sizeMismatch: 0, onlyInB: 0 }</code></pre>
+// => { total: 50, bytesEqual: 50, rgbaEqual: 50, equivalent: 50, withinTolerance: 50, exceeded: 0, missingInB: 0, sizeMismatch: 0, onlyInB: 0, onlyInA: 0 }
+
+//升版前後截圖逐檔比對：dirA 給升版前、dirB 給升版後，差異檔另寫並排圖(左：升版前、中：升版後、右：差異遮罩)供目視；
+//onlyInA＝升版後不見之畫面、onlyInB＝升版後新增之畫面
+let r2 = compareImageDirs('./test/_tmp/shots-before', './test/_tmp/shots-after', { sideBySideDir: './test/_tmp/shots-diff' })
+console.log(r2.onlyInA, r2.files.filter((f) => !f.rgbaEqual &amp;&amp; f.status === 'ok').map((f) => [f.file, f.maxChannelDelta, f.sideBySide]))</code></pre>
 
 
 
@@ -5845,6 +5866,44 @@ console.log(r.summary)
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>sideBySideDir</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入並排圖(左A、中B、右為差異遮罩)之輸出目錄字串，未給(undefined、null)則不寫任何檔；給了須為非空路徑字串且不得與dirA、dirB同一目錄，否則拋錯</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -5874,7 +5933,7 @@ console.log(r.summary)
 
         
 <div class="param-desc">
-    <p>回傳物件{files,onlyInB,summary}，files為各檔結果陣列[{file,status,bytesEqual,rgbaEqual,rgbaDiff,rgbaDiffBox,equivalent,numDiff,withinTolerance}]，status為'ok'、'missingInB'或'sizeMismatch'</p>
+    <p>回傳物件{files,onlyInA,onlyInB,summary}，files為各檔結果陣列[{file,status,bytesEqual,rgbaEqual,rgbaDiff,rgbaDiffBox,maxChannelDelta,equivalent,numDiff,withinTolerance,sideBySide}]，status為'ok'、'missingInB'或'sizeMismatch'；onlyInA為只在dirA之檔名陣列、onlyInB為只在dirB之檔名陣列；summary含total、bytesEqual、rgbaEqual、equivalent、withinTolerance、exceeded、missingInB、sizeMismatch、onlyInB、onlyInA</p>
 </div>
 
 
@@ -35481,7 +35540,7 @@ console.log(r) //{ written: false, reason: 'same', numDiff: 0 }</code></pre>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Dec 11 2026 17:17:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 12 2026 23:07:17 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

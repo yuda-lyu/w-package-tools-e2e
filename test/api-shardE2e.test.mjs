@@ -10,6 +10,7 @@ import listDirLinks from '../src/listDirLinks.mjs'
 import pidExists from '../src/pidExists.mjs'
 import runShardedE2e, { listProcessTable, reapShardProcesses } from '../src/runShardedE2e.mjs'
 import { execNoSample, isGone } from './tools/procAlive.mjs'
+import getJson from './tools/httpGetJson.mjs'
 
 
 //runShardedE2e 之真實整合: test/_tmp/shardE2e/ 下建小專案(小型 HTTP 服務 + mocha 檔, 以 resolveE2ePort 取埠), 真 spawn mocha、真 junction、真殺行程。
@@ -39,6 +40,7 @@ import fs from 'fs'
 import path from 'path'
 import { spawn, spawnSync } from 'child_process'
 import resolveE2ePort from '${urlOf('src/resolveE2ePort.mjs')}'
+import getJson from '${urlOf('test/tools/httpGetJson.mjs')}'
 export let port = resolveE2ePort(${BASE})
 let child = null
 let shellMode = false
@@ -53,8 +55,8 @@ export async function startSvc(useShell = false, over = {}) {
     let t0 = Date.now()
     while (Date.now() - t0 < 30000) {
         try {
-            let r = await fetch('http://127.0.0.1:' + port + '/')
-            if (r.ok) return child.pid
+            await getJson('http://127.0.0.1:' + port + '/', 5000) //新連線(不留可被其後 hit 重用之池內連線; 其間 reserve 案有同步之埠預留阻塞), 見 tools/httpGetJson.mjs; 本註解不可含埠接線偵測所掃之字樣, 否則 S-I6 之未接線夾具被誤判為已接線
+            return child.pid
         }
         catch (err) {}
         await new Promise((resolve) => setTimeout(resolve, 100))
@@ -70,7 +72,7 @@ export function record(o) {
     fs.appendFileSync(process.env.SHARD_FIX_RECORD, JSON.stringify(o) + '\\n')
 }
 export async function hit(file) {
-    let j = await (await fetch('http://127.0.0.1:' + port + '/')).json()
+    let j = await getJson('http://127.0.0.1:' + port + '/')
     //at: 寫紀錄之當下(mochaPid、svcPid 此時由該二行程持有), 供以「PID＋起始時間」判行程是否仍在(test/tools/procAlive.mjs)
     record({ file, port, servedBy: j.port, cwd: process.cwd(), offset: process.env.E2E_PORT_OFFSET, hold: process.env.E2E_PORT_HOLD, envExists: fs.existsSync('.env'), mochaPid: process.pid, svcPid: j.pid, at: Date.now() })
 }
@@ -181,7 +183,12 @@ function mkFixture(specs, over = {}) {
     fs.writeFileSync(path.join(root, 'node_modules', '__sentinel__', 'keep.txt'), 'nm-sentinel')
     fs.writeFileSync(path.join(root, 'test', 'pics', 'flow', 'base.png'), 'pics-sentinel')
     fs.symlinkSync(realMocha, path.join(root, 'node_modules', 'mocha'), 'junction')
-    fs.writeFileSync(path.join(root, 'test', 'tools', 'fixtureLib.mjs'), over.noAdopt ? libSrc.replace(/import resolveE2ePort from .*\n/, '').replace(/export let port = .*\n/, `export let port = ${BASE}\n`).replace('process.env.E2E_PORT_OFFSET', '\'0\'') : libSrc)
+    let lib = over.noAdopt ? libSrc.replace(/import resolveE2ePort from .*\n/, '').replace(/export let port = .*\n/, `export let port = ${BASE}\n`).replace('process.env.E2E_PORT_OFFSET', '\'0\'') : libSrc
+    if (over.noAdopt) {
+        //未接線夾具不得含 runShardedE2e 掃描之任一字樣(連註解亦然), 否則 S-I6 之「未接線拋錯」變成「Missing expected rejection」而難以辨因
+        assert.strict.equal(/E2E_PORT_OFFSET|resolveE2ePort|reserveE2ePorts/.test(lib), false, 'noAdopt 夾具仍含埠接線字樣')
+    }
+    fs.writeFileSync(path.join(root, 'test', 'tools', 'fixtureLib.mjs'), lib)
     for (let [name, kind] of Object.entries(specs)) {
         fs.writeFileSync(path.join(root, 'test', `e2e-${name}.test.mjs`), `
 import fs from 'fs'
@@ -1131,7 +1138,7 @@ describe('look', function() {
             let t0 = Date.now()
             while (Date.now() - t0 < 30000) {
                 try {
-                    let j = await (await fetch(`http://127.0.0.1:${port}/`)).json()
+                    let j = await getJson(`http://127.0.0.1:${port}/`, 5000) //新連線(不經 fetch 之連線池), 見 tools/httpGetJson.mjs
                     if (j.pid === child.pid) {
                         return { child, port }
                     }
@@ -1144,7 +1151,7 @@ describe('look', function() {
 
         async function assertIntact(o, r) {
             assert.strict.equal(o.child.exitCode, null, '占用者不得結束')
-            let j = await (await fetch(`http://127.0.0.1:${o.port}/`)).json()
+            let j = await getJson(`http://127.0.0.1:${o.port}/`) //新連線: runShardedE2e 期間事件迴圈被擋住時, 連線池內之閒置連線已被占用者關閉(ECONNRESET)
             assert.strict.deepEqual([j.role, j.pid], ['occupant', o.child.pid])
             if (r) {
                 assert.strict.ok(!r.kills.some((v) => v.pid === o.child.pid), JSON.stringify(r.kills))
@@ -1253,7 +1260,7 @@ let t = setInterval(() => { if (fs.existsSync(${JSON.stringify(fpStop)})) { clea
             let r = await pm
             assert.strict.equal(r.exitCode, 0, logs.join('\n'))
             assert.strict.deepEqual(r.groups.map((g) => g.offset), [100, 200])
-            let j = await (await fetch(`http://127.0.0.1:${BASE}/`)).json()
+            let j = await getJson(`http://127.0.0.1:${BASE}/`) //新連線(同 assertIntact)
             assert.strict.deepEqual([j.role, j.pid], ['single', single.pid], '單開之服務毫髮無傷')
             fs.writeFileSync(fpStop, 'x')
             await new Promise((resolve) => single.once('close', resolve))

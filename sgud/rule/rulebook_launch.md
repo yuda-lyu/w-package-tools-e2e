@@ -83,12 +83,29 @@ rg -n "(from\s+|import\(\s*|require\(\s*)['\"\`]playwright(-core)?['\"\`/]" <w-p
 - 已知限制:①`[LH06]` 只及 `before` 內**直接**呼叫 `launchBrowser(` 者;經輔助函數間接啟動者、`beforeEach` 與 `it` 內之啟動(`e2e-readyWaits` 之 `beforeEach`、`e2e-createCdnLocal` 與 `api-launchBrowserWiring` 之 `it`、`e2e-launchBrowserLang`／`e2e-launchBrowserScroll` 之 `it`)不在盤點範圍,沿用 describe 層時限(首次安裝只落在第一個啟動者;本機已備妥瀏覽器)——若使用者要求 `beforeEach`／`it` 亦納入,另派.②`LAUNCH_HOOK_TIMEOUT_MS` 之 `before` 時限為「單一 hook」之上限,hook 內另含其他耗時工作(如 `e2e-portInImage` 之 `before` 另建暫存夾與截圖)須自行加計(現皆為秒級).
 - 變異(`./tmp` 鏡像,只複製檔案、無目錄連結,2026-11-26,37 個全數擊殺,另 2 個預期存活之對照,與預期不符 0):常數寫成字面值(`[LH02]`、`[LH03]` 各自單獨皆擊殺)、取錯屬性、備援值 `?? 9e5`(`[LH02]`、`[LH03b]` 各自單獨皆擊殺)、入口少一鍵、主檔寫成字面值(M19:僅 `[LH03]` 之主檔鏡像擊殺,M19a 對照:`unit-WPackageToolsE2e` 與 `[LH01]` 存活)、以計算屬性名改寫 `wpw` 副本(M18:靜態與同值比對皆不抓,僅 `[LH03]` 擊殺,M18a 對照:`[LH01]`、`[LH02]` 存活)、`installTimeout` 丟掉／補預設／丟非數字／轉 Number、自用鍵被丟、`createCdnLocal` 系列五檔各加 `w-playwright` 之 import／require／動態 import／字串／工具腳本、經相對匯入之閉包帶入(M20)、`before` 時限被拿掉／改回 120000／同檔第二處被拿掉、盤點器誤含 `beforeEach`／時限判定恆真／不核對時限在啟動之前／只認 `launchBrowser(`／字串判準不含路徑分隔字元／閉包不走相對匯入／不剝註解、`[CE16c]` 鉤子不掛路由／不還原／持久入口未經鉤子.修前(改前 src)之紅:新測試與 6 個 e2e 檔皆因 import 具名匯出而 LOAD-ERROR;`[LB13]`、`[LH04]`、`[CE16c]` 於修前亦綠(守門測試,以上列變異證其鑑別力);`[LH06]` 於改前之 6 個 e2e 檔(最終 src ＋ 改前測試)為紅,列出 7 處未掛.
 
+### R-LB-9 WebGL 頁於無頭 Chromium:不必另加旗標(排程第 385 項之本套件部分,2026-12-12,pte1107;只動文件與測試,`src/` 不變)
+- 背景:使用端之 3D 頁(three.js 等)截圖腳本於 `launchBrowser` 之外另帶四個 SwiftShader 相關旗標(`--use-angle=swiftshader`、`--use-gl=angle`、`--enable-unsafe-swiftshader`、`--ignore-gpu-blocklist`);排程第 385 項要求本套件 README 說明 WebGL 頁於無頭 Chromium 之啟動旗標.以本套件之 `launchBrowser`/`chromiumLaunchArgs` 現況實測(Windows 11、受管 Chromium 159.0.8154.6 headless shell〔w-playwright `^1.0.15`〕、頁面 `setContent`、不連網).
+- 規則(README §2.15 之主張,各附測試):
+
+| # | 規則 | 測試 |
+|---|---|---|
+| 01 | 預設旗標組(**八項**,含 `--disable-gpu`;`[WG01]` 斷言數量,增刪旗標時 README §2.15 須同步)下 `getContext('webgl')`、`getContext('webgl2')` 皆非 `null`,renderer 含 `SwiftShader`(軟體渲染;本機為 `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device …), SwiftShader driver)`,規則只取 `SwiftShader`,後端為 Vulkan 者屬觀察,不守門);**不必另加旗標** | `e2e-webglLaunch` `[WG01]` |
+| 02 | WebGL 畫布以 `captureStable` 截圖之像素正確(預設 `preserveDrawingBuffer:false` 亦然,截圖走合成器,不靠 `readPixels`):左下三角紅、右上藍底、畫布外白;另於繪製後**同一段腳本內** `readPixels` 之左下角為紅、右上角為藍(其後之任務讀取於 `preserveDrawingBuffer:false` 時為空白,同 README §2.7 L9,不在主張內) | `[WG02]` |
+| 03 | 同一場景之連拍與兩次獨立啟動各拍之 PNG 逐位元相同(可作標準圖;**同一機器,跨機器/跨 Chromium 版本未驗證**) | `[WG03]` |
+| 04 | 後備旗標(`--use-angle=swiftshader`、`--enable-unsafe-swiftshader`、`--ignore-gpu-blocklist`)經 `opt.args` 加入:仍走 SwiftShader,截圖與預設旗標逐位元相同(不改變既有標準圖)——**對本機無害,其必要性未驗證**(本機不加亦可用);旗標組之凍結陣列不改 | `[WG04]` |
+
+- 探測(一次性,`./tmp/` 腳本,已清除):8 組旗標(預設、各單加與組合之 `--enable-unsafe-swiftshader`、`--use-angle=swiftshader`、`--use-gl=angle`、`--ignore-gpu-blocklist`、`--enable-webgl`)皆 `webgl:true`、`webgl2:true`、`readPixels` 之紅色像素正確、renderer 同為 SwiftShader.
+- **本組測試為守門(docs-only 項)**:`[WG01]`～`[WG04]` 於改動前亦綠(改動只在 README,`src/` 不變),其作用為使 README 之主張有真瀏覽器之依據,日後旗標組或 Chromium 改版使其不再成立時轉紅,提醒更新 README.
+- 與 `sgud/feedback/feedback.md` 對照:該檔無 WebGL、GPU、SwiftShader 相關記載,無相悖之既有結論.
+- 已知限制:未驗有頭模式、系統安裝之 Chrome／Edge(本套件預設〔無頭、未給 `channel`、`executablePath`〕經 w-playwright 啟動受管 headless shell;`launchBrowser` 將 `channel`、`executablePath`、`headless:false` 原樣透傳,給了者走該瀏覽器,不在本組主張內)、本組測試以執行機器之預設啟動可得軟體 WebGL 為前提(無此能力之環境轉紅而不 skip,紅燈即表示 README §2.15 之結論在該環境不成立;2026-12-12 外審 R5 之建議「偵測後 skip」不採:缺能力即略過會使結論無人核對)、探測表之 8 列旗標組合中只有預設與後備三旗標入測試(其餘為一次性探測)、非 Windows(缺 Vulkan 之 Linux 環境是後備旗標之預期場景,未實測)、跨機器之 SwiftShader 像素一致性、真 three.js 場景(以原生 WebGL 三角形為代表,未載入 three.js)。
+
 ## 2. 改動範圍 → 測試檔
 
 | 改動範圍 | 受影響之測試檔 |
 |---|---|
 | `src/launchBrowser.mjs`(含 R-LB-8 之轉出常數與 `installTimeout` 傳遞)、`src/WPackageToolsE2e.mjs` 之 `INSTALL_BUDGET_MS`／`LAUNCH_HOOK_TIMEOUT_MS` 鍵 | `unit-launchBudget`、`unit-WPackageToolsE2e`、`api-launchBrowserWiring`(`[LB13]`);`before` 啟動瀏覽器之 e2e 檔之時限(`[LH06]`) |
 | `src/launchBrowser.mjs`、`src/chromiumLaunchArgs.mjs`、`package.json` 之 w-playwright 版本 | `api-launchBrowserWiring`、全部 e2e 檔(`e2e-browserPrimitives`、`e2e-captureEquivalence`、`e2e-itemsUnionBoxGraphics`、`e2e-launchBrowserLang`、`e2e-launchBrowserScroll`、`e2e-portInImage`、`e2e-probeStuckTooltip`、`e2e-waitDrawerReady`;皆經 `launchBrowser`)、`unit-WPackageToolsE2e`;輔助 `test/tools/withHostLang.mjs`、`test/tools/launchBrowserCmdline.mjs` |
+| `src/chromiumLaunchArgs.mjs` 之旗標增刪、Chromium 或 w-playwright 版本升級(影響 WebGL 之可用性,README §2.15 之主張,R-LB-9) | `e2e-webglLaunch`(`[WG01]`～`[WG04]`) |
 | `src/WPackageToolsE2e.mjs`(入口之鍵) | `unit-WPackageToolsE2e` |
 | 截圖、量框、等待類原語 | 對應之 e2e 檔(見 `README.md` §6) |
 | 埠、行程、分組多開 | `unit-*`、`api-*` 之對應檔(`rulebook_port.md`、`rulebook_shard.md`) |

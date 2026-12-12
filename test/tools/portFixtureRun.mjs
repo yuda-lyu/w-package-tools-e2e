@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url'
 import reserveE2ePorts from '../../src/reserveE2ePorts.mjs'
 import resolveE2ePort from '../../src/resolveE2ePort.mjs'
 import createServiceManager from '../../src/createServiceManager.mjs'
+import getJson from './httpGetJson.mjs'
 
 let fpSrv = fileURLToPath(new URL('./portFixtureSrv.mjs', import.meta.url))
 let fpSelf = fileURLToPath(import.meta.url)
@@ -60,7 +61,7 @@ let sm = createServiceManager({
 let exitCode = 0
 try {
     await sm.startServersOnce()
-    let j = await (await fetch(baseUrl)).json()
+    let j = await getJson(baseUrl) //新連線(不經 fetch 之連線池): 其後之 spawnSync 子行程與 restart 內之同步查詢會擋住事件迴圈, 超過前端 keepAliveTimeout 後再問即 ECONNRESET
     record({ stage: 'up', served: j, backPid: sm.state('back').pid, frontPid: sm.state('front').pid })
     if (process.env.PF_CHILD === '1') {
         //PF_CHILD_RESTART=1: 子行程 restart 上層起之後端(無自建行程, 依身分確認後才殺); 先等背景取樣把服務記入預約檔
@@ -84,7 +85,7 @@ try {
     }
     if (process.env.PF_REUSE_ONLY === '1' && process.env.PF_RESTART === '1') {
         await sm.restart('back')
-        let j2 = await (await fetch(baseUrl)).json()
+        let j2 = await getJson(baseUrl)
         record({ stage: 'restarted', oldBackPid: j.backend.pid, served: j2 })
     }
     if (process.env.PF_REUSE_ONLY !== '1') {

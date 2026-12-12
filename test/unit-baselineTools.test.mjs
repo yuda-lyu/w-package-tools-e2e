@@ -97,7 +97,7 @@ describe('snapshotBaselines / diffBaselineSnapshots / compareImageDirs', functio
         assert.strict.equal(by['size.png'].status, 'sizeMismatch')
         assert.strict.equal(by['new.png'].status, 'missingInB')
         assert.strict.deepStrictEqual(r.onlyInB, ['old.png'])
-        assert.strict.deepStrictEqual(r.summary, { total: 6, bytesEqual: 1, rgbaEqual: 2, equivalent: 2, withinTolerance: 3, exceeded: 1, missingInB: 1, sizeMismatch: 1, onlyInB: 1 })
+        assert.strict.deepStrictEqual(r.summary, { total: 6, bytesEqual: 1, rgbaEqual: 2, equivalent: 2, withinTolerance: 3, exceeded: 1, missingInB: 1, sizeMismatch: 1, onlyInB: 1, onlyInA: 1 })
         //RGBA 相異數與外接框
         assert.strict.deepStrictEqual([by['small.png'].rgbaDiff, by['small.png'].rgbaDiffBox, by['small.png'].equivalent], [1, { x0: 1, y0: 1, x1: 1, y1: 1 }, false])
     })

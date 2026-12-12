@@ -60,6 +60,7 @@
 - 2026-11-05(pe312): §6 新增 R-15～R-24(就緒核對、`restart` 查不到不續行、`reselect` 用盡之訊息、查埠逾時、行程表改 OS API、查無監聽者之訊息); 對應 README §2.4、§2.12、§5.
 - 2026-11-05(pe316): §6 新增 R-26(試綁定第 5 種, `ipv6Only` 之 `::`)、R-27(殺殘留後等待釋放時偵測失敗不當成可用)及其兩張輸入空間表; 移除「`ipv6Only` 之 `::` 偵測不到」之限制; 新增首次偵測失敗仍 fail-open 之限制; 對應 README §2.12、§5.
 - 2026-11-27(p674): §6 新增 R-28～R-36(`noteOwn` 之完成觀察點: 回傳 Promise、結果理由、取樣失敗有界重試、合併取樣、`onTrace` 事件、`opt.tableAsync` 文件化為正式注入點、寫預約檔只寫本持有鏈、不阻擋行程結束、`createServiceManager` 之 `own-noted`)與 `noteOwn` 結果之輸入空間表; 修訂 R-13、PR71; 對應 README §2.12、§5.
+- 2026-12-12(pte1107): §6 新增 R-37(測試端占用者之回驗與就緒輪詢不經全域連線池: `test/tools/httpGetJson.mjs`; `[SA21]` 負載下 `ECONNRESET` 之根因證明與修正)與 §6.5 站點全表; 只動測試輔助與測試, `src/` 與 README 無對應變更(測試內部事項).
 
 ## 6. 自動換埠(`reserveE2ePorts`; 2026-11-05 pe309)
 
@@ -115,6 +116,7 @@
 | R-34 | 寫預約檔(`writeKnown`)只寫屬本持有鏈(`token`、`E2E_PORT_HOLD`)之檔: 預約檔不存在(已 `release`)或屬他人者跳過、不重建、不動他人之檔(全部跳過才 `no-reservation`); 寫入拋錯、預約檔存在而讀不出(寫到一半、被占用)皆計入 `write-failed` 重試, 不當成預約檔不存在 | `writeKnown` | `[NO08]`、`[NO08b]`(auto／inherited／pinned 三種 source)、`[NO09]`、`[NO09b]`、`[NO09c]` |
 | R-35 | 不阻擋行程結束: 重試計時器、逾時計時器、預設實作之查詢行程與其逾時計時器皆 `unref`, 行程若無其他事物保持事件迴圈, 不等待之使用端行程於工作結束後自行結束; 預設實作逾 `ctx.timeoutMs`(預設 `PORT_QUERY_TIMEOUT_MS`)即終止其查詢指令: **逾時計時器自建並 `unref`, 不用 `spawn` 之 `timeout` 選項**(其內部計時器不 `unref`, 實測使不等待之行程多留至查詢結束, 複審 F1) | `queryTableOnce`、`attempt`、`tableAsync` | `[RA12]`(兩種計時器各一)、`[RA13]`(預設實作: 使用中資源不含 `Timeout`、行程)、`[RA11]`(真實行程表) |
 | R-36 | `createServiceManager` 之 `noteOwn(st, svc)` 維持不阻塞服務就緒(不 await); 取樣完成後以其 `onTrace` 之 `own-noted`(`service`、`port`、`pid`、`ok`、`attempts`、`reason`)告知(`startServersOnce` 與 `restart` 皆然); 保留之 `noteOwn` 不回 Promise(假保留)時不發事件、不拋錯, 回傳被拒絕之 Promise 時不產生 unhandled rejection(含未傳 `onTrace`; 複審 F4); `state(name)` 之鍵集合不變 | `noteOwn`(`src/createServiceManager.mjs`) | `[NO15]`、`[NO15b]`、`[NO15c]`、`[PR82]` |
+| R-37 | **測試端占用者之回驗與就緒輪詢不經全域連線池**(排程第 1047 項, pte1107; `api-serviceOwner` `[SA21]` 於負載下偶發 `ECONNRESET`, 被驗之占用者並未異常): 占用者(`http.createServer`, `keepAliveTimeout` 預設 5 秒)之閒置連線於伺服端逾時即被關閉; `fetch`(undici 全域池)之用戶端以計時器於逾時前淘汰該連線, 但事件迴圈被擋住(`spawnSync`、同步等待, 如 `sm.restart` 內之查詢與起行程)逾該時限時, 計時器與關閉事件皆未被處理, 其後之 `fetch` 取到已被關閉之連線即 `ECONNRESET`。規則: 測試中以 HTTP 讀占用者(或夾具伺服器)之回應者一律經 `test/tools/httpGetJson.mjs`(`http.get`、`agent:false`、`Connection: close`, 每次新連線, 總時限預設 10 秒〔非閒置時限, 慢速滴流亦逾時〕, 不檢查 HTTP 狀態碼〔同改前之 `fetch(...).json()`〕), 不用 `fetch`(例外: `[PK02]` 於擋住前刻意以 `fetch` 種下池內連線); 占用者夾具記錄各請求之 `connection` 標頭與用戶端埠並經 `/__conns` 供查(取 `/__conns` 本身不記); `spawnOccupant` 之 `opt.keepAliveMs`(環境 `PF_KEEPALIVE_MS`)縮短其 `keepAliveTimeout`, 供測試內注入延遲。**根因以注入延遲證明, 不加壓**(重現程序見 `sgud/exp/experience.md`「占用者回驗之連線池、…」節: 擋住時間約為占用者時限 + 1 秒最易重現; 修前 18／30 次紅、修後 0／30 次紅; 對照組: 不擋、擋住後不讓出事件迴圈、擋住短於時限者皆 0 次紅) | `test/tools/httpGetJson.mjs`、`test/tools/portOccupant.mjs`(`spawnOccupant`、`assertOccupantIntact`)、`test/tools/portFixtureSrv.mjs`(占用者)、`test/tools/portFixtureRun.mjs`; 站點全表見 §6.5 | `api-portOccupantKeepAlive` `[PK01]`(確定性: 占用者端記錄之請求皆 `close` 且各用新連線)、`[PK02]`(注入延遲: 擋住前以 `fetch` 種下池內連線、占用者時限 3.2 秒、擋住 4.2 秒、連做 6 次)、`[PK03]`(`getJson` 之逾時為總時限); 回歸: `api-serviceOwner` `[SA21]`、`api-shardE2e`、`api-reserveE2ePorts`、`api-checkPortFree` |
 
 ### 6.3 輸入空間表
 
@@ -222,5 +224,21 @@
 - `noteOwn` 之重試以「同一輪」為單位: 重試期間才呼叫者排入下一輪(不併入進行中之重試), 結果之 `attempts` 為該輪之嘗試次數; 保留之 `release` 後尚在重試者終將以 `no-reservation` 解開(不取消).
 
 ### 6.5 改動範圍 → e2e 檔
+
+**R-37 站點全表**(2026-12-12 盤點 `test/` 內所有 HTTP 讀取與 `portOccupant.mjs` 之使用者; 「改」＝經 `httpGetJson`):
+
+| 站點 | 用途 | 處置 |
+|---|---|---|
+| `test/tools/portOccupant.mjs` `spawnOccupant`(就緒輪詢) | 等占用者回應 | 改(輪詢不留可被其後回驗重用之閒置連線) |
+| `test/tools/portOccupant.mjs` `assertOccupantIntact` | 占用者回驗(`api-serviceOwner`、`api-reserveE2ePorts`、`api-checkPortFree`、`api-portOccupantKeepAlive` 經此) | 改 |
+| `test/tools/portFixtureRun.mjs`(前端基準埠之兩處回應) | 單開 e2e 啟動夾具, `restart` 前後各問一次 | 改 |
+| `test/api-serviceOwner.test.mjs` `answerOf` | `restart` 前後問服務 | 改 |
+| `test/api-shardE2e.test.mjs` 三處(占用者就緒輪詢、`assertIntact`、`[S-A5]` 回驗) | 分組多開期間事件迴圈被擋住 | 改 |
+| `test/api-shardE2e.test.mjs` 內之夾具模板(`startSvc` 就緒輪詢與 `hit()`; 在被測之子 mocha 行程內) | 讀該行程自己剛起之服務; `reserve` 案於兩者之間呼叫同步之 `reserveE2ePorts`(外審 R6) | 改(外審後; 兩者皆經 `httpGetJson`, 消除殘餘風險) |
+| `test/tools/portFixtureSrv.mjs`(`front` 讀 `back`、`launcher` 就緒) | 夾具伺服器行程內部之 `fetch` | 不改(行程之事件迴圈不被擋住) |
+| `test/api-serviceOwner.test.mjs:154` | `assert.rejects(fetch(port+1))`, 期待連線被拒 | 不適用(負向斷言, 該埠無既有連線) |
+| `test/unit-portOffset.test.mjs:219` | 單次 `fetch` 剛起之服務 | 不改(`sm.startServersOnce()` 之就緒探測 `probeHttp` 已以全域 `fetch` 對同一來源建立過閒置連線〔外審 R4 更正〕, 但其後立即請求、其間無同步擋住; 日後若於其間加入阻塞須改經 `httpGetJson`) |
+| `api-procTable` | 只用 `stopChild` | 不適用(無 HTTP) |
+| `e2e-createCdnLocal`、`unit-createCdnLocal` 等之 `fetch` | CDN 夾具之攔截測試 | 不適用(非占用者驗證) |
 
 改 `reserveE2ePorts`、`checkPortFree`、`resolveE2ePort`: 跑 `unit-reserveE2ePorts`、`api-reserveE2ePorts`、`unit-portOffset`、`api-shardE2e`(`[S-A*]`);改 `checkPortFree`(試綁定)另跑 `unit-checkPortFree`、`api-checkPortFree`; 改 `createServiceManager`、`judgePortOwner`: 另跑 `unit-serviceOwner`、`api-serviceOwner`、`unit-serviceManager`; 改 `PS_TABLE`、`listProcessTable`: 另跑 `api-procTable`、`unit-shardProcIdentity`、`api-shardKillIdentity`、`api-shardE2e`; 改畫面含埠之指引: `e2e-portInImage`. 固定埠: 19620、19630(`api-reserveE2ePorts`, 位移 100 起)、19580、19581、19582(`api-reserveE2ePorts` `[RA11]` 占用者與預約、`[RA12]` 子行程, p674; 預約用獨立登錄目錄)、19731～19734(`unit-reserveE2ePorts` `[NO15]`、`[NO15b]`, 注入, 不監聽)、19640(`e2e-portInImage`, 不監聽)、19650 起(`api-serviceOwner`, 每案遞增)、19800、19801(`unit-serviceOwner`, 注入, 不監聽)、19960 起(`api-checkPortFree`, 每案遞增, 位移 100 後為 20060 起)、19961～19967(`unit-checkPortFree`, 替身, 不監聽). 測試一律以 `E2E_PORT_REG_DIR` 或 `regDir` 另指登錄目錄.

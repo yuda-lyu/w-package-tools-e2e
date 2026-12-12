@@ -96,7 +96,7 @@ Playwright之e2e測試與標準圖比對共用工具
 | WPackageToolsE2e.createDirLock | opt, opt.lockDir, [opt.staleMs], [opt.isAlive], [opt.now] | 跨行程之資料夾鎖：以mkdir之原子性互斥，持有者以owner.json(pid、token)與心跳(owner.json之修改時間)表明存活 |
 | WPackageToolsE2e.snapshotBaselines | dir, [opt], [opt.pattern], [opt.recursive] | 盤點標準圖目錄之快照：每個圖檔之相對路徑、sha256、位元組數與mtime |
 | WPackageToolsE2e.diffBaselineSnapshots | before, after | 比對兩次snapshotBaselines之結果，列出新增、刪除、內容改變、內容相同但被重寫(mtime改變)之檔案 |
-| WPackageToolsE2e.compareImageDirs | dirA, dirB, [opt], [opt.pattern], [opt.threshold], [opt.maxDiffPixels], [opt.drift] | 逐檔比對兩個目錄內同名之PNG：位元組是否相同、解碼後RGBA是否相同、反鋸齒感知之像素差異數 |
+| WPackageToolsE2e.compareImageDirs | dirA, dirB, [opt], [opt.pattern], [opt.threshold], [opt.maxDiffPixels], [opt.drift], [opt.sideBySideDir] | 逐檔比對兩個目錄內同名之PNG：位元組是否相同、解碼後RGBA是否相同、反鋸齒感知之像素差異數 |
 | WPackageToolsE2e.reviewPendingShots | [opt], [opt.pendingDir], [opt.labels], [opt.maxDiffPixels], [opt.threshold], [opt.cropDir], [opt.margin], [opt.since] | 讀取比對失敗證據目錄(./testPending)：各標籤取最新一組證據，分類並(收集模式之案例清單在時)帶出案例鍵、案例結果與正式標準圖路徑 |
 | WPackageToolsE2e.acceptPendingShots | opt, opt.labels, [opt.pendingDir], [opt.root], [opt.pathOf], [opt.legacy], [opt.dryRun], [opt.since], [opt.log] | 採用比對失敗證據：把指定標籤之最新當次截圖(capture)複製為正式標準圖(收集模式之單趟執行後，審過差異才採用) |
 | waitPortsFree | ports, timeoutMs | 等多個埠皆可綁定，回傳逾時後仍不可綁定者 |
@@ -152,7 +152,7 @@ let browser2 = await wpte.launchBrowser()
 
 本套件一律經自有套件 [w-playwright](https://github.com/yuda-lyu/w-playwright) 啟動瀏覽器(`launchBrowser`),不直接依賴 `playwright`／`playwright-core`。
 
-1. **安裝即帶入**:本套件之 `dependencies` 為 `w-playwright ^1.0.6`(2026-11-26 起;1.0.6 含啟動後鉤子 `onBrowserCreated`、安裝預算 `INSTALL_BUDGET_MS`／`LAUNCH_HOOK_TIMEOUT_MS` 與 `installTimeout`,見下第 7 點與 §5 之 2026-11-26 條;1.0.3 起含啟動語系之處理——呼叫端 `args` 或 `opt.lang` 自給語系者以其為準,見 §5 之 2026-11-21 條),其精確釘定 `playwright-core 1.65.1`(Chromium headless shell revision 1255)。本套件與使用端皆不需、也不應另裝 `playwright` 或 `playwright-core`;使用端之測試若須自行啟動瀏覽器,一律 `import wpw from 'w-playwright'`。
+1. **安裝即帶入**:本套件之 `dependencies` 為 `w-playwright ^1.0.15`(2026-11-26 起為 `^1.0.6`;1.0.6 含啟動後鉤子 `onBrowserCreated`、安裝預算 `INSTALL_BUDGET_MS`／`LAUNCH_HOOK_TIMEOUT_MS` 與 `installTimeout`,見下第 7 點與 §5 之 2026-11-26 條;1.0.3 起含啟動語系之處理——呼叫端 `args` 或 `opt.lang` 自給語系者以其為準,見 §5 之 2026-11-21 條),其精確釘定 `playwright-core 1.65.1`(Chromium headless shell revision 1255)。本套件與使用端皆不需、也不應另裝 `playwright` 或 `playwright-core`;使用端之測試若須自行啟動瀏覽器,一律 `import wpw from 'w-playwright'`。
 2. **受管瀏覽器之取得**:`launchBrowser` 預設啟動 Playwright 受管之 headless shell 並帶 `autoInstall: true`——缺檔時由 w-playwright 以其所依之 playwright-core 安裝一次再啟動一次(安裝子行程隱藏視窗)。要預先備妥(如 CI、首次執行前)者:`import wpw from 'w-playwright'; await wpw.ensureChromium()`(有頭或 `channel: 'chromium'` 用之完整 Chromium 另執行 `await wpw.ensureChromium({ kind: 'chromium' })`)。**不要用 `npx playwright install`**(依賴樹中他版 playwright 被提升時會下載到不同版本之瀏覽器)。使用端程式直接 `import wpw from 'w-playwright'` 者,須在自己之 `package.json` 宣告 `w-playwright`(傳遞依賴不保證可由使用端解析)。Linux 缺系統相依時 `launchBrowser` 帶 `installDeps: true`,由 w-playwright 執行 `install-deps chromium`(可能需 sudo);其安裝子行程不接主控台輸入(stdin 忽略、非 Windows 以 detached 起),須互動輸入密碼之 sudo 無法提示而以 `E_INSTALL` 失敗——Linux 宜預先以 root 執行一次 `ensureChromium({ installDeps: true })` 或以系統套件管理員備妥相依(依讀碼推論,Linux 未實測)。
 3. **離線**:於可連網之機器以同版 w-playwright 執行 `ensureChromium()`,把 Playwright 之瀏覽器資料夾(Windows 預設 `%LOCALAPPDATA%\ms-playwright` 內之 `chromium_headless_shell-1255` 等)複製至目標機,並以環境變數 `PLAYWRIGHT_BROWSERS_PATH` 指向該資料夾。**此變數須在載入本套件前設定**(Playwright 於模組載入時決定瀏覽器目錄,執行期改動不生效)。
 4. **用真 Chrome 或 Edge 者**(呼叫端給 `channel: 'chrome'`／`'msedge'`):須自行安裝 Google Chrome／Microsoft Edge,此時不自動安裝。標準圖之產製與比對一律用預設之 headless shell(真 Chrome 隨自動更新換版,像素不可固定)。
@@ -220,7 +220,7 @@ test()
 | `captureStable(page, opt)` | 標準圖截圖唯一入口（C6），序列見 §2.3；**2026-11-24 起**截圖前等 `<link rel=stylesheet>` 載入（`waitStyles`，預設開；逾時仍載入中或同源載入失敗時 strict 拋錯、否則印 `[style-not-ready]`；見 §5 之 2026-11-24 條） | sso 實跑、瀏覽器、`e2e-readyWaits` |
 | `waitStyleSheets(page, { timeout })` | 截圖就緒條件之一（排程第 529 項）：等 `<link rel=stylesheet>` 載入完成（`sheet` 為 null 即載入中；不含 disabled、`alternate`、無 href 者），回傳 `{ pending, failed, waitedMs }`、不拋錯；`failed`：`sheet` 留為 null 之失敗（SRI 不符等：等待中收到 error，或取回已結束而 1 秒寬限後仍 null）不論來源，`sheet` 非 null 者只判 http(s) 同源（Resource Timing 之 `responseStatus` 為 0 或 ≥ 400），跨來源與 `file:` 無從判定；已載入之頁面只多一次 `page.evaluate` | 瀏覽器（2026-11-24 新增，`e2e-readyWaits` `[RS-*]`） |
 | `waitScrollIdle(page, { timeout, quietFrames })` | 等進行中之捲動結束（排程第 504 項）：連續 `quietFrames`（3）個影格內任何元素（含文件）皆無 scroll 事件即靜止；逾時（預設 3000ms）回 `idle:false`、不拋錯；頁面不產生影格時 250ms 內判靜止（不懸置）；回傳 `{ idle, scrolls, frames, waitedMs }` | 瀏覽器（2026-11-24 新增，`e2e-readyWaits` `[SI-*]`） |
-| `captureStableWithBox(page, target, opt)` | 全頁穩定截圖＋紅框（C7）＋遮罩（C8）；**目標找不到／尺寸為 0／夾邊後過小即拋錯**（2026-09-28；原為靜默回無框圖），`allowNoBox:true` 才容許無框；target 另接受**量測型目標** `{scroll, measure(page), label, probe}`（捲入與等待之後才量）；**被蓋住檢查**：選擇器／Locator 目標（與量測型目標之 `probe`）中心點之最上層元素若為無關元素（彈窗遮罩等）即拋錯（SKILL §7.3-4），`coverCheck:'warn'\|'off'` 或環境變數 `E2E_COVER_CHECK` 調整；**捲入**：目標比其可視區（視窗與各層捲動容器之交集）大且已部分入鏡時，捲入只會改變版面（使用者不會捲動＝假畫面），`scrollTall:false` 不捲、框可見部分，預設沿用捲入並印 `[box-scroll]` 告警；逐案判斷使用者此刻會不會捲動：切分頁後之整個檢視面板不會 → `itemsUnionBox(loc, { scroll: null })` 或 `scrollTall:false`（w-web-api display E2E-007 殷鑑），送出請求後出現在下方之回應卡會 → 照常捲入（w-web-api apitest E2E-001-3）；**量框前之就緒（2026-11-24 起）**：①先等樣式表載入（與 `captureStable` 同一組選項 `waitStyles`／`styleTimeoutMs`／`waitStylesFn`，照常透傳；本處不拋錯）；②有捲入對象時，捲入前先等進行中之捲動結束（`waitScrollIdle`，預設開；`scrollIdleTimeoutMs` 預設 3000，逾時印 `[box-scroll-busy]` 後照常；Playwright 之 `scrollIntoViewIfNeeded` 底層為瞬間捲動，平滑捲動進行中呼叫會把動畫截斷於中途，使用端實測 scrollTop 停 254 而非 267），`waitScrollIdle:false` 為改版前之行為 | sso 實跑、瀏覽器、`e2e-readyWaits` |
+| `captureStableWithBox(page, target, opt)` | 全頁穩定截圖＋紅框（C7）＋遮罩（C8）；**目標找不到／尺寸為 0／夾邊後過小即拋錯**（2026-09-28；原為靜默回無框圖），`allowNoBox:true` 才容許無框；target 另接受**量測型目標** `{scroll, measure(page), label, probe}`（捲入與等待之後才量）；**被蓋住檢查**：選擇器／Locator 目標（與量測型目標之 `probe`）中心點、**及（2026-12-12 起）上緣往下 6px 之水平中點**之最上層元素若為無關元素（彈窗遮罩、固定標題帶、浮出面板等）即拋錯（SKILL §7.3-4、§7.3-5；上緣之判準、不判之情形與變嚴之影響見 §5〈2026-12-12〉），`coverCheck:'warn'\|'off'` 或環境變數 `E2E_COVER_CHECK` 調整；**捲入**：目標比其可視區（視窗與各層捲動容器之交集）大且已部分入鏡時，捲入只會改變版面（使用者不會捲動＝假畫面），`scrollTall:false` 不捲、框可見部分，預設沿用捲入並印 `[box-scroll]` 告警；逐案判斷使用者此刻會不會捲動：切分頁後之整個檢視面板不會 → `itemsUnionBox(loc, { scroll: null })` 或 `scrollTall:false`（w-web-api display E2E-007 殷鑑），送出請求後出現在下方之回應卡會 → 照常捲入（w-web-api apitest E2E-001-3）；**量框前之就緒（2026-11-24 起）**：①先等樣式表載入（與 `captureStable` 同一組選項 `waitStyles`／`styleTimeoutMs`／`waitStylesFn`，照常透傳；本處不拋錯）；②有捲入對象時，捲入前先等進行中之捲動結束（`waitScrollIdle`，預設開；`scrollIdleTimeoutMs` 預設 3000，逾時印 `[box-scroll-busy]` 後照常；Playwright 之 `scrollIntoViewIfNeeded` 底層為瞬間捲動，平滑捲動進行中呼叫會把動畫截斷於中途，使用端實測 scrollTop 停 254 而非 267），`waitScrollIdle:false` 為改版前之行為 | sso 實跑、瀏覽器、`e2e-readyWaits` |
 | `itemsUnionBox(itemSel, {within, scroll, fit, inkPad, graphics, graphicAreas})` | 量測型目標：可見項目之聯集夾在範圍容器內（清單／樹／選單／時間軸／工具列項目；SKILL §7.2 清單列、§7.3-2 不框整區空白）；`itemSel` 可為選擇器、其陣列或 **Locator**（同一頁內量測函式；Locator 者輸出 `probe` 供被蓋住檢查）；`fit:true` 依**元素自身有無可見邊界**決定量法：有（底色異於背後、邊框、陰影、背景圖、替換元素）量元素本身，無（透明容器、整行文字、開關與其標籤、勾選列、無內距之欄位列）改量**可見內容**（有邊界之子元素框與文字行框之聯集，透明內距不計）並**一律外擴 `inkPad`（預設 `INK_PAD`=4）**——勾選框、開關軌道、圖示與文字同留白，免紅框壓字；可見內容恰為單一有邊界元素（透明外層包著之面板、按鈕）時視同框該元素、不外擴；`fit` 另使**框線不蓋框外內容**：框線中心置於與相鄰項目（自元素往上至多 4 層之緊鄰兄弟，四向各取最近一層）**可見範圍**之間隙正中——可見範圍為有邊界者之元素框、無邊界者之子元素與文字聯集（不取含透明內距之元素框，免把框線拉回目標自身文字）；空白間隔不算鄰項；`position:fixed` 浮層（下拉清單、浮出面板；全畫面者除外）之外的頁面內容以命中測試找（文字、晶片／按鈕／觸發區級之有邊界元件、圖示與表單元件；大容器底色、整張圖表、遮罩後之背景不算），框線置於「目標內容」與「浮層外最近內容」之間隙正中——目標涵蓋整個浮層時（浮層本身、其透明外層包裝或撐滿之面板）以面板內容計（撐滿面板寬或高之標頭列、清單底色屬結構，改看其內文字與元件）、框線可退入面板內距，四周無內容照常外擴；**圖形內容**（Gitea issue #6）：浮層疊在大型 svg/canvas 圖表上時，框線不蓋其下之資料線——`graphics`（預設 `true`）自動判定 svg 圖形（幾何判定，不靠命中測試）與可讀 2d canvas 之像素為框外內容，`graphicAreas`（選擇器字串或陣列）宣告 img/video/WebGL/跨域污染 canvas/地圖等無從自動判定者整區視為內容；規則、受影響者、逃生口與已知限制見 §2.7；環境變數 `E2E_BOX_DEBUG` 有值時印出量測細節（含各邊命中之圖形） | 瀏覽器（2026-10-20 加 graphics、graphicAreas；2026-09-28 新增；同日加 Locator、可見邊界判準（邊框須 ≥ 3 邊）、inkPad、相鄰與浮層夾邊、鄰項改以可見範圍計、浮層改以命中測試取間隙正中、可見內容一律外擴、透明外層之面板） |
 | `inkRect(rect, { pad, neighbors })`、`INK_PAD` | 無 DOM 之緊貼墨跡矩形（canvas 圖例列、翻頁箭頭、圖例項等圖表程式庫回報之視窗矩形）外擴 `INK_PAD`（4），交 `captureStableWithBox` 作矩形目標；`neighbors` 為鄰項之可見矩形，框線不越過與鄰項間隙之正中；與 `itemsUnionBox` 之 `fit` 共用同一常數。**目標與鄰項皆須為實際墨跡**（先經 `canvasInkRects`），鄰項須含畫面上有墨跡之全部項目（含被捲動窗裁掉一部分者） | 單元（2026-09-28 新增） |
 | `waitAlertGone(page, { sel, timeout })` | 等提示浮窗（wsemi `domAlert`＝w-component-vue `WAlert`／`vo.$alert`，id 以 `alt-` 開頭）全部消失；反應目標不是浮窗本身（例：同一訊息之行內紅字）時，浮窗在不在畫面上取決於時序，先等反應目標就緒再等浮窗消失才截圖，取代「固定等 N 秒」順帶等過浮窗之寫法；逾時拋錯含仍在之浮窗數 | 瀏覽器（2026-09-28 自 w-web-sso login E2E-016 抽出） |
@@ -284,7 +284,7 @@ test()
 | 檔 | 用途 | 狀態 |
 |---|---|---|
 | `snapshotBaselines(dir)` / `diffBaselineSnapshots(a, b)` | 標準圖 sha256＋mtime 快照與比對；「內容相同但被重寫」亦列出 | sso 實跑、單元 |
-| `compareImageDirs(dirA, dirB, opt)` | 兩目錄同名 PNG 逐檔比對：位元組相同 ⊂ RGBA 相同 ⊂ 容差內；另報 `rgbaDiff`／`rgbaDiffBox`，`equivalent`＝RGBA 相同或相異像素全在 `opt.drift` 登錄漂移點內（**不以 pixelmatch 計數 0 為等價**：threshold 0.1 下均勻約 23～29 級〔隨明度，近黑較敏感、近白較寬〕以內之亮度差不計） | sso 實跑、單元 |
+| `compareImageDirs(dirA, dirB, opt)` | 兩目錄同名 PNG 逐檔比對：位元組相同 ⊂ RGBA 相同 ⊂ 容差內；另報 `rgbaDiff`／`rgbaDiffBox`，`equivalent`＝RGBA 相同或相異像素全在 `opt.drift` 登錄漂移點內（**不以 pixelmatch 計數 0 為等價**：threshold 0.1 下均勻約 23～29 級〔隨明度，近黑較敏感、近白較寬〕以內之亮度差不計）；**2026-12-12 起（皆為加法，既有欄位與預設行為不變）**另報 `maxChannelDelta`（RGBA 相異像素各通道差之最大值）、`onlyInA`／`summary.onlyInA`（只在 dirA 之檔名），`opt.sideBySideDir` 給了才對「RGBA 不相同且尺寸相同」之檔寫並排圖（左 A、中 B、右差異遮罩；用法與無效值之處置見 §2.14） | sso 實跑、單元（`unit-baselineTools`、`unit-compareImageDirsExt`） |
 | `reviewPendingShots(opt)` / `acceptPendingShots(opt)` | 收集模式單趟執行後之審查與採用（§2.8）：前者讀 `./testPending` 各標籤最新一組證據，分類 SAME／NOISE／CHANGED（附差異外框、可產並排裁圖）／SIZE／MISSING 並帶出所屬案例與結果，只讀；後者只把 `labels` 明列者之 capture 複製為正式標準圖，先全部驗證（無證據、所屬案例另因錯誤失敗、證據過期、無標準圖路徑皆拒收）才複製 | 單元（2026-10-28 新增，Gitea issue #19） |
 | `tools/shardE2e.mjs`（CLI） | `node node_modules/w-package-tools-e2e/tools/shardE2e.mjs [--plan] [--ports <埠,...>] [--instances <N>] …`：`runShardedE2e` 之命令列（§2.11）；離開碼 0 全部通過、1 有失敗／未跑完／收尾失敗／開跑前之問題、2 參數錯誤、128＋訊號值 收到終止訊號 | 真實小專案整合（spawn 實跑） |
 | `tools/reviewPending.mjs`（CLI） | `node node_modules/w-package-tools-e2e/tools/reviewPending.mjs [--pending <dir>] [--since <時間>] [--max-diff <N>] [--crops <dir>] [--json <out>] [--accept <標籤,...>] [--root <dir>] [--dry-run]`：未給 `--accept` 只審查、不改寫任何標準圖（裁圖排他建立、不覆蓋）；`--accept` 任一標籤不合格即全部不採用並以離開碼 1 結束；參數錯誤離開碼 2 | 單元（spawnSync 實跑） |
@@ -397,7 +397,7 @@ prepare(ctx) → launch() → openPage(browser) → beforeRun(ctx) → run(page,
 | `--baseline`、`E2E_REGEN=1` | `getE2eMode` | 標準圖產製模式（`regen:true`） |
 | `E2E_BARE`、`E2E_DIAG` | `getE2eMode` | 診斷環境（`diag:true`）；與 regen 併用即拋錯，不在診斷態寫入正式標準圖 |
 | `E2E_STRICT_CAPTURE=1` | `captureStable`（`strictDefault` 之預設）、`getE2eMode` | `strict` 未給時連拍用盡仍未穩定即拋錯 |
-| `E2E_COVER_CHECK` | `captureStableWithBox` | 被蓋住檢查模式：未設為 `throw`，可設 `warn`（只印 `[box-covered]`，全量盤查用）或 `off`；`opt.coverCheck` 優先 |
+| `E2E_COVER_CHECK` | `captureStableWithBox` | 被蓋住檢查模式（中心點與 2026-12-12 起之上緣皆適用）：未設為 `throw`，可設 `warn`（只印 `[box-covered]`，全量盤查用）或 `off`；`opt.coverCheck` 優先 |
 | `E2E_BASELINE_OUT_DIR` | `createBaselineGate`（`outDirEnv` 可改名） | 產製寫檔改導至該目錄（等價驗證用），比對端讀取之標準圖路徑不受影響 |
 | `E2E_BOX_DEBUG` | `itemsUnionBox` | 有值時印出各元素之可見範圍、浮層矩形、浮層外最近內容（`near`）、命中之圖形（`graphic`：邊 → 描述@視窗座標）與夾邊前後（審圖查因用） |
 | `--names`、`--langs`、`--write-mode` | `createBaselineGate` | 產製篩選，見 §2.2 |
@@ -808,6 +808,106 @@ node node_modules/w-package-tools-e2e/tools/genCdnManifest.mjs --roots test/tool
 ⑩`allowLoopback` 預設放行代表本機伺服器之回應不受清單約束（任何埠）；只放行自己之服務者改給 `loopbackPorts`，需要連本機服務也禁止者設 `allowLoopback:false` 並以 `allow` 明列（優先序與矛盾之處置見上〈`allowLoopback`〉）。
 ⑪`opt.sources` 之本機檔只在「快取缺或損毀」時才讀（快取已備妥者不讀，故本機檔其後被改不影響測試，亦不會被偵測）；同內容（sha256 相同）有多個本機來源者，補入時**全部逐一校驗**、任一不符即拒收（不因宣告順序擇一，`[CS06b]`）；`routeLaunch` 只管「經它啟動者」，未經它啟動者仍屬漏接（限制⑥）。
 
+**升版視覺比對（離線、固定本機副本；2026-12-12 補範例）**：升級前端依賴（圖表、3D 渲染等函式庫）時，把升版前、升版後兩版之函式庫各固定為一份本機檔，兩版各拍一輪截圖，再以 `compareImageDirs` 逐像素比對。兩版之外部網址皆由本地副本供應（不連網、不隨 CDN 改版而飄），清單外之外部請求一律記為違規。下列範例已實跑一次（2026-12-12；Windows 11、受管 Chromium 159.0.8154.6 headless shell、`offline:true`、`allowLoopback:false`，約 10 秒；以本倉 `src/` 之相對匯入執行，除匯入路徑外與下列原文相同；夾具之兩版函式庫僅背景色差 1 級）：
+
+```js
+import crypto from 'crypto'
+import fs from 'fs'
+import path from 'path'
+import createCdnLocal from 'w-package-tools-e2e/src/createCdnLocal.mjs'
+import launchBrowser from 'w-package-tools-e2e/src/launchBrowser.mjs'
+import captureStable from 'w-package-tools-e2e/src/captureStable.mjs'
+import compareImageDirs from 'w-package-tools-e2e/src/compareImageDirs.mjs'
+
+//固定之本機副本：升版前、升版後各一份(入版控或放內網共用夾，不隨 CDN 改版而飄)
+let vendor = {
+    before: { url: 'https://cdn.example.com/lib@1.0.0/lib.min.js', file: './test/vendor/lib-1.0.0.min.js' },
+    after: { url: 'https://cdn.example.com/lib@1.1.0/lib.min.js', file: './test/vendor/lib-1.1.0.min.js' },
+}
+let sha256 = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex')
+let files = {}
+let sources = {}
+for (let v of Object.values(vendor)) {
+    files[v.url] = { sha256: sha256(v.file), size: fs.statSync(v.file).size }
+    sources[v.url] = v.file
+}
+let cdn = createCdnLocal({
+    manifest: { schema: 1, files }, //清單：網址 → sha256 與大小(本機副本照它校驗後才入快取)
+    sources, //清單內之網址改取自本機檔，不下載
+    cacheDir: './test/_cache/cdn', //須列入 .gitignore 與 .npmignore
+    offline: true, //缺檔即拋 E_CDN_OFFLINE_MISSING，不連網
+    allowLoopback: false, //頁面皆為 setContent；頁面由本機伺服器提供者改給 loopbackPorts: [埠]
+})
+await cdn.ensure()
+
+//兩版共用之頁面；以 setContent 載入，內容隨版本之網址變動
+let pages = {
+    home: (url) => `<!doctype html><meta charset="utf-8"><body><div id="app"></div><script src="${url}"></script><script>window.libRender(document.getElementById('app'))</script>`,
+    about: () => '<!doctype html><meta charset="utf-8"><body><h1>about</h1>',
+}
+
+let browser = await launchBrowser()
+await cdn.routeBrowser(browser) //掛路由：清單外之外部請求一律中止並記為違規，browser.close() 時拋 E_CDN_EXTERNAL
+let shoot = async (v, dir) => {
+    fs.mkdirSync(dir, { recursive: true })
+    let page = await browser.newPage({ viewport: { width: 800, height: 400 } })
+    for (let [name, html] of Object.entries(pages)) {
+        await page.setContent(html(v.url), { waitUntil: 'load' })
+        fs.writeFileSync(path.join(dir, `${name}.png`), await captureStable(page))
+    }
+    await page.close()
+}
+await shoot(vendor.before, './test/_tmp/shots-before')
+await shoot(vendor.after, './test/_tmp/shots-after')
+await browser.close()
+
+//dirA 給升版前、dirB 給升版後：並排圖左為升版前、中為升版後、右為差異遮罩
+let r = compareImageDirs('./test/_tmp/shots-before', './test/_tmp/shots-after', { sideBySideDir: './test/_tmp/shots-diff' })
+console.log(r.summary, 'onlyInA(升版後不見)=', r.onlyInA, 'onlyInB(升版後新增)=', r.onlyInB)
+for (let f of r.files.filter((x) => x.status === 'ok' && !x.rgbaEqual)) {
+    console.log(f.file, 'rgbaDiff=', f.rgbaDiff, 'maxChannelDelta=', f.maxChannelDelta, 'equivalent=', f.equivalent, '並排圖=', f.sideBySide)
+}
+```
+
+實跑輸出（節錄）：`summary` 為 `total: 2, bytesEqual: 1, rgbaEqual: 1, equivalent: 1, withinTolerance: 2, exceeded: 0, missingInB: 0, sizeMismatch: 0, onlyInB: 0, onlyInA: 0`；差異檔一列 `home.png rgbaDiff= 35946 maxChannelDelta= 1 equivalent= false 並排圖= <絕對路徑>\home.png`（`about.png` 位元組相同，不寫並排圖；`rgbaDiff` 為此夾具之像素數，不可類推）。**判讀**：整片均勻 1 級之差異，pixelmatch 之容差層算「在容差內」（`withinTolerance:true`、`exceeded:0`），只有 `rgbaEqual:false` 與 `maxChannelDelta:1` 看得到——升版比對請以 `rgbaEqual`／`maxChannelDelta` 為判準，不只看 `exceeded`（理由見 §1.4）。`onlyInA`＝升版前有、升版後不見之畫面，`onlyInB`＝升版後新增之畫面；兩版尺寸不同者為 `sizeMismatch`（不產並排圖，須另行目視）。建議先以同一版連拍兩輪互比一次、確認為 0 差異（`rgbaEqual` 全為 `true`），再據以判讀升版差異（本範例未含此對照）。頁面由本機伺服器提供者，把 `setContent` 換成 `page.goto`，並於 `createCdnLocal` 改給 `loopbackPorts`。
+
+### 2.14 `compareImageDirs` 之通道差、只在 A 之檔與並排圖（2026-12-12，皆為加法）
+
+既有欄位、簽章與預設行為不變（未給 `sideBySideDir` 時不寫任何檔、不建任何資料夾）。三項新增：
+
+| 項目 | 內容 |
+|---|---|
+| `files[].maxChannelDelta` | RGBA 相異像素之各通道（R、G、B、A）差絕對值之最大值；RGBA 逐像素相同者為 `0`，`status` 為 `missingInB`／`sizeMismatch` 者為 `null`。與等價層（`equivalent`）、容差層（`withinTolerance`）無關——登錄漂移點內之相異像素亦計入；用於判斷「差異有多大」（整片均勻小差異之 pixelmatch 計數為 0，此值不為 0） |
+| `onlyInA`、`summary.onlyInA` | 只存在於 `dirA` 之檔名（已排序）與其筆數，與 `status:'missingInB'` 之各檔為同一集合；與既有之 `onlyInB` 對稱 |
+| `opt.sideBySideDir` | 給了才寫並排圖：只對「RGBA 不相同、尺寸相同」之檔（`status:'ok'` 且 `rgbaEqual:false`）各寫一張同名 PNG，**寬為來源之 3 倍、高同**——左為 A、中為 B、右為差異遮罩（相異像素為紅 `(255,0,0)`，相同像素以 A 之灰階淡化為 `(g,g,g)`，`g = round((R+G+B)/3 × 0.25 + 191)`）。位元組相同、RGBA 相同、`missingInB`、`sizeMismatch` 者不寫（尺寸不同無從逐像素對應，由呼叫端另處理）。各檔以 `sideBySide` 欄報寫出之絕對路徑，未寫者為 `null`；輸出目錄不存在時於首次要寫時遞迴建立，同名檔覆寫，目錄內其他檔不動 |
+
+**無效值**（K3 之例外）：`sideBySideDir` 為寫入目標路徑，**給了而無效即拋錯**，不退回預設——非字串、空白字串、含 NUL、與 `dirA` 或 `dirB` 為同一目錄（含連結、大小寫之別名；8.3 短名依讀碼推論亦同，未另測）、自身或最近之既有上層為檔案而非目錄，皆拋 `compareImageDirs: invalid opt.sideBySideDir: must be a non-empty path string`、`…: must differ from dirA and dirB` 或 `…: path or its nearest existing parent is not a directory`（固定詞彙、不回顯值），且先於讀取來源檔與任何寫入（驗證只查路徑中繼資料）；`undefined`、`null` 視為未給。輸出目錄請勿設為 `dirA`、`dirB` 之直接子項且名稱符合 `opt.pattern`（例如 `dirA/out.png`）：列舉不篩檔案類型（與未給此選項時同），該目錄下次執行會被當成輸入檔列出。
+
+**與自寫之逐像素比對腳本之差異**（改用本函數前核對）：①方向——並排圖固定「左 A、中 B」，升版前後比對請 `dirA` 給升版前、`dirB` 給升版後；②「全同者」不寫並排圖（自寫腳本若有「全同者仍產圖」之選項，本函數無此選項）；③並排圖之檔名與來源同名（不加前綴）；④尺寸不同者只標 `sizeMismatch`，不報兩邊之寬高；⑤回傳為物件（`files`、`onlyInA`、`onlyInB`、`summary`），不寫 `summary.json`；⑥另有 `numDiff`／`withinTolerance`（pixelmatch 容差層）與 `equivalent`（含漂移點登錄），自寫腳本之「任一通道不同即計」對應 `rgbaDiff`，各通道最大差對應 `maxChannelDelta`，差異外接框對應 `rgbaDiffBox`。範例見 §2.13 之〈升版視覺比對〉。
+
+### 2.15 WebGL 頁（three.js 等）於無頭 Chromium 之啟動旗標（2026-12-12；排程第 385 項之本套件部分）
+
+**結論：用本套件之 `launchBrowser()` 啟動，WebGL 與 WebGL2 照常可用，不必另加旗標。** 旗標組（`chromiumLaunchArgs` 八項，含 `--disable-gpu`）關的是 GPU 光柵化，不是 WebGL：受管之 headless shell 於 `--disable-gpu` 下仍以軟體渲染提供 WebGL（ANGLE → Vulkan → SwiftShader），`getContext('webgl')`、`getContext('webgl2')` 皆非 `null`，`readPixels`（於繪製後同一段腳本內讀取）與截圖之像素皆正確。
+
+一次性探測（2026-12-12，Windows 11、受管 Chromium 159.0.8154.6 headless shell〔版次由 w-playwright `^1.0.15` 所依之 playwright-core 決定〕、`launchBrowser()`，頁面為 `setContent`、不連網；`readPixels` 為繪製後於同一段腳本內讀取；下表逐列未入 `npm test`，入測試者為預設旗標組與後備三旗標，見本節最末項）：
+
+| 旗標組 | `webgl` | `webgl2` | `readPixels` | renderer |
+|---|---|---|---|---|
+| 預設（旗標組八項） | 可 | 可 | 正確 | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) …), SwiftShader driver)` |
+| 另加 `--enable-unsafe-swiftshader` | 可 | 可 | 正確 | 同上 |
+| 另加 `--use-angle=swiftshader` | 可 | 可 | 正確 | 同上 |
+| 另加 `--use-angle=swiftshader --enable-unsafe-swiftshader` | 可 | 可 | 正確 | 同上 |
+| 另加 `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` | 可 | 可 | 正確 | 同上 |
+| 另加 `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist` | 可 | 可 | 正確 | 同上 |
+| 另加 `--ignore-gpu-blocklist` | 可 | 可 | 正確 | 同上 |
+| 另加 `--enable-webgl --ignore-gpu-blocklist` | 可 | 可 | 正確 | 同上 |
+
+- **截圖**：WebGL 畫布以 `captureStable` 截圖，像素正確（畫布預設 `preserveDrawingBuffer:false` 亦然，截圖走合成器，不靠 `readPixels`）；同一場景之連拍、兩次獨立啟動各拍之 PNG 皆逐位元相同，可作標準圖（以上為同一台機器之結果，**跨機器、跨 Chromium 版本之 SwiftShader 像素是否相同未驗證**，改版後以全量比對為準，見 §5）。
+- **後備旗標**：若你的環境 `getContext('webgl')` 回 `null`（例如缺少 Vulkan 之 Linux、無頭 CI；本機無此情形，**未驗證其必要性**），經 `opt.args` 加入 `--use-angle=swiftshader`、`--enable-unsafe-swiftshader`、`--ignore-gpu-blocklist`（旗標組之凍結陣列不改）：`await launchBrowser({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })`。本機實測加入後仍走 SwiftShader、截圖與預設旗標逐位元相同（不改變既有標準圖），故對本機為無害；各旗標於其他 Chromium 版本之作用以該版為準，加入前先以下列探測確認確有必要。
+- **探測**：`let r = await page.evaluate(() => { let gl = document.createElement('canvas').getContext('webgl'); let ext = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null; return { webgl: !!gl, webgl2: !!document.createElement('canvas').getContext('webgl2'), renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '' } })`；`renderer` 含 `SwiftShader` 即軟體渲染。
+- **不適用**：有頭模式、系統安裝之 Chrome／Edge、指定 `executablePath`（本套件預設〔無頭、未給 `channel` 與 `executablePath`〕經 w-playwright 啟動受管 headless shell，見〈Installation〉；給 `channel:'chrome'`／`'msedge'`、`executablePath` 或 `headless:false` 時走該瀏覽器，本節未驗）；要用實體 GPU 加速者不在本套件用途內（GPU 光柵化之輸出隨顯示卡與驅動而異，與標準圖之確定性相悖）。
+- 入測試者：`test/e2e-webglLaunch.test.mjs`（`[WG01]`～`[WG04]`）於真瀏覽器核對旗標組為八項且含 `--disable-gpu`、預設旗標組下 WebGL／WebGL2 可用且走 SwiftShader、`readPixels` 與截圖像素正確、連拍與跨啟動逐位元相同、後備三旗標（`--use-angle=swiftshader`、`--enable-unsafe-swiftshader`、`--ignore-gpu-blocklist`）不改變截圖；其餘（上表之其他旗標列、有頭與系統瀏覽器、非 Windows）為一次性探測或未驗。該組測試以執行機器之預設啟動可得軟體 WebGL 為前提，於無此能力之環境會轉紅（不 skip）：即表示本節之結論在該環境不成立，改依上列後備旗標處理。`sgud/feedback/feedback.md` 無與此相悖之既有記載。
+
 ## 3. 採用步驟（以 w-web-sso 為例）
 
 1. **單一橋接檔**（`test/tools/e2eLib.mjs`）轉出本套件模組；共用層與測試檔一律自橋接檔 import，套件路徑只寫在這一檔（原經 w-web-sso 之 `srcPack/` 橋接者，只需把前綴改為 `'w-package-tools-e2e/src/'`；切換時只升本套件，使用端不另裝 playwright（Playwright 之版本由本套件所依之 w-playwright 精確釘定，Chromium 改版可能使標準圖全面變動，見 §5）：
@@ -856,6 +956,22 @@ let captureStableWithBox = (page, target, opts = {}) => pkgCaptureStableWithBox(
 6. 結束後 `diffBaselineSnapshots` 須 unchanged（added / removed / changed / touched 皆空）且 `git status --porcelain -- test/pics` 為空。
 
 ## 5. 改版須知：哪些變更會動到使用端之標準圖
+
+### Breaking changes (2026-12-12, the cover check of `captureStableWithBox` also probes the top edge of the target)
+
+The cover check (`opt.coverCheck`, default `'throw'`; environment variable `E2E_COVER_CHECK`) used to probe only the centre of a selector or Locator target (and of the `probe` of a measure-type target). It now probes a second point: the horizontal middle of the target, 6 px below its top edge. If the topmost element at that point is neither the target, a descendant of it nor an ancestor of it, the target is reported as covered (`<name> 之上緣(往下 6px)被 <element> 蓋住`) and the default mode throws. The three modes keep their meaning (`'throw'` throws, `'warn'` only prints `[box-covered]`, `'off'` skips the check) and the default is unchanged. The centre probe and its message are unchanged; when both points are covered only the centre is reported, with the message of before.
+
+- **Layouts that change from pass to throw** (all of these must hold): the target is a selector or Locator target (or a measure-type target with a `probe`); its centre is not covered (otherwise it threw before); it is taller than 6 px and not taller than its visible area (the viewport intersected with every scrolling or clipping ancestor); its top edge is inside the viewport (`top >= 0`); and the point 6 px below the top edge is hit by another element, that is, the other element covers more than 6 px of the top edge. Examples: a fixed or sticky title band or toolbar that overlaps the first rows of a list or table after the target was scrolled into view; a sticky table header over the first data row; a floating panel, dropdown or toast that overlaps the upper part of the target while the centre stays visible; a card whose upper part is below a fixed header.
+- **Layouts that still pass**: a cover of 6 px or less at the top edge; covers with `pointer-events: none` (not hit by `elementFromPoint`); the target's own descendants or ancestors on top; targets taller than their visible area (left out on purpose: such a target is usually a whole panel or page whose top edge may legitimately sit under a header, so a covered top edge of it is not detected, see the known gaps below; the `scrollTall` handling is unchanged); targets whose top edge is already above the viewport (`top < 0`) or within the last 6 px of it; targets 6 px high or less; rectangle targets; `coverCheck: 'warn'` and `'off'`.
+- **Why**: a target whose top is covered gets a red box that lies on the covering element in the picture (SKILL §7.3-5: the target must be fully inside the visible range), yet it passed the centre-only check. The top edge was chosen instead of "the visible top of the scrolling container", which only knows clipping by scroll containers, not fixed or floating layers, and needs the container to be found first.
+- **Known gaps** (top edge covered but still passing; stated by the 2026-12-12 external review and kept as limits, see `sgud/rule/rulebook_cover.md` §3): a target taller than its visible area whose top edge is inside the viewport and covered; a target whose top is cut off by its own scrolling container with no other element over it (the probe point lands outside the container, on an ancestor of the target); only the first element of a measure-type union (`itemsUnionBox` of several elements) is probed; `overflow: clip` ancestors are not counted as clipping; a target inside a shadow root is reported as covered by its host (this is the behaviour of the centre probe before this change, not new).
+- **Upgrade**: run the suite once with `E2E_COVER_CHECK=warn` and search the output for `之上緣(往下 6px)`; each hit is a picture whose box sits on the covering element, normally fixed by changing how the target is brought into view (scroll offset, closing the floating layer), and only an intended overlap gets `coverCheck: 'off'` for that call. `'warn'` and `'off'` can also be kept until the survey is done.
+- Existing baseline images are not changed by this release (the check runs before the capture); a case that now throws fails before any comparison or write, in compare mode and in regeneration alike. No new dependency.
+
+### 新增（2026-12-12，`compareImageDirs` 之 `maxChannelDelta`、`onlyInA`、`opt.sideBySideDir`；文件補〈升版視覺比對〉範例與〈WebGL 頁之啟動旗標〉）
+
+- `compareImageDirs`（§2.14）：各檔新增 `maxChannelDelta`；回傳與 `summary` 新增 `onlyInA`；`opt.sideBySideDir` 給了才對差異檔寫並排圖（左 A、中 B、右差異遮罩）。皆為加法：既有欄位、簽章與預設行為不變，未給 `sideBySideDir` 時不寫任何檔；唯一新增之拋錯為 `sideBySideDir` 給了而無效（先於讀取來源檔與任何寫入）。**使用端若以 `assert.deepStrictEqual` 比對整個 `summary` 物件，須補 `onlyInA` 鍵**（本庫 `unit-baselineTools` 即因此補 `onlyInA: 1`）；**若比對整筆 `files[]` 元素或整個回傳物件，另須補 `files[]` 每筆新增之 `maxChannelDelta`、`sideBySide` 兩鍵與回傳之 `onlyInA`**，或改以逐欄位比對。
+- README：§2.13 補〈升版視覺比對（離線、固定本機副本）〉可執行範例（已實跑一次）；§2.15 補 WebGL 頁於無頭 Chromium 之啟動旗標（結論：旗標組下 WebGL／WebGL2 已可用，不必另加旗標；後備旗標為經 `opt.args` 附加，本機驗證無害、未驗證必要）。`src/` 之 `launchBrowser`、`chromiumLaunchArgs` 不變，標準圖不受影響。
 
 ### Breaking changes (2026-11-30, mount-point directory junctions are treated as links)
 
