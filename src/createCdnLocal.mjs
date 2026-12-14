@@ -4,7 +4,16 @@ import crypto from 'crypto'
 import { Transform, Writable } from 'stream'
 import { pipeline } from 'stream/promises'
 import fsDownloadFileVerify from 'wsemi/src/fsDownloadFileVerify.mjs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
+import fsGetFileBasicHash from 'wsemi/src/fsGetFileBasicHash.mjs'
+import pmMap from 'wsemi/src/pmMap.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
+import delay from 'wsemi/src/delay.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import createDirLock from './createDirLock.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
@@ -48,13 +57,11 @@ function mkErr(code, msg, extra = {}) {
 }
 
 
-let sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+//數值選項合格(數字或其十進位數字字串, K4)即轉為數字使用, 其餘視為未給而取預設(K3); 計時類超過 2147483647 者視為未給(超界交給計時器會被改為 1 毫秒)
+let pickMs = (v, def) => (isenum(v, { gt: 0, max: MAX_TIMER_MS }) ? Number(v) : def)
 
 
-let pickMs = (v, def) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= MAX_TIMER_MS ? v : def)
-
-
-let pickInt = (v, def, min, max) => (Number.isSafeInteger(v) && v >= min && v <= max ? v : def)
+let pickInt = (v, def, min, max) => (iseint(v, { use: 'safe', min, max }) ? Number(v) : def)
 
 
 let maskUrl = (u) => maskDiagText(String(u))
@@ -116,33 +123,6 @@ export function cdnMimeOf(url) {
     }
     catch (err) {}
     return MIMES[ext] || 'application/octet-stream'
-}
-
-
-async function sha256File(fp) {
-    let h = crypto.createHash('sha256')
-    await new Promise((resolve, reject) => {
-        let s = fs.createReadStream(fp)
-        s.on('data', (d) => h.update(d))
-        s.on('error', reject)
-        s.on('end', resolve)
-    })
-    return h.digest('hex')
-}
-
-
-//限制並行數之map
-async function mapLimit(items, n, fn) {
-    let rs = new Array(items.length)
-    let i = 0
-    let worker = async () => {
-        while (i < items.length) {
-            let k = i++
-            rs[k] = await fn(items[k], k)
-        }
-    }
-    await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker))
-    return rs
 }
 
 
@@ -278,7 +258,7 @@ let canonOf = (u) => {
  * @param {Function} [opt.fetch] 輸入下載用之fetch函數(供測試以夾具伺服器驗取得流程)，預設為原生fetch(剝除本模組之補丁)
  * @param {Boolean} [opt.allowLoopback=true] 輸入是否放行回送位址之任何埠之請求(全有或全無)，預設true(測試之頁面多由本機伺服器提供)；頁面皆為setContent、不連本機服務者建議設false(預設拒絕)；
  * 只放行指定之埠請改給opt.loopbackPorts；明確給false又給非空之loopbackPorts為矛盾，拋E_CDN_ARG
- * @param {Array} [opt.loopbackPorts] 輸入只放行之回送埠陣列(元素為1至65535之整數，未寫埠之網址依協定之預設埠：http與ws為80、https與wss為443)，給了者以它為準(優先於allowLoopback之全放行)：
+ * @param {Array} [opt.loopbackPorts] 輸入只放行之回送埠陣列(元素為1至65535之整數或其十進位數字字串，未寫埠之網址依協定之預設埠：http與ws為80、https與wss為443)，給了者以它為準(優先於allowLoopback之全放行)：
  * 只有埠在其內之回送位址請求放行，其餘回送位址之請求視為外部；[]為不放行任何回送位址；opt.allow明列者仍可另放行(聯集)；清單內之網址仍優先由本地副本回應；預設未給(沿用allowLoopback)；給了而無效即拋錯
  * @param {Object} [opt.sources] 輸入「網址 → 本機檔案路徑」之物件(路徑相對於process.cwd()解析)，使清單內之網址改取自本機檔而不下載，本機檔須與清單之sha256與大小相符(不符E_CDN_SOURCE)；
  * 網址須在清單內且不得同時列入opt.stubs，同網址正規化後不得重複；預設未給；給了而無效即拋錯
@@ -400,7 +380,7 @@ function createCdnLocal(opt) {
         for (let [u, p] of Object.entries(o.sources)) {
             i++
             let k = canonOf(u)
-            if (typeof p !== 'string' || p === '' || p.includes('\0')) {
+            if (chkPath(p, 'opt.sources') !== '') { //非空字串且不含 NUL
                 throw argErr(`opt.sources 第 ${i} 項之檔案路徑須為不含 NUL 之非空字串`)
             }
             if (k === null || !files.has(k)) {
@@ -434,7 +414,7 @@ function createCdnLocal(opt) {
     //快取資料夾(檔案落點)：未給取預設，給了須為非空字串
     let cacheDir = path.resolve('test', '_cache', 'cdn')
     if (o.cacheDir !== undefined && o.cacheDir !== null) {
-        if (typeof o.cacheDir !== 'string' || o.cacheDir === '' || o.cacheDir.includes('\0')) {
+        if (chkPath(o.cacheDir, 'opt.cacheDir') !== '') { //非空字串且不含 NUL
             throw argErr('opt.cacheDir 須為不含 NUL 之非空字串')
         }
         cacheDir = path.resolve(o.cacheDir)
@@ -454,15 +434,13 @@ function createCdnLocal(opt) {
     //  明確給 allowLoopback:false 又給非空之 loopbackPorts 為互相矛盾，依「衝突收嚴＋提示」拋錯，不靜默擇一；給了而無效即拋錯(擴大信任範圍，fail-closed)
     let loopbackPorts = null
     if (o.loopbackPorts !== undefined && o.loopbackPorts !== null) {
-        let bad = !Array.isArray(o.loopbackPorts)
-        for (let i = 0; !bad && i < o.loopbackPorts.length; i++) { //以索引走訪(稀疏陣列之空洞視為無效元素，不被略過)
-            let p = o.loopbackPorts[i]
-            bad = !Number.isSafeInteger(p) || p < 1 || p > 65535
-        }
-        if (bad) {
+        //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉為數字後才入集合, 與請求網址之埠以數字比對, K4);
+        //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素，不被 every 略過)
+        let list = Array.isArray(o.loopbackPorts) ? Array.from(o.loopbackPorts) : null
+        if (list === null || !list.every((p) => iseint(p, { use: 'port' }))) {
             throw argErr('opt.loopbackPorts 須為埠號(1 至 65535 之整數)之陣列')
         }
-        loopbackPorts = new Set(o.loopbackPorts)
+        loopbackPorts = new Set(list.map(Number))
         if (o.allowLoopback === false && loopbackPorts.size > 0) {
             throw argErr('opt.allowLoopback 為 false 與非空之 opt.loopbackPorts 互相矛盾(只放行指定埠請省略 allowLoopback，或不給 loopbackPorts)')
         }
@@ -476,7 +454,7 @@ function createCdnLocal(opt) {
     let pollMs = pickMs(o.pollMs, 200)
     let concurrency = pickInt(o.concurrency, 6, 1, 32)
     let maxAttempts = pickInt(o.maxAttempts, 3, 1, 10)
-    let retryDelayMs = (typeof o.retryDelayMs === 'number' && Number.isFinite(o.retryDelayMs) && o.retryDelayMs >= 0 && o.retryDelayMs <= MAX_TIMER_MS) ? o.retryDelayMs : 1000
+    let retryDelayMs = isenum(o.retryDelayMs, { min: 0, max: MAX_TIMER_MS }) ? Number(o.retryDelayMs) : 1000
     let hookTimeoutMs = Math.min(waitMs + budgetMs + fileTimeoutMs + 60 * 1000, MAX_TIMER_MS)
     let timeouts = Object.freeze({ budgetMs, fileTimeoutMs, staleMs, waitMs, hookTimeoutMs })
 
@@ -568,7 +546,8 @@ function createCdnLocal(opt) {
 
     //未備妥(缺、大小不符、雜湊不符)之項目；已校驗者(本實例內)不重算，fresh為true時全部自磁碟重算(下載後之回驗用：下載時已校驗者亦須確認仍在、內容未變)
     async function missingList(fresh = false) {
-        let rs = await mapLimit([...files], 16, async ([url, e]) => {
+        //以 pmMap 限制並行數 16(回呼內自行攔下錯誤而不拋, 故不受其「首個失敗即停派」之語意影響); 雜湊以 fsGetFileBasicHash(sha256; 失敗以說明字串 reject, 於下方 catch 視為未備妥)
+        let rs = await pmMap([...files], async ([url, e]) => {
             if (!fresh && verified.has(e.sha256)) {
                 return null
             }
@@ -576,7 +555,7 @@ function createCdnLocal(opt) {
             let ok = false
             try {
                 let st = fs.statSync(fp)
-                if (st.isFile() && st.size === e.size && await sha256File(fp) === e.sha256) {
+                if (st.isFile() && st.size === e.size && await fsGetFileBasicHash(fp, { type: 'sha256' }) === e.sha256) {
                     ok = true
                 }
             }
@@ -587,7 +566,7 @@ function createCdnLocal(opt) {
             }
             verified.delete(e.sha256)
             return [url, e]
-        })
+        }, 16)
         return rs.filter((r) => r !== null)
     }
 
@@ -607,7 +586,13 @@ function createCdnLocal(opt) {
             let fp = path.join(cacheDir, d.name)
             try {
                 if (t - fs.statSync(fp).mtimeMs > staleMs) {
-                    fs.rmSync(fp, { recursive: true, force: true })
+                    if (d.isDirectory()) {
+                        //資料夾(.lock.stale-* 墓碑資料夾或被占為資料夾之 .part): 以 wsemi 之安全刪除(其內連結只移除連結本身); 本函數盡力清除, 不重試(同改版前), 失敗由外層攔下
+                        chkFsResult(fsDeleteFolderSafe(fp, { retries: 0 }), 'createCdnLocal: failed to delete leftover folder')
+                    }
+                    else {
+                        fs.rmSync(fp, { force: true }) //一般檔案(.part)或連結本身
+                    }
                     n++
                 }
             }
@@ -643,7 +628,7 @@ function createCdnLocal(opt) {
                     emit('downloaded', { url: maskUrl(url) })
                 }
                 catch (err) {
-                    failure = failure || mkErr(err && typeof err.code === 'string' ? err.code : 'E_CDN_DOWNLOAD', `createCdnLocal: 本地副本取得失敗: ${maskUrl(url)} → ${err && err.message}`, { cdnUrl: maskUrl(url) })
+                    failure = failure || mkErr(err && typeof err.code === 'string' ? err.code : 'E_CDN_DOWNLOAD', `createCdnLocal: 本地副本取得失敗: ${maskUrl(url)} → ${getErrorMessage(err)}`, { cdnUrl: maskUrl(url) })
                 }
             }
         }
@@ -821,7 +806,7 @@ function createCdnLocal(opt) {
                     emit('lock-stale-reclaimed')
                 }
                 else {
-                    await sleep(pollMs)
+                    await delay(pollMs)
                 }
                 continue
             }
@@ -830,7 +815,7 @@ function createCdnLocal(opt) {
                 emit('lock-wait')
             }
             emit('lock-poll')
-            await sleep(pollMs)
+            await delay(pollMs)
             missing = await missingList()
             if (!missing.length) {
                 return
@@ -1085,7 +1070,7 @@ function createCdnLocal(opt) {
         catch (err) {
             let code = err && typeof err.code === 'string' ? err.code : 'unknown'
             emit('route-launch-failed', { code })
-            console.error(`createCdnLocal.routeLaunch: 掛路由失敗(code ${code}): ${maskDiagText(String(err && err.message))}`)
+            console.error(`createCdnLocal.routeLaunch: 掛路由失敗(code ${code}): ${maskDiagText(getErrorMessage(err))}`)
             try {
                 if (browser && typeof browser.close === 'function') {
                     await browser.close()

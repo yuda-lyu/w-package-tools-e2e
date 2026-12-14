@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { AsyncLocalStorage } from 'async_hooks'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 
 
 //目前作用中之案例範圍(以非同步脈絡界定; 同一行程內並行之案例互不混入)
@@ -186,7 +187,7 @@ function createBaselineCollector(opt = {}) {
             dirs = [pendingDir]
         }
         let firstErr = records.find((r) => r.status === 'error')
-        let data = { caseKey, outcome, error: err ? String(err.message || err) : (firstErr ? String(firstErr.message || '') : null), cwd: process.cwd(), records }
+        let data = { caseKey, outcome, error: err ? getErrorMessage(err) : (firstErr ? String(firstErr.message || '') : null), cwd: process.cwd(), records }
         let text = JSON.stringify(data, null, 2)
         let ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 23)
         let out = []

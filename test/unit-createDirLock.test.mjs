@@ -227,7 +227,7 @@ describe('unit-createDirLock', function() {
         a.release()
     })
 
-    it('[DL11] 參數: lockDir 須為非空字串; staleMs 非預期之輸入(0、負數、字串、NaN、Infinity)視為未給而取預設', function() {
+    it('[DL11] 參數: lockDir 須為非空字串; staleMs 非預期之輸入(0、負數、非數字字串、NaN、Infinity、超過 2147483647)視為未給而取預設; 十進位數字字串轉為數字使用(R-IC-03, 見 unit-inputChecks [IC04])', function() {
         for (let bad of [undefined, null, '', 5, {}]) {
             assert.throws(() => createDirLock({ lockDir: bad }), /lockDir/)
         }
@@ -236,10 +236,18 @@ describe('unit-createDirLock', function() {
         fs.mkdirSync(lockDir)
         fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, token: 't' }))
         setMtime(path.join(lockDir, 'owner.json'), 60000) //1 分鐘前: 預設 150 秒內仍新鮮; 若誤用 0 或負數會判殘留
-        for (let bad of [0, -1, '1', NaN, Infinity, null]) {
+        for (let bad of [0, -1, 'x', '0x10', NaN, Infinity, 2147483648, null]) {
             assert.strictEqual(createDirLock({ lockDir, staleMs: bad }).judge(), null, `staleMs=${String(bad)} 應取預設`)
         }
         assert.deepStrictEqual(createDirLock({ lockDir, staleMs: 1000 }).judge(), { token: 't' }, '有效之 staleMs 照用')
+        //預設之殘留判定時長為 150000 毫秒(文件載明): 以注入之 now 與整秒之修改時間量邊界——恰 150000 毫秒不判殘留、多 1 毫秒即判
+        let fpO = path.join(lockDir, 'owner.json')
+        let t0 = 1800000000
+        fs.utimesSync(fpO, t0, t0)
+        assert.strictEqual(fs.statSync(fpO).mtimeMs, t0 * 1000, '前提: 修改時間為整秒')
+        assert.strictEqual(createDirLock({ lockDir, now: () => t0 * 1000 + 150000 }).judge(), null, '預設 staleMs: 恰 150000 毫秒不判殘留')
+        assert.deepStrictEqual(createDirLock({ lockDir, now: () => t0 * 1000 + 150001 }).judge(), { token: 't' }, '預設 staleMs: 逾 150000 毫秒判殘留')
+        assert.strictEqual(createDirLock({ lockDir, staleMs: '150001', now: () => t0 * 1000 + 150001 }).judge(), null, '數字字串轉為數值: 150001 毫秒內不判殘留')
     })
 
     it('[DL12] 真實已結束之行程: 預設之 isAlive(pidExists)判定其不存在而回收', function() {

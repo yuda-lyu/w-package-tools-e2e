@@ -1,3 +1,7 @@
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+
+
 /**
  * 等頁面上進行中之捲動(平滑捲動動畫、JS逐格捲動)結束：連續quietFrames個動畫影格內任何元素(含文件本身)皆無scroll事件即視為靜止；本函數不拋錯
  *
@@ -12,8 +16,8 @@
  *
  * @param {Page} page 輸入Playwright之Page
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.timeout=3000] 輸入等待上限毫秒數，預設3000
- * @param {Number} [opt.quietFrames=3] 輸入連續無捲動之影格數，預設3
+ * @param {Number} [opt.timeout=3000] 輸入等待上限毫秒數(0至2147483647之數字或十進位數字字串)，非預期之輸入視為未給，預設3000
+ * @param {Number} [opt.quietFrames=3] 輸入連續無捲動之影格數(正整數或十進位數字字串)，非預期之輸入視為未給，預設3
  * @returns {Promise} 回傳Promise，resolve回傳{idle,scrolls,frames,waitedMs}，idle為是否已靜止，scrolls為等待期間之scroll事件數，frames為經過之影格數
  * @example
  *
@@ -25,13 +29,13 @@
  *
  */
 async function waitScrollIdle(page, opt = {}) {
-    let { timeout = 3000, quietFrames = 3 } = opt
-    if (!(typeof timeout === 'number' && timeout >= 0 && Number.isFinite(timeout))) {
-        timeout = 3000
+    if (opt === null || typeof opt !== 'object') {
+        opt = {}
     }
-    if (!(Number.isInteger(quietFrames) && quietFrames >= 1)) {
-        quietFrames = 3
-    }
+    let { timeout, quietFrames } = opt
+    //數值選項合格(數字或其十進位數字字串, 轉換一次後才交給頁面, K4)即使用, 其餘視為未給(K3); 逾時交給頁面內之 setTimeout, 上限 2147483647(超過會被計時器改為 1 毫秒)
+    timeout = isenum(timeout, { min: 0, max: 2147483647 }) ? Number(timeout) : 3000
+    quietFrames = iseint(quietFrames, { use: 'count', min: 1 }) ? Number(quietFrames) : 3
     return await page.evaluate(({ timeoutMs, quietN }) => new Promise((resolve) => {
         let t0 = performance.now()
         let quiet = 0

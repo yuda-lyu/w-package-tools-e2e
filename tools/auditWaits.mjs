@@ -15,6 +15,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import sep from 'wsemi/src/sep.mjs'
 
 //本檔相對 cwd 之路徑(用法訊息用; 模組自身位置, 全域 §11.1 場景 B)
 let self = path.relative(process.cwd(), fileURLToPath(import.meta.url)).replace(/\\/g, '/')
@@ -25,7 +26,7 @@ let jsonOut = ''
 let roots = []
 for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--only') {
-        only = String(argv[++i] || '').split(',').filter(Boolean)
+        only = sep(String(argv[++i] || ''), ',')
     }
     else if (argv[i] === '--json') {
         jsonOut = argv[++i] || ''

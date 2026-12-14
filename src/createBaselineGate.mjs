@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
+import sep from 'wsemi/src/sep.mjs'
 import findOrphanBaselines from './findOrphanBaselines.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 
@@ -16,7 +17,7 @@ function readFlag(argv, flag) {
     if (v === undefined || String(v).startsWith('--')) {
         throw new Error(`${flag} 缺少值 (其後須接以逗號分隔之清單)`)
     }
-    let items = String(v).split(',').map((s) => s.trim()).filter(Boolean)
+    let items = sep(String(v), ',')
     if (items.length === 0) {
         throw new Error(`${flag} 之值為空`)
     }

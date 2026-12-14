@@ -11,7 +11,7 @@ import pixelmatchOpt from './pixelmatchOpt.mjs'
  * keepSame為false時不讀、不驗keepMaxDiff(未啟用即與未支援前一致)；E2E_BASELINE_KEEP_MAXDIFF格式錯誤即拋錯
  *
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Boolean} [opt.keepSame] 輸入是否啟用布林值，預設依環境變數
+ * @param {Boolean} [opt.keepSame] 輸入是否啟用布林值，恰為布林才採用，未給或非布林(如字串'false'、數字0)視為未給，預設依環境變數
  * @param {Number} [opt.keepMaxDiff] 輸入保留之差異上限(真不同像素數)，預設依環境變數，再預設為maxDiffPixels
  * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差，預設100
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env
@@ -19,10 +19,10 @@ import pixelmatchOpt from './pixelmatchOpt.mjs'
  */
 export function resolveKeepSame(opt = {}) {
     let { keepSame, keepMaxDiff, maxDiffPixels = 100, env = process.env } = opt
-    if (keepSame === undefined || keepSame === null) {
+    //keepSame: 恰為布林才採用; 未給(undefined、null)或非布林(字串 'false'、數字 0 與 1 等)視為未給而依環境變數(K3; 不以 !! 轉型, 否則字串 'false' 為真而啟用)
+    if (typeof keepSame !== 'boolean') {
         keepSame = env.E2E_BASELINE_KEEP_SAME === '1'
     }
-    keepSame = !!keepSame
     if (!keepSame) {
         return { keepSame, keepMaxDiff: null }
     }
@@ -60,7 +60,7 @@ export function resolveKeepSame(opt = {}) {
  * @param {String} baselinePath 輸入正式標準圖路徑字串
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {String} [opt.outPath=baselinePath] 輸入寫出路徑字串，預設baselinePath
- * @param {Boolean} [opt.keepSame] 輸入是否啟用有變更才改寫布林值，預設依環境變數E2E_BASELINE_KEEP_SAME==='1'
+ * @param {Boolean} [opt.keepSame] 輸入是否啟用有變更才改寫布林值，恰為布林才採用(非布林如字串'false'視為未給)，預設依環境變數E2E_BASELINE_KEEP_SAME==='1'
  * @param {Number} [opt.keepMaxDiff] 輸入保留之差異上限，預設依環境變數E2E_BASELINE_KEEP_MAXDIFF，再預設為maxDiffPixels；0代表只保留RGBA完全相同者
  * @param {Boolean} [opt.transient=false] 輸入是否為暫時狀態圖布林值(啟用時既有者不改寫)，預設false
  * @param {Function} [opt.toCompare=null] 輸入比對端覆蓋函數async(buf,baselinePath)=>Buffer，預設null代表不覆蓋

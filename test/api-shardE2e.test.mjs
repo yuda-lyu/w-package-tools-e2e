@@ -466,7 +466,7 @@ describe('runShardedE2e', function() {
             fs.rmSync(fpCfg)
             await assert.rejects(runShardedE2e({ root: fx.root, availMemGb: 64, ...silent }), /未給 ports/)
             await assert.rejects(runShardedE2e({ root: fx.root, ports: 'x', ...silent }), /ports 須為基準埠陣列/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [70000], ...silent }), /不合法之埠: 70000/)
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: [70000], ...silent }), /ports 含不合法之埠\(須為 1 至 65535 之整數\)/)
             await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE, BASE + 100], instances: 2, availMemGb: 64, ...silent }), /同時為第 0 組與第 1 組所用/)
             await assert.rejects(runShardedE2e({ root: fx.root, ports: [65500], instances: 2, availMemGb: 64, ...silent }), /超過 65535/)
             await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], officialOnly: ['e2e-x.test.mjs'], ...silent }), /officialOnly 含不存在之檔名/)

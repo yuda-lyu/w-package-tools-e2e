@@ -1,19 +1,16 @@
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+
+
 //取兩位小數
 function round2(v) {
     return Math.round(v * 100) / 100
 }
 
 
-//正數(含數字字串)取值, 其餘回 null
+//正數(數字或其十進位數字字串; 十六進位、科學記號溢位、陣列與布林等非數字不收)轉為數字, 其餘回 null
 function toPos(v) {
-    if (typeof v !== 'number' && typeof v !== 'string') {
-        return null
-    }
-    if (typeof v === 'string' && v.trim() === '') {
-        return null
-    }
-    let n = Number(v)
-    return Number.isFinite(n) && n > 0 ? n : null
+    return isenum(v, { gt: 0 }) ? Number(v) : null
 }
 
 
@@ -75,8 +72,7 @@ function planE2eShards(opt = {}) {
     together.forEach((t) => checkNames(t, set, 'together'))
 
     //非預期值改用預設(K3)
-    let reqRaw = toPos(instances)
-    let requested = reqRaw !== null && Number.isInteger(reqRaw) ? reqRaw : 5
+    let requested = iseint(instances, { use: 'count', min: 1 }) ? Number(instances) : 5
     let memPer = toPos(memPerInstanceGb) || 1.5
     let durs = durations && typeof durations === 'object' && !Array.isArray(durations) ? durations : {}
 
@@ -132,7 +128,7 @@ function planE2eShards(opt = {}) {
     let reasons = []
     let warnings = []
     let used = requested
-    let avail = typeof availMemGb === 'number' && Number.isFinite(availMemGb) ? availMemGb : null
+    let avail = isenum(availMemGb) ? Number(availMemGb) : null
     if (avail !== null) {
         let maxByMem = Math.floor(avail / memPer)
         if (maxByMem < 1) {

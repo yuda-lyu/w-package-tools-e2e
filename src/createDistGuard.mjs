@@ -1,6 +1,10 @@
 import fs from 'fs'
 import path from 'path'
-import crypto from 'crypto'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
+import fsGetFileHashSync from 'wsemi/src/fsGetFileHashSync.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
 import pidExists from './pidExists.mjs'
 import { isLinkPath } from './listDirLinks.mjs'
@@ -10,7 +14,8 @@ const MANIFEST = 'manifest.json'
 const SNAP_ENTRIES = ['files', MANIFEST, `${MANIFEST}.tmp`] //snapDir 內只會有本工具所建之項目
 
 
-let sha256 = (fp) => crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex')
+//檔案之 sha256(十六進位小寫); 檔案不存在或無法讀取即拋錯
+let sha256 = (fp) => fsGetFileHashSync(fp, { type: 'sha256' })
 
 
 //遞迴列出 dir 下之檔案與目錄(相對路徑、正斜線、已排序); 遇連結(symlink、junction)或非一般檔案即拋錯(不跟進、不處理)
@@ -42,7 +47,7 @@ function listTree(dir, who) {
 
 //a 是否為 b 本身或其祖先(Windows 不分大小寫); 「之內」以 wsemi isPathInside 判定(路徑分段: '..foo' 之類名稱仍在內; 只判字串, 不解析連結)
 function isSameOrAncestor(a, b) {
-    return path.relative(a, b) === '' || isPathInside(a, b)
+    return isPathInside(a, b, { includeSelf: true })
 }
 
 
@@ -134,7 +139,11 @@ function createDistGuard(opt = {}) {
             onStep({ phase, rel })
         }
     }
-    let rm = (fd) => fs.rmSync(fd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    //遞迴刪除資料夾(占用類錯誤有上限重試, 失敗拋錯; 標的不存在視為成功; 呼叫處皆已先確認標的為實體資料夾或不存在)
+    //retries 取 20: 其總等待 25*20*21=10500ms, 對齊改版前 fs.rmSync(maxRetries 10、retryDelay 200)之線性退避總等待 11000ms
+    let rm = (fd) => {
+        chkFsResult(fsDeleteFolderSafe(fd, { retries: 20 }), 'createDistGuard: failed to delete folder')
+    }
 
     //刪 snapDir 前確認其內只有本工具所建之項目(誤指到既有目錄時不刪)
     let rmSnap = () => {
@@ -152,12 +161,11 @@ function createDistGuard(opt = {}) {
     }
 
     let readManifest = () => {
-        try {
-            return JSON.parse(fs.readFileSync(fpM, 'utf8'))
+        let r = fsReadJson(fpM)
+        if (r.error) {
+            throw new Error(`createDistGuard: manifest 無法讀取或解析(${fpM}): ${getErrorMessage(r.error)}; 備份保留, 請人工確認 dist 後處置`)
         }
-        catch (err) {
-            throw new Error(`createDistGuard: manifest 無法讀取或解析(${fpM}): ${err && err.message ? err.message : String(err)}; 備份保留, 請人工確認 dist 後處置`)
-        }
+        return r.success
     }
 
     //與 manifest 比對現況(不改任何檔)

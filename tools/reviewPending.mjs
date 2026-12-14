@@ -15,6 +15,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import sep from 'wsemi/src/sep.mjs'
 import reviewPendingShots from '../src/reviewPendingShots.mjs'
 import acceptPendingShots from '../src/acceptPendingShots.mjs'
 
@@ -65,7 +66,7 @@ for (let i = 0; i < argv.length; i++) {
         out = need(++i)
     }
     else if (a === '--accept') {
-        accept = need(++i).split(',').map((s) => s.trim()).filter(Boolean)
+        accept = sep(need(++i), ',')
     }
     else if (a === '--dry-run') {
         dryRun = true

@@ -1,12 +1,17 @@
 import crypto from 'crypto'
+import delay from 'wsemi/src/delay.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import pmMap from 'wsemi/src/pmMap.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
 import { cdnNativeFetch, cdnMimeOf } from './createCdnLocal.mjs'
 
 
 let RE_URL = /^https?:\/\/[^\s#]+$/
 
-let sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+//setTimeout 之上限(超過會立即以 1 毫秒觸發; wsemi delay 對超界值改用預設 10 毫秒, 皆非預期之等待時間)
+let TIMER_MAX = 2147483647
 
 
 function mkErr(msg, extra = {}) {
@@ -45,18 +50,6 @@ function cssSpecs(text) {
 }
 
 
-async function mapLimit(items, n, fn) {
-    let i = 0
-    let worker = async () => {
-        while (i < items.length) {
-            let k = i++
-            await fn(items[k])
-        }
-    }
-    await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker))
-}
-
-
 /**
  * 依根網址清單產生CDN本地副本清單(manifest)：下載根網址，求「相對匯入之閉包」，逐檔算sha256與大小
  *
@@ -72,7 +65,7 @@ async function mapLimit(items, n, fn) {
  * @param {Object|Array} opt.roots 輸入根網址：物件(鍵為使用端自訂之名稱、值為網址)或網址陣列(鍵取網址本身)，必給且不得為空
  * @param {Function} [opt.fetch] 輸入fetch函數，預設為原生fetch
  * @param {Number} [opt.maxAttempts=3] 輸入單檔最多嘗試次數(1至10之整數)，預設3
- * @param {Number} [opt.retryDelayMs=1000] 輸入重試間隔基數毫秒數，預設1000
+ * @param {Number} [opt.retryDelayMs=1000] 輸入重試間隔基數毫秒數(0至2147483647之數字或十進位數字字串)，超界或非預期之輸入視為未給，預設1000；實際等待為基數乘以第幾次(夾在2147483647內)
  * @param {Number} [opt.concurrency=4] 輸入並行下載數(1至16之整數)，預設4
  * @param {RegExp} [opt.esm=/\.mjs$/] 輸入判定為ESM之網址(去查詢與片段後之路徑)樣式，預設/\.mjs$/
  * @param {String} [opt.note] 輸入寫入清單之note字串，預設為固定說明
@@ -109,9 +102,10 @@ async function genCdnManifest(opt) {
     if (!fetchFn) {
         throw mkErr('genCdnManifest: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)')
     }
-    let maxAttempts = Number.isSafeInteger(o.maxAttempts) && o.maxAttempts >= 1 && o.maxAttempts <= 10 ? o.maxAttempts : 3
-    let retryDelayMs = typeof o.retryDelayMs === 'number' && Number.isFinite(o.retryDelayMs) && o.retryDelayMs >= 0 ? o.retryDelayMs : 1000
-    let concurrency = Number.isSafeInteger(o.concurrency) && o.concurrency >= 1 && o.concurrency <= 16 ? o.concurrency : 4
+    //數值選項合格(整數或其十進位數字字串, K4)即轉為數字使用, 其餘視為未給取預設(K3); 重試間隔須在計時器上限內(超界者視為未給)
+    let maxAttempts = iseint(o.maxAttempts, { use: 'safe', min: 1, max: 10 }) ? Number(o.maxAttempts) : 3
+    let retryDelayMs = isenum(o.retryDelayMs, { min: 0, max: TIMER_MAX }) ? Number(o.retryDelayMs) : 1000
+    let concurrency = iseint(o.concurrency, { use: 'safe', min: 1, max: 16 }) ? Number(o.concurrency) : 4
     let reEsm = o.esm instanceof RegExp ? o.esm : /\.mjs$/
     let note = typeof o.note === 'string' ? o.note : '由 genCdnManifest 依根網址產生; 網址或版本改變後須重新產生; sha256 為首次取得時之釘選值'
 
@@ -133,7 +127,7 @@ async function genCdnManifest(opt) {
             catch (err) {
                 last = err
                 if (i < maxAttempts) {
-                    await sleep(retryDelayMs * i)
+                    await delay(Math.min(retryDelayMs * i, TIMER_MAX)) //乘上次數後可能超過計時器上限, 夾在上限內
                 }
             }
         }
@@ -146,7 +140,7 @@ async function genCdnManifest(opt) {
     let queue = [...seen]
     while (queue.length) {
         let batch = queue.splice(0)
-        await mapLimit(batch, concurrency, async (url) => {
+        await pmMap(batch, async (url) => {
             let { buf, type } = await get(url)
             files[url] = { sha256: crypto.createHash('sha256').update(buf).digest('hex'), size: buf.length }
 
@@ -180,7 +174,7 @@ async function genCdnManifest(opt) {
                 }
                 catch (err) {} //無法解析為網址之指定詞(瀏覽器亦無法載入)，不納入
             }
-        })
+        }, concurrency)
     }
     let have = new Set(Object.keys(files).map((u) => new URL(u).href))
     let lost = [...absolutes].filter((u) => !have.has(u))

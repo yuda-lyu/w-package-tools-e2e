@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 
 
 //遞迴取最新修改時間之一般檔案; 不跟進連結(symlink、junction), 非一般檔案略過
@@ -124,7 +125,7 @@ function warnDistStale(opt = {}) {
         return { stale: false, reason: 'ok', srcNewest, distNewest }
     }
     catch (err) {
-        say(`[dist-stale] 無法比對 ${norm(distDir)}/ 與原始碼之修改時間: ${err && err.message ? err.message : String(err)}(本告警不擋測試)`)
+        say(`[dist-stale] 無法比對 ${norm(distDir)}/ 與原始碼之修改時間: ${getErrorMessage(err)}(本告警不擋測試)`)
         return { stale: null, reason: 'error', srcNewest: null, distNewest: null }
     }
 }

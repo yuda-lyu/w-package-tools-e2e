@@ -1,3 +1,6 @@
+import delay from 'wsemi/src/delay.mjs'
+
+
 /**
  * 偵測驅動之等待：每步驟先偵測對象存在或就緒再進下一步，逾時即拋錯(代表真實異常，而非固定等待不夠)
  *
@@ -33,7 +36,7 @@ async function waitUntilExist(page, label, fn, opt = {}) {
             if (v) {
                 return
             }
-            await new Promise((resolve) => setTimeout(resolve, polling))
+            await delay(polling)
         }
         throw fail()
     }

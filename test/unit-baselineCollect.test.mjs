@@ -605,6 +605,11 @@ describe('收集模式(collect)', function() {
             let err = await runBaselineCase(o).then(() => null, (e) => e)
             assert.match(err.message, /^截圖與標準圖不一致 ×1\/2 \[eng-E2E-009\]: flow-eng-E2E-009-3-c\(比對錯誤\)$/m)
             assert.strict.deepStrictEqual(err.baselineCollect.records.map((r) => [r.label, r.status]), [['flow-eng-E2E-009-2-b', 'pass'], ['flow-eng-E2E-009-3-c', 'error']])
+            //比對錯誤之紀錄形狀: 無差異像素數(numDiff)與證據檔主幹(stem)為 null(不是未定義), 訊息取錯誤之訊息(通過者之 numDiff、stem 亦為 null)
+            let recErr = err.baselineCollect.records[1]
+            let recPass = err.baselineCollect.records[0]
+            assert.strict.deepStrictEqual([recErr.numDiff, recErr.stem, recErr.message], [null, null, 'bad'])
+            assert.strict.deepStrictEqual([recPass.numDiff, recPass.stem], [null, null])
             assert.strict.equal(listPending().filter((f) => f.endsWith('__collect.json')).length, 1)
         })
 

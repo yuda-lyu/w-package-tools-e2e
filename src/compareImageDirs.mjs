@@ -3,6 +3,7 @@ import path from 'path'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 
 
@@ -71,7 +72,8 @@ function compareImageDirs(dirA, dirB, opt) {
 
     //dirA、dirB(必填, K2): 非空路徑字串, 且為既有之可讀資料夾(列舉一次兼驗證; 不存在、非資料夾、無法讀取同一出口); 固定詞彙、不回顯值與路徑; 先 dirA 後 dirB, 先於 opt 與任何寫入
     let readNames = (d, name) => {
-        if (typeof d !== 'string' || d.trim() === '' || d.includes('\0')) {
+        //非字串、空字串、純空白、含 NUL 皆以 chkPath 判定(wsemi 之單一實作); 其說明字串依原因而異, 此處統一為本函數文件載明之固定詞彙(含參數名、不回顯值)
+        if (chkPath(d, name, { nonBlank: true }) !== '') {
             throw new Error(`compareImageDirs: invalid ${name}: must be a non-empty path string`)
         }
         try {
@@ -88,10 +90,12 @@ function compareImageDirs(dirA, dirB, opt) {
     let ro = getOptReader('w-package-tools-e2e compareImageDirs', opt)
     let sideBySideDir = null
     try {
-        sideBySideDir = ro.strict('sideBySideDir', null, (v) => typeof v === 'string' && v.trim() !== '' && !v.includes('\0'), 'a non-empty path string')
+        sideBySideDir = ro.strictPath('sideBySideDir', null, { nonBlank: true })
     }
     catch (err) {
-        throw new Error(`compareImageDirs: ${err.message}`)
+        //sideBySideDir 無效(其說明字串依原因而異)統一為本函數文件載明之固定詞彙; opt 非一般物件等其餘固定訊息照舊加前綴
+        let msg = String(err && err.message)
+        throw new Error(msg.startsWith('invalid opt.sideBySideDir:') ? 'compareImageDirs: invalid opt.sideBySideDir: must be a non-empty path string' : `compareImageDirs: ${msg}`)
     }
     let patternOpt = ro('pattern', /\.png$/i, (v) => v instanceof RegExp, 'a RegExp', '/\\.png$/i')
     let pattern = new RegExp(patternOpt.source, patternOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之副本(有狀態之 lastIndex 會使交替之檔漏列), 不改動使用端之正規式

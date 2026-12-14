@@ -1,3 +1,4 @@
+import isenum from 'wsemi/src/isenum.mjs'
 import { BOX_PAD, BOX_STROKE } from './composeBox.mjs'
 
 
@@ -28,14 +29,18 @@ export const INK_PAD = 4
 
 
 function inkRect(rect, opt = INK_PAD) {
-    let isRect = (r) => !!r && ['x', 'y', 'width', 'height'].every((k) => typeof r[k] === 'number')
+    //數值矩形: 四個鍵皆為有限數字(數字或其十進位數字字串; NaN、Infinity、十六進位字串不是); 使用時以 toRect 轉為數字(檢測之值即使用之值, K4)
+    let isRect = (r) => !!r && typeof r === 'object' && ['x', 'y', 'width', 'height'].every((k) => isenum(r[k]))
+    let toRect = (r) => ({ x: Number(r.x), y: Number(r.y), width: Number(r.width), height: Number(r.height) })
     if (!isRect(rect)) {
         throw new Error('inkRect: rect 須為 {x,y,width,height} 之數值矩形')
     }
-    let { pad = INK_PAD, neighbors = [] } = (typeof opt === 'number') ? { pad: opt } : (opt || {})
-    if (typeof pad !== 'number' || !(pad >= 0)) {
+    rect = toRect(rect)
+    let { pad = INK_PAD, neighbors = [] } = (typeof opt === 'number' || isenum(opt)) ? { pad: opt } : (opt || {})
+    if (!isenum(pad, { min: 0 })) {
         throw new Error('inkRect: pad 須為非負數')
     }
+    pad = Number(pad)
     let left = rect.x - pad
     let top = rect.y - pad
     let right = rect.x + rect.width + pad
@@ -43,10 +48,11 @@ function inkRect(rect, opt = INK_PAD) {
     //框線中心在目標邊外 edge 處；與鄰項間隙之正中為界
     let edge = BOX_PAD - BOX_STROKE / 2
     let r0 = { l: rect.x, t: rect.y, r: rect.x + rect.width, b: rect.y + rect.height }
-    for (let n of neighbors) {
-        if (!isRect(n)) {
+    for (let n0 of neighbors) {
+        if (!isRect(n0)) {
             continue
         }
+        let n = toRect(n0)
         let nb = { l: n.x, t: n.y, r: n.x + n.width, b: n.y + n.height }
         let vOverlap = nb.b > r0.t && nb.t < r0.b
         let hOverlap = nb.r > r0.l && nb.l < r0.r

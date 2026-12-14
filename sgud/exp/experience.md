@@ -268,6 +268,14 @@
 - **工具備忘**: ①Bash 內以反斜線寫 Windows 路徑會被吃掉(`decision-log.mjs` 報任務資料夾不存在),一律用正斜線;②`mutcheck` 預設 `--max 200` 會抽樣,變異多於此數時加 `--max`(本輪 202 個,給 250);③`quiet-run` 之轉出檔於結束前為空,進度看輸出夾內之 `*.log`;④`mutcheck --rerun <輸出夾> --ids …` 只重跑指定者,不改寫原 `survivors.md`,處置欄須自行填.
 - **外審(Go 路徑 deepseek 2 位,免費路徑額度用盡;共 15 條、去重 10 條)與其修正**: ①**`drift[].files` 以真值判斷(`!p.files`)**使 `''`、`0`、`false`、`NaN` 被當成未給,整份 `drift` 對所有檔生效,差異被誤判為等價(假綠);改為 `=== undefined || === null || instanceof RegExp`,補假值案(先紅後綠,修後對該行再跑 mutcheck 28／28 全殺).教訓:區分「未給」與「給了而無效」一律比對 `undefined`／`null`,不用真值;巢狀之選配欄位亦然.機械變異只改運算子,不會把「真值判斷改嚴格比對」列為變異,故 202 個變異全殺仍漏了此缺口.②**「改前」之描述有 3 處與改前版實測不符**(讀碼推論之誤):指向既有檔案者改前為系統 `ENOTDIR`(非「視為無檔」)、非字串者改前為「視為無檔」(`fs.existsSync` 對無效型別回 `false`,Node 印棄用警告,非 `TypeError`)、單側缺少時另一側之檔仍列於 `onlyInA`／`onlyInB`(非一律無從區分);作法:以改前版複本(補齊其相鄰模組)寫探測腳本逐輸入實跑,再寫「改前」.③README 標題「皆為加法」與同節後文之行為變更自相矛盾,改為分日期敘述;§5 之「同結果」句加例外清單.④測試檔頭之帳本範圍(`R-CI-1～R-CI-8`、`R-CI-9 以後`)與交叉參照(`[CI19]` 應為 `[CI21]`)過時,已更正.⑤dirB 內壞掉之符號連結之落差原只在帳本,補入 JSDoc 與 README.⑥帳本首行含排程編號,已改寫為「使用端之回饋(日期)」.**未採**:`sideBySideDir` 存取器拋錯視為未給(依 `getOptReader` 之 `strict` 規則,視為未給會使寫圖靜默不執行;改補 JSDoc、README 與帳本之例外說明);README 中 `sso 實跑` 等既有字樣(非本輪引入);`[CI20]` 之 `!fs.existsSync(dirS)` 為恆真斷言,無害而未動(寫入前拒絕之鑑別由 `[CI17]` 負責).外審稿內「無法執行測試、副本無 `node_modules`」之未能查證項屬環境限制,非缺陷.
 
+## 注意事項: 輸入參數之檢測與改用 wsemi 既有函數(2026-12-14 te896; 規則見 `sgud/rule/rulebook_input.md` R-IC-01～13)
+
+- **計時毫秒超過 2147483647 之處置取「視為未給」,不夾至上限**: Node 之 `setTimeout`、`AbortSignal.timeout` 對大於 2^31−1 毫秒者約 1 毫秒後即觸發(並印 `TimeoutOverflowWarning`),傳進去之「很長逾時」會立即到期;夾值把使用端之錯誤悄悄改成 24.8 天,與 K3 不一致.以截止時刻(`Date.now()+ms`)比較者不受限(`reserveE2ePorts.waitTimeoutMs`).
+- **測計時類處置不以經過時間斷言**: Windows 計時器解析度約 15.6 毫秒,1 與 10 毫秒量不出差別,修前版亦綠.改包住全域 `globalThis.setTimeout` 記錄傳入之毫秒引數(wsemi `delay` 於呼叫當下才取全域 `setTimeout`;以呼叫堆疊含 `wsemi/src/delay.mjs` 辨認其所起之計時器,可縮為 1 毫秒加速);等候類(輪詢截止、釋放埠逾時)改以虛擬時鐘(覆寫 `Date.now` 加注入之 `sleep` 累加)取代真等.
+- **wsemi 之細節(實測 1.9.113)**: `iseint` 之 `use` 預設即 `'safe'`(省略與寫 `use:'safe'` 相同);`use:'count'` 拒 ≥ 4294967296;`chkPath` 之 name 引數只影響其回傳字串;`getOptReader` 只在 `opt.debug === true` 時警告,每個行程對同一 `[tag, key]` 只警告一次(警告詞彙之測試須各用不同之鍵或只斷言首次);`fsDownloadFileVerify` 自行驗 `retryDelayMs`(負數、超界取預設 1000),其 reject 恆為帶字串 `code` 之 Error;`fsDeleteFolderSafe` 之 `retries` 預設 3、第 n 次重試前等 50×n 毫秒(r 次合計 25×r×(r+1) 毫秒).
+- **mutcheck 之操作**: `--bail` 須基準 0 紅,`--test-timeout` 要大於基準中最慢之案(本輪 `createDirLock` 等組於 8 秒下基準即紅而中止,改 40 秒);變異進行中不得改所選測試檔與 `src/`(離開碼 4 之 INTEGRITY);補案後以 `--rerun <前一輪輸出夾> --status survived --out <新夾>` 只重跑存活者;須真起行程之整合測試(`api-shardE2e`)才殺得掉之站點另以 `--at <檔:行>` ＋該測試集獨立跑一組(本輪 `runShardedE2e` 之 4 處 33 個變異全殺).
+- **留下之等價與缺口**: `use:'safe'` 之省略、`chkPath` 之 name、`avoid` 之越界元素等價(證據腳本於本輪任務資料夾);`createCdnLocal` 殘留鎖「搬走失敗後之等候」(`await delay(pollMs)`)與殘留墓碑之 `retries` 僅 Windows 以開啟中之檔可重現,未寫,列待辦(`state.md`).
+
 ## 注意事項: 日期與時間字串(2026-12-04 rwpe; 主控第 846 項; 規則見 `sgud/rule/rulebook_shard.md` S-O5)
 
 - 日期處理優先用 wsemi 之日期函數, 不自寫曆法運算; 本套件唯一之**本機時間**格式化為 `runShardedE2e` 之預設輸出夾名(`nowms2strp` 後插分隔).

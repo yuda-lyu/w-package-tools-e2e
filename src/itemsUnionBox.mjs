@@ -1,3 +1,4 @@
+import isenum from 'wsemi/src/isenum.mjs'
 import { INK_PAD } from './inkRect.mjs'
 import { BOX_PAD, BOX_STROKE } from './composeBox.mjs'
 
@@ -70,9 +71,11 @@ function itemsUnionBox(itemSel, opt = {}) {
     if (!isLoc && (typeof sel !== 'string' || sel.trim() === '')) {
         throw new Error('itemsUnionBox: itemSel 須為非空之選擇器字串、其陣列或 Locator')
     }
-    if (typeof inkPad !== 'number' || !(inkPad >= 0)) {
+    //inkPad 為有限之非負數(數字或其十進位數字字串; NaN、Infinity 不是), 轉換一次後使用(K4)
+    if (!isenum(inkPad, { min: 0 })) {
         throw new Error('itemsUnionBox: inkPad 須為非負數')
     }
+    inkPad = Number(inkPad)
     if (scroll === undefined) {
         scroll = within || (isLoc ? itemSel : null)
     }

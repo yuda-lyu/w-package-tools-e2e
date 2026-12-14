@@ -1,5 +1,7 @@
 import fs from 'fs'
 import path from 'path'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import sharp from 'sharp'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
@@ -101,7 +103,7 @@ async function reviewPendingShots(opt = {}) {
         }
         let data = null
         try {
-            data = JSON.parse(fs.readFileSync(path.join(pendingDir, f), 'utf8'))
+            data = chkFsResult(fsReadJson(path.join(pendingDir, f)), 'failed to read pending json')
         }
         catch (err) {
             continue

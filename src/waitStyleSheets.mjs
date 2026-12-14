@@ -1,3 +1,6 @@
+import isenum from 'wsemi/src/isenum.mjs'
+
+
 /**
  * 截圖就緒條件之一：等頁面上之樣式表(<link rel=stylesheet>)載入完成，並回報仍未載入與載入失敗者(本函數不拋錯，由呼叫端決定)
  *
@@ -15,7 +18,7 @@
  *
  * @param {Page} page 輸入Playwright之Page
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.timeout=30000] 輸入等待載入中樣式表之上限毫秒數，預設30000
+ * @param {Number} [opt.timeout=30000] 輸入等待載入中樣式表之上限毫秒數(0至2147483647之數字或十進位數字字串)，非預期之輸入視為未給，預設30000
  * @returns {Promise} 回傳Promise，resolve回傳{pending,failed,waitedMs}，pending為逾時仍載入中之href陣列，failed為同源而載入失敗之href陣列，waitedMs為等待毫秒數
  * @example
  *
@@ -28,10 +31,12 @@
  *
  */
 async function waitStyleSheets(page, opt = {}) {
-    let { timeout = 30000 } = opt
-    if (!(typeof timeout === 'number' && timeout >= 0 && Number.isFinite(timeout))) {
-        timeout = 30000
+    if (opt === null || typeof opt !== 'object') {
+        opt = {}
     }
+    let { timeout } = opt
+    //逾時: 0 至 2147483647 之數字或其十進位數字字串(轉換一次後才交給頁面, K4), 其餘視為未給(K3)
+    timeout = isenum(timeout, { min: 0, max: 2147483647 }) ? Number(timeout) : 30000
     return await page.evaluate(async ({ timeoutMs, graceMs }) => {
         let t0 = performance.now()
         let links = () => Array.from(document.querySelectorAll('link[rel~="stylesheet" i]')).filter((l) => {

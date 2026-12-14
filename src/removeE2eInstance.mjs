@@ -1,5 +1,7 @@
 import fs from 'fs'
 import path from 'path'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
 import listDirLinks, { isLinkPath } from './listDirLinks.mjs'
 
 
@@ -186,7 +188,7 @@ function moveFilesNoOverwrite(from, to) {
  * @param {String} opt.workDir 輸入實例所在之工作目錄字串
  * @param {Array} [opt.pendingMoves=[]] 輸入失敗證據之搬移陣列，元素為{from,to}，搬移不覆蓋(撞名加序號)，須先於拆連結與刪除，失敗即不刪除
  * @param {Array} [opt.targets=[]] 輸入連結目標陣列，元素為{path,depth,meta,allowAdded,expect}，depth、meta同snapshotLinkTarget，allowAdded為true時多出之項不算不完好，expect為先前之快照(未給則以拆連結前當下之快照為準)
- * @param {Function} [opt.rmDir] 輸入遞迴刪除函數(dir)，預設fs.rmSync(recursive、force、重試10次)，僅供測試注入
+ * @param {Function} [opt.rmDir] 輸入遞迴刪除函數(dir)，預設為wsemi之fsDeleteFolderSafe(占用類錯誤重試33次、總等待約28秒，失敗以chkFsResult拋錯)，僅供測試注入
  * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
  * @returns {Object} 回傳物件{instRoot,links,moved}，links為已拆除之連結相對路徑陣列，moved為已搬回之檔案路徑陣列
  * @example
@@ -210,7 +212,11 @@ function removeE2eInstance(opt = {}) {
         log = console.log
     }
     if (typeof rmDir !== 'function') {
-        rmDir = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+        //預設遞迴刪除(占用類錯誤有上限重試, 失敗拋錯由下方 step 'rm' 攔下; 標的須為實體資料夾或不存在, 其內連結只移除連結本身)
+        //retries 取 33: 其總等待 25*33*34=28050ms, 對齊改版前 fs.rmSync(maxRetries 10、retryDelay 500)之線性退避總等待 27500ms
+        rmDir = (dir) => {
+            chkFsResult(fsDeleteFolderSafe(dir, { retries: 33 }), 'failed to delete instance folder')
+        }
     }
     let inst = path.resolve(instRoot)
     let work = path.resolve(workDir)

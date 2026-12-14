@@ -1,3 +1,7 @@
+import delay from 'wsemi/src/delay.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+
+
 const MAX_TIMER_MS = 2147483647
 
 
@@ -109,9 +113,9 @@ async function pollUntil(label, fn, opt = {}) {
         if (Date.now() >= deadline) {
             break
         }
-        await new Promise((resolve) => setTimeout(resolve, Math.min(interval, Math.max(0, deadline - Date.now()))))
+        await delay(Math.min(interval, Math.max(0, deadline - Date.now())))
     }
-    let errText = lastErr ? (lastErr && lastErr.message ? lastErr.message : String(lastErr)) : ''
+    let errText = lastErr ? getErrorMessage(lastErr) : ''
     let tail = ''
     if (lastHung) {
         tail = `；最後一次判斷未於期限內完成(已放棄等待並 abort 其 signal)${errText ? `；此前最後一次判斷拋錯: ${errText}` : ''}`

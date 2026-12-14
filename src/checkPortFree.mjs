@@ -1,4 +1,5 @@
 import net from 'net'
+import delay from 'wsemi/src/delay.mjs'
 
 
 //依序試綁定之位址與選項。Windows 下每種位址只和同一形式之占用者衝突(2026-11-05 實測),
@@ -10,9 +11,6 @@ let BIND_TRIES = [
     { host: '::1' },
     { host: '::', ipv6Only: true, label: '::(ipv6Only)' },
 ]
-
-
-let sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 
 //試綁定一個埠一次: 回 null 為成功, 否則回錯誤碼; 前四種不帶 ipv6Only 選項(與舊版同形), 只有第 5 種帶
@@ -86,7 +84,7 @@ export async function waitPortsFree(ports, timeoutMs) {
             return busy
         }
         remain = busy.map((r) => r.port)
-        await sleep(300)
+        await delay(300)
     }
 }
 

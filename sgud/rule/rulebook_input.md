@@ -1,0 +1,39 @@
+# 規則帳本:輸入參數之檢測與改用 wsemi 既有函數(排程第 896 項本套件部分、第 1146 項⑫)
+
+編列依據:主控跨套件規格〈輸入參數之檢測機制〉(K3 選配之無效值處置、K4 數字類一律收數字字串、K9 固定詞彙不回顯輸入值、O1、V4、V11、V20、§3.6 A1)與主控盤查報告 TE1～TE22(2026-12-14 盤查)之本套件列;2026-12-14 單輪(代號 te896).API 與改前改後見 `README.md` §5 之 2026-12-14 條;逐項決定見主控任務資料夾 `agent-out/te896-修正報告.md`.測試檔 `test/unit-inputChecks.test.mjs`(`[IC01]`～`[IC48]`,另有 `[IC09b]`、`[IC44b]`,共 50 個案號)首行註解以「帳本 sgud/rule/rulebook.md 之 R-IC-*」指向本分檔.
+
+## 1. 規則
+
+| # | 規則 | 唯一實作 | 測試 |
+|---|---|---|---|
+| R-IC-01 | PID(`pidExists`):只收 1 至 2147483647 之整數或其十進位數字字串(去頭尾空白後轉換一次),其餘(0、負數、小數、十六進位字串、`null`、布林、陣列、物件、包裝物件、`BigInt`)回 `false` 且不呼叫 `kill`(POSIX 之 `kill(0,0)` 與負值作用於行程群組);探測同 wsemi `isPidAlive`(成功與 `EPERM` 為存在,只有 `ESRCH` 為不存在) | `src/pidExists.mjs` | `[IC01]`～`[IC03]`、`[IC35]`(警告詞彙);`unit-procPrimitives` 之 `kill` 接縫 |
+| R-IC-02 | 計時毫秒:數字或十進位數字字串,範圍 1(或 0,0 有意義者)至 **2147483647**;超過上限者視為未給取預設(不夾至上限).**2147483647 之理由(K3)**:Node 之 `setTimeout`、`AbortSignal.timeout` 對大於 2^31−1 毫秒之延遲不會等那麼久,而是約 1 毫秒後觸發並印 `TimeoutOverflowWarning`——「很長之逾時」於是立即到期、輪詢成為空轉;「夾至上限」會把使用端之錯誤(想表達無限)悄悄改成約 24.8 天,與 K3「非預期即取預設」不一致,故取預設.以截止時刻比較者(`waitTimeoutMs`)不是計時器延遲,收任意正安全整數 | `createDirLock` `staleMs`、`createServiceManager` `pollMs`/`portReleasePollMs`/`ownerRetryMs`、`genCdnManifest` `retryDelayMs`、`createCdnLocal` 各毫秒鍵、`killPortListeners` `timeout`、`reserveE2ePorts`、`runShardedE2e`、`waitScrollIdle`、`waitStyleSheets`、`waitColResizeOverlay`、`captureStableWithBox` 毫秒鍵 | `[IC04]`、`[IC08]`～`[IC11]`、`[IC13]`、`[IC15]`、`[IC17]`、`[IC20]`、`[IC21]`、`[IC23]`、`[IC36]`、`[IC38]`～`[IC42]`、`[IC44]`、`[IC46]` |
+| R-IC-03 | 埠:1 至 65535 之整數或其十進位數字字串(轉換一次);十六進位字串、小數、布林、陣列、`BigInt` 無效;訊息為固定詞彙、不回顯輸入值(K9);`reserveE2ePorts` 之 `avoid` 只收合格元素 | `resolveE2ePort`、`runShardedE2e` `checkPorts`、`reserveE2ePorts`、`createCdnLocal` `loopbackPorts` | `[IC05]`～`[IC07]`、`[IC09]`、`[IC12]`、`[IC14]`、`[IC16]`、`[IC34]`、`[IC35]`、`[IC38]`、`[IC43]`;`api-shardE2e`(訊息改為固定詞彙) |
+| R-IC-04 | 個數類(`instances`、`maxTries`、`portTries`、`quietFrames`):正整數或其十進位數字字串;無效取預設 | `planE2eShards`、`reserveE2ePorts`、`runShardedE2e`、`waitScrollIdle`、`genCdnManifest`、`createCdnLocal` | `[IC09]`、`[IC14]`、`[IC19]`、`[IC20]`、`[IC37]`、`[IC38]`、`[IC40]`、`[IC43]`、`[IC44b]`、`[IC46]` |
+| R-IC-05 | `killPortListeners` 之 `exclude`:未給(`undefined`、`null`)取 `[process.pid]`;給了須為 PID 陣列,否則於查詢與下殺之前拋固定訊息(保護清單不得靜默改用預設,屬 K3「影響刪除與下殺之鍵」之例外) | `src/killPortListeners.mjs` | `[IC18]`、`[IC09b]`、`[IC36]` |
+| R-IC-06 | 幾何與數值(`captureStableWithBox` 矩形、`canvasInkRects` `rects`/`alpha`/`bg`、`inkRect` `pad`、`itemsUnionBox` `inkPad`):有限數字或十進位數字字串,轉為數字後使用;`NaN`、`Infinity`、十六進位字串、布林無效並維持原訊息 | 各模組(`isRect`/`toRect` 於三檔各一份,見 §3) | `[IC22]`、`[IC24]`～`[IC26]`、`[IC47]` |
+| R-IC-07 | `compareImageDirs` 之路徑(`dirA`、`dirB`、`opt.sideBySideDir`):以 wsemi `chkPath` 判定,對外訊息維持 2026-12-13 載明之固定詞彙(不外露 wsemi 之英文說明字串) | `src/compareImageDirs.mjs` | `[IC27]`;`unit-compareImageDirsExt` |
+| R-IC-08 | 布林選項(`keepSame`、`collect`):恰為布林才採用,非布林視為未給而依環境變數(`E2E_BASELINE_KEEP_SAME`、`E2E_COLLECT`);不以 `!!` 轉型(字串 `'false'` 為真) | `resolveKeepSame`、`runBaselineCase` | `[IC28]`、`[IC29]`;`unit-keepSame` |
+| R-IC-09 | JSON 檔之讀取一律 `chkFsResult(fsReadJson(fp), 固定訊息)`:檔首 BOM 移除後解析;讀檔錯誤之 `code` 保留(`loadCdnManifest` 之 `ENOENT`/`PARSE` 判斷不變) | `loadCdnManifest`、`runShardedE2e`、`createDirLock` `readOwner`、`reserveE2ePorts` `readHolder`、`reviewPendingShots`、`createDistGuard` | `[IC31]`、`[IC32]`;`unit-createDirLock`、`unit-reserveE2ePorts`、`api-shardE2e` |
+| R-IC-10 | 錯誤訊息一律 `getErrorMessage(err)`(不使取訊息本身再拋錯;空訊息 `Error` 得空字串,不附 `cause`) | `pollUntil`、`createBaselineCollector`、`runBaselineCase`、`warnDistStale`、`createCdnLocal`、`createDistGuard` | `[IC33]`、`[IC45]`、`[IC48]` |
+| R-IC-11 | Node 端之睡眠一律 wsemi `delay`(無效毫秒取 10);頁面內以字串送入之行內 `sleep`(`waitGridIdle`、`waitColResizeOverlay` 頁面端)不在此列(瀏覽器內無 wsemi) | `checkPortFree`、`createCdnLocal`、`createServiceManager` 預設 `sleep`、`pollUntil`、`waitUntilExist`、`genCdnManifest`、`runShardedE2e` | `[IC30]`、`[IC39]`～`[IC42]`、`[IC44]`;既有各檔 |
+| R-IC-12 | 遞迴刪除資料夾一律 `chkFsResult(fsDeleteFolderSafe(fd, { retries }), 固定訊息)`;`retries` 依原 `fs.rmSync` 之線性退避總等待換算(wsemi 第 n 次重試前等 50×n ms,r 次合計 25×r×(r+1) ms):`createDirLock` 7(約 1.4 秒)、`createDistGuard` 20(約 10.5 秒)、`removeE2eInstance` 33(約 28 秒);標的非實體資料夾(一般檔案、連結)不刪並失敗;`removeE2eInstance` 之 `rmDir` 注入接縫保留 | `createDirLock` `rm`、`createDistGuard` `rm`、`removeE2eInstance` 預設 `rmDir`、`createCdnLocal` `sweepLeftovers`(資料夾分支) | `unit-createDirLock`、`unit-distTools`、`unit-removeE2eInstance`、`unit-createCdnLocal`(行為保持,無專屬紅綠案;mutcheck 補強:`unit-createDirLock` `[DL11]` 預設 `staleMs` 邊界、`unit-distTools` `[DG-11]` 之 sha256 欄與 `[DG-12]`、`[DS-*]` 之訊息全文;各 `retries` 次數只差重試之總等待,僅 Windows 以開啟中之檔可重現,**未寫測試**) |
+| R-IC-13 | 行為保持之等價替換(各有既有測試涵蓋):`isPathInside(a, b, { includeSelf: true })`(`createDistGuard`、`runShardedE2e`)、`fsGetFileHashSync`(`createDistGuard`)、`fsCopyFolder`(`runShardedE2e`)、`pmMap`(`genCdnManifest`、`createCdnLocal` `missingList`)、`fsGetFileBasicHash(fp, { type: 'sha256' })`(`createCdnLocal`)、`sep`(`createBaselineGate`、`tools/shardE2e.mjs`、`tools/reviewPending.mjs`、`tools/auditWaits.mjs`;與舊寫法對 12 組邊界輸入逐位相同) | 各模組 | `unit-distTools`、`api-shardE2ePaths`、`api-shardE2e`、`unit-genCdnManifest`、`unit-createCdnLocal`、`unit-baselineGate`、`unit-reviewPending`、`unit-auditWaits` |
+
+## 2. 保留現狀之項目(附理由;條件變動時重評)
+
+| 項 | 現狀 | 理由 | 重評條件 |
+|---|---|---|---|
+| TE6 `killOwnTree`、`killPortListeners` 之殺行程 | 保留自寫 | Windows 之 `taskkill /F /T` 與 wsemi `execProcessKillPidSync` 相同;POSIX 不同:`killOwnTree` 殺行程群組(`-pid`,涵蓋已脫離父子關係之群組成員),`execProcessKillPidSync` 以 `ps` 走訪子孫;`killPortListeners` 之 POSIX 只 `kill -9` 監聽者本身(換用即連子孫一併殺,範圍變大);兩檔之 `exec`、`killGroup`、`platform` 注入接縫為 `unit-procPrimitives`(13 處)所釘;本機只能實測 Windows,POSIX 無法驗證 | 有 POSIX 實測環境,且使用端同意「殺監聽者及其子孫」 |
+| TE8 `createCdnLocal` 之 MIME 表 | 保留自寫 | wsemi `getFileType(ext).acp` 之值與本表不同(實測 `css` 為 `text/css` 而本表為 `text/css; charset=utf-8`;`js`、`mjs` 為 `text/javascript` 而本表為 `application/javascript; charset=utf-8`);`cdnMimeOf` 為公開函式、其輸出為回給瀏覽器之 `Content-Type`,charset 缺漏會使文字檔之解碼依賴頁面設定 | wsemi 提供帶 charset 之選項,或使用端同意改值 |
+| TE18 原子寫入 | 5 處皆保留 | `createDistGuard` 之暫存名 `<manifest>.tmp` 在其 `SNAP_ENTRIES` 白名單內(wsemi 之暫存名為 `<目標>.<pid>-<時間戳 base36>-<隨機 4 碼>.tmp`,不在白名單內,硬中止後遺留會使 `rmSnap` 以「非本工具所建之項目」拒刪而需人工處置);`reserveE2ePorts` 之 `<fp>.<pid>.tmp` 為 `unit-reserveE2ePorts`(3 處)以「把該暫存名占為資料夾」注入失敗之釘點;`writeBaselineIfChanged`、`runBaselineCase` 預設寫檔之目標在 `test/pics`(分組多開時為連結目標),`removeE2eInstance` 之 `snapshotLinkTarget` 列舉全部項目而不分副檔名,寫入中之暫存檔會被併發之快照當成差異;`runShardedE2e` 之 `wx` 寫入為排他建立(鎖與守門檔語意,非覆寫) | 另有需求時逐點評估;`runShardedE2e` 之 `summary.json`、設定檔寫回可獨立改(未動,列待辦) |
+
+## 3. 未做與待辦
+
+- TE1(`typeof x === 'function'` 改 `isfun`;盤查報告列 87 站,本輪實測 `src/` 共 90 站、29 檔,`tools/` 0 站):wsemi `isfun` 即 `typeof v === 'function'`(行為完全相同,實測 8 類值含已撤銷之 Proxy 皆同),屬低風險之機械替換,本輪未做(優先處理有行為差異者與全套驗證).**做時注意**:`captureStableWithBox`、`itemsUnionBox`、`waitDrawerReady`、`waitColResizeOverlay` 等檔內送進頁面執行之函數本體(以 `page.evaluate` 序列化)不得改用匯入之 `isfun`(頁面內無該匯入),須逐站判斷站點在 Node 端或頁面端,不可全檔取代;列待辦.
+- TE17、TE22:依派工書不處理.本輪順帶觀察到之 TE22 範圍:`isRect` 於 `canvasInkRects`、`inkRect`、`captureStableWithBox` 各一份,本輪又各加 `toRect` 而成三份重複;`compareImageDirs` 之 `maxDiffPixels` 對 `Infinity` 之處置;UTC 時間字串.
+- `compareImageDirs` 之 `threshold`、`maxDiffPixels`:2026-12-13 載明數字字串無效,本輪未動(與 K4 之「數字類一律收數字字串」不一致,待主控裁示).
+- `captureStableWithBox` 之 `allowNoBox`、`guardSmall`:與 `keepSame`、`collect` 同形之布林判定,本輪未動.
+- `runShardedE2e` 之 `summary.json`、設定檔寫回改原子寫入(TE18 之獨立可改部分):本輪未做.
+- V19(失敗訊息之英文格式 `invalid <名稱>: must be <種類描述>`)未套用於本套件既有之中文固定詞彙訊息(`compareImageDirs` 自 2026-12-13 起已為英文):另輪統一前須先盤查下游以訊息比對者;V4／V11／O1 於 `compareImageDirs`、`pidExists`、`resolveE2ePort`、`waitDrawerReady` 以外之函數僅達 `isObj` 判型與宣告表式讀取.
+- 測試缺口(2026-12-14 mutcheck 存活,等價者另計):①`createCdnLocal` 殘留鎖「判定為殘留而搬走失敗」後之 `await delay(pollMs)`(刪去則事件迴圈被占滿而空轉至等候上限;僅 Windows 以鎖資料夾內有開啟中之檔使改名失敗可重現);②`createDirLock`、`createDistGuard`、`removeE2eInstance`、`createCdnLocal` 殘留墓碑之 `fsDeleteFolderSafe` `retries` 次數(7、20、33、0;只差刪除持續遇占用類錯誤時之重試總等待).兩者皆需 Windows 專屬案,未寫.

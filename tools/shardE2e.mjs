@@ -6,6 +6,7 @@
 //路徑：使用端為 node_modules/w-package-tools-e2e/tools/，套件內為 tools/；用法訊息印實際執行路徑，不綁目錄。
 import path from 'path'
 import { fileURLToPath } from 'url'
+import sep from 'wsemi/src/sep.mjs'
 import runShardedE2e from '../src/runShardedE2e.mjs'
 
 //本檔相對 cwd 之路徑(用法訊息用; 模組自身位置, 全域 §7.1 場景 B)
@@ -24,7 +25,7 @@ let need = (i) => {
     }
     return v
 }
-let list = (s) => s.split(',').map((v) => v.trim()).filter(Boolean)
+let list = (s) => sep(s, ',')
 let num = (name, s, re) => {
     if (!re.test(s)) {
         fail(`${name} 數值不合法，實得「${s}」`)
@@ -62,7 +63,7 @@ for (let i = 0; i < argv.length; i++) {
         o.officialOnly = list(need(++i))
     }
     else if (a === '--together') {
-        o.together = need(++i).split(';').map(list).filter((v) => v.length > 0)
+        o.together = sep(need(++i), ';').map(list).filter((v) => v.length > 0)
     }
     else if (a === '--durations') {
         try {

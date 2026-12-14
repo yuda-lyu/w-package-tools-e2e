@@ -1,6 +1,10 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
+import isenum from 'wsemi/src/isenum.mjs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import pidExists from './pidExists.mjs'
 
 
@@ -10,8 +14,16 @@ let codesBusy = ['EPERM', 'EBUSY', 'EACCES']
 //建鎖連續被拒(鎖資料夾不在而被拒，多為權限不足等永久性錯誤)達此次數即拋出，不空轉
 let DENIED_MAX = 100
 
+//刪除鎖資料夾或墓碑資料夾(占用類錯誤有上限重試; 結果物件之 error 以 chkFsResult 轉為拋錯, 呼叫處皆自行攔下)
+//retries 取 7: 其總等待 25*7*8=1400ms, 對齊改版前 fs.rmSync(maxRetries 5、retryDelay 100)之線性退避總等待 1500ms
+//標的不存在視為成功(同改版前之 force); 標的存在而非實體資料夾者(一般檔案、連結)不刪並拋錯, 由呼叫處攔下而留待殘留判定
 let rm = (fp) => {
-    fs.rmSync(fp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    chkFsResult(fsDeleteFolderSafe(fp, { retries: 7 }), 'createDirLock: failed to delete folder')
+}
+
+//讀取 owner.json(失敗即拋錯, 呼叫處皆自行攔下; 檔首 BOM 由 fsReadJson 移除後解析)
+let readOwner = (fp) => {
+    return chkFsResult(fsReadJson(fp), 'createDirLock: failed to read owner json')
 }
 
 
@@ -33,7 +45,7 @@ let rm = (fp) => {
  *
  * @param {Object} opt 輸入設定物件
  * @param {String} opt.lockDir 輸入鎖資料夾路徑字串(其上層資料夾須已存在)
- * @param {Number} [opt.staleMs=150000] 輸入殘留判定時長毫秒數(正數)，非預期之輸入視為未給，預設150000；心跳間隔為其1/3(10毫秒至2秒)，故持有者之心跳必在被判殘留前更新
+ * @param {Number} [opt.staleMs=150000] 輸入殘留判定時長毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，非預期之輸入(含超過上限者)視為未給，預設150000；心跳間隔為其1/3(10毫秒至2秒)，故持有者之心跳必在被判殘留前更新
  * @param {Function} [opt.isAlive] 輸入判斷pid是否存在之函數，格式為(pid)=>Boolean，預設pidExists
  * @param {Function} [opt.now=Date.now] 輸入取得現在時刻毫秒數之函數，預設Date.now
  * @returns {Object} 回傳物件{tryLock,release,judge,reclaim,lockDir,ownerFp}；tryLock()回傳是否取得；release()無回傳；judge()回傳null(非殘留或鎖已消失)或{token}(判定當下之持有者token，無owner檔者為空字串)；reclaim(judged)回傳是否由本呼叫回收成功
@@ -63,10 +75,9 @@ function createDirLock(opt) {
     if (typeof lockDir !== 'string' || lockDir === '') {
         throw new Error('createDirLock: opt.lockDir 須為非空字串')
     }
-    let staleMs = opt.staleMs
-    if (!(typeof staleMs === 'number' && Number.isFinite(staleMs) && staleMs > 0)) {
-        staleMs = 150000
-    }
+    //staleMs: 大於 0 且不超過 2147483647 之數字或其十進位數字字串(轉換一次, K4); 其餘視為未給(K3)
+    //  上限同計時器: 心跳間隔由它推得, 超界值屬非預期輸入(亦非有意義之「永不殘留」設定, 該情形由持有者行程存活判定保障)
+    let staleMs = isenum(opt.staleMs, { gt: 0, max: 2147483647 }) ? Number(opt.staleMs) : 150000
     let isAlive = typeof opt.isAlive === 'function' ? opt.isAlive : (pid) => pidExists(pid)
     let now = typeof opt.now === 'function' ? opt.now : Date.now
     let ownerFp = path.join(lockDir, 'owner.json')
@@ -119,7 +130,7 @@ function createDirLock(opt) {
             try {
 
                 //每次心跳先核對 owner 仍是自己(被他行程接手後不再刷新他人之鎖)，再更新 owner.json 與鎖資料夾之修改時間(後者供 owner.json 暫時讀不到時之判定)
-                let o = JSON.parse(fs.readFileSync(ownerFp, 'utf8'))
+                let o = readOwner(ownerFp)
                 if (o.token !== token) {
                     stopBeat()
                     return
@@ -141,7 +152,7 @@ function createDirLock(opt) {
     let release = () => {
         stopBeat()
         try {
-            let o = JSON.parse(fs.readFileSync(ownerFp, 'utf8'))
+            let o = readOwner(ownerFp)
             if (o.token !== token) {
                 return //已被視為殘留而由他行程接手，不刪他人之鎖
             }
@@ -161,7 +172,7 @@ function createDirLock(opt) {
             let pid = 0
             let tok = ''
             try {
-                let o = JSON.parse(fs.readFileSync(ownerFp, 'utf8'))
+                let o = readOwner(ownerFp)
                 pid = Number.isSafeInteger(o.pid) && o.pid > 0 ? o.pid : 0
                 tok = typeof o.token === 'string' ? o.token : ''
             }
@@ -192,7 +203,7 @@ function createDirLock(opt) {
         }
         let tok = ''
         try {
-            let o = JSON.parse(fs.readFileSync(path.join(tomb, 'owner.json'), 'utf8'))
+            let o = readOwner(path.join(tomb, 'owner.json'))
             tok = typeof o.token === 'string' ? o.token : ''
         }
         catch (err) {}

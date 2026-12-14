@@ -1,3 +1,4 @@
+import isenum from 'wsemi/src/isenum.mjs'
 import captureStable from './captureStable.mjs'
 import maskRegions from './maskRegions.mjs'
 import composeBox from './composeBox.mjs'
@@ -117,6 +118,9 @@ function inspectInPage(el, arg) {
  *
  */
 async function captureStableWithBox(page, target, opt = {}) {
+    if (opt === null || typeof opt !== 'object') {
+        opt = {}
+    }
     let {
         mask = [],
         clampTo = 'buffer',
@@ -133,12 +137,17 @@ async function captureStableWithBox(page, target, opt = {}) {
         capture = captureStable,
         ...captureOpts
     } = opt
+    //毫秒數選項: 0 至 2147483647 之數字或其十進位數字字串, 轉換一次後使用(K4); 其餘(NaN、Infinity、負數、十六進位字串、布林、超過計時上限)視為未給取預設(K3)
+    let pickMs = (v, def) => (isenum(v, { min: 0, max: 2147483647 }) ? Number(v) : def)
+    scrollTimeoutMs = pickMs(scrollTimeoutMs, 8000)
+    scrollIdleTimeoutMs = pickMs(scrollIdleTimeoutMs, 3000)
+    preWaitMs = pickMs(preWaitMs, 300)
     let items = Array.isArray(target) ? target : [target]
 
     //量框前先等樣式表載入(與 captureStable 同一組選項, 照常透傳給 capture; 本處不拋錯)
     if (captureOpts.waitStyles !== false) {
         let fnStyles = typeof captureOpts.waitStylesFn === 'function' ? captureOpts.waitStylesFn : waitStyleSheets
-        let st = await fnStyles(page, { timeout: typeof captureOpts.styleTimeoutMs === 'number' ? captureOpts.styleTimeoutMs : 30000 })
+        let st = await fnStyles(page, { timeout: pickMs(captureOpts.styleTimeoutMs, 30000) })
         let np = (st && Array.isArray(st.pending)) ? st.pending.length : 0
         let nf = (st && Array.isArray(st.failed)) ? st.failed.length : 0
         if (np > 0 || nf > 0) {
@@ -148,7 +157,10 @@ async function captureStableWithBox(page, target, opt = {}) {
     }
     let isLoc = (x) => x && typeof x === 'object' && typeof x.boundingBox === 'function'
     let isMeasure = (x) => x && typeof x === 'object' && !isLoc(x) && typeof x.measure === 'function'
-    let isRect = (x) => x && typeof x === 'object' && !isLoc(x) && !isMeasure(x) && ['x', 'y', 'width', 'height'].every((k) => typeof x[k] === 'number')
+    //數值矩形: 四個鍵皆為有限數字(數字或其十進位數字字串; NaN、Infinity、十六進位字串不是); 使用時以 toRect 轉為數字(檢測之值即使用之值, K4)
+    let isNumRect = (x) => ['x', 'y', 'width', 'height'].every((k) => isenum(x[k]))
+    let isRect = (x) => x && typeof x === 'object' && !isLoc(x) && !isMeasure(x) && isNumRect(x)
+    let toRect = (x) => ({ x: Number(x.x), y: Number(x.y), width: Number(x.width), height: Number(x.height) })
 
     //先把第一個目標捲進視窗(同組目標應在同一捲動位置); 矩形為已量得之視窗座標, 不捲動; 量測型目標捲其 scroll(未給則不捲)
     //目標比其可視區(視窗與各層捲動/裁切容器之交集)大且已部分入鏡者(例：點分頁後整個檢視面板)，捲入只會改變版面而仍無法完整入鏡——
@@ -186,14 +198,14 @@ async function captureStableWithBox(page, target, opt = {}) {
     let rects = []
     for (let it of items) {
         if (isRect(it)) {
-            rects.push(it)
+            rects.push(toRect(it))
         }
         else if (isMeasure(it)) {
             let m = await it.measure(page)
             let ms = Array.isArray(m) ? m : [m]
             for (let r of ms) {
-                if (r && ['x', 'y', 'width', 'height'].every((k) => typeof r[k] === 'number')) {
-                    rects.push(r)
+                if (r && typeof r === 'object' && isNumRect(r)) {
+                    rects.push(toRect(r))
                 }
             }
         }

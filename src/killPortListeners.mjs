@@ -1,4 +1,6 @@
 import { spawnSync } from 'child_process'
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
 import listenerPids from './listenerPids.mjs'
 
 
@@ -20,8 +22,8 @@ function execDef(prog, args, { timeout, maxBuffer }) {
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {Function} [opt.exec=spawnSync] 輸入同步執行子指令函數，查詢與下殺共用，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形)，查詢之src為'netstat'、'powershell'、'lsof'，下殺之src為'taskkill'、'kill'，預設為不經shell、隱藏視窗之spawnSync
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串，預設process.platform
- * @param {Number} [opt.timeout=10000] 輸入每個子指令之逾時毫秒數，查詢與下殺皆用，於exit/signal處理器內呼叫時宜給較短值，預設10000
- * @param {Array} [opt.exclude=[process.pid]] 輸入不殺之PID陣列，預設[process.pid]
+ * @param {Number} [opt.timeout=10000] 輸入每個子指令之逾時毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，查詢與下殺皆用，於exit/signal處理器內呼叫時宜給較短值，非預期之輸入視為未給，預設10000
+ * @param {Array} [opt.exclude=[process.pid]] 輸入不殺之PID(整數或其十進位數字字串)陣列，預設[process.pid]；給了而非陣列或含非PID之元素者於下殺前拋錯(保護清單不得靜默改用預設)
  * @returns {Object} 回傳物件{pids,killed}，pids為查得之監聽PID字串陣列(查詢失敗時為null)，killed為已下殺成功之PID字串陣列
  * @example
  *
@@ -33,16 +35,26 @@ function execDef(prog, args, { timeout, maxBuffer }) {
  *
  */
 function killPortListeners(port, opt = {}) {
-    let { exec, platform = process.platform, timeout, exclude = [process.pid] } = opt
+    if (opt === null || typeof opt !== 'object') {
+        opt = {}
+    }
+    let { exec, platform = process.platform, timeout, exclude } = opt
     let run = exec || execDef
-    //逾時: 非正數、非數字或非有限值(Infinity)為預設; 小數進位為整數(spawnSync之timeout須為整數)
-    let tn = Number(timeout)
-    let to = Number.isFinite(tn) && tn > 0 ? Math.ceil(tn) : 10000
+    //逾時: 大於 0 且不超過 2147483647 之數字或其十進位數字字串; 其餘(非正數、非數字、Infinity、十六進位字串、布林、陣列、超過計時上限)為預設; 小數進位為整數(spawnSync之timeout須為整數)
+    let to = isenum(timeout, { gt: 0, max: 2147483647 }) ? Math.ceil(Number(timeout)) : 10000
+    //不殺之 PID: 未給(undefined、null)取預設[process.pid]; 給了須為 PID(整數或其十進位數字字串)之陣列, 否則於下殺前即拋錯——
+    //  決定「不殺誰」之保護清單不得靜默改用預設(使用者要保護之行程會被殺掉, K3 之例外: 影響刪除與下殺之鍵); 訊息為固定詞彙, 不回顯輸入值(K9)
+    if (exclude === undefined || exclude === null) {
+        exclude = [process.pid]
+    }
+    if (!Array.isArray(exclude) || Array.from(exclude).some((p) => !iseint(p, { use: 'int32', min: 0 }))) {
+        throw new Error('killPortListeners: opt.exclude 須為 PID(整數)之陣列')
+    }
+    let ex = Array.from(exclude).map((p) => String(Number(p)))
     let pids = listenerPids(port, { exec, platform, timeout: to, useBoth: true })
     if (pids === null) {
         return { pids: null, killed: [] }
     }
-    let ex = exclude.map(String)
     let killed = []
     for (let pid of pids) {
         if (ex.includes(String(pid))) continue

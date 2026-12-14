@@ -165,7 +165,7 @@ describe('warnDistStale(排程第 604 項③)', function() {
         }
         let r = warnDistStale({ projRoot: proj, ignore: [reBoom], log: (s) => logs.push(s) })
         assert.strict.deepStrictEqual([r.stale, r.reason], [null, 'error'])
-        assert.strict.ok(logs.length === 1 && logs[0].includes('無法比對') && logs[0].includes('boom'), logs.join('|'))
+        assert.strict.ok(logs.length === 1 && logs[0].includes('無法比對 dist/ 與原始碼之修改時間: boom(') && logs[0].includes('boom'), logs.join('|')) //訊息含目錄名(dist/)與原因(getErrorMessage)
     })
 
 })
@@ -394,6 +394,8 @@ describe('createDistGuard(排程第 604 項④)', function() {
             let fpM = path.join(fdSnap, 'manifest.json')
             let m = JSON.parse(fs.readFileSync(fpM, 'utf8'))
             assert.strict.equal(m.pid, process.pid, 'manifest 記錄持有者 PID')
+            //manifest 各檔之 sha256 欄為 SHA-256(64 位十六進位; wsemi 之預設為 sha512 之 128 位)且等於備份檔內容之雜湊
+            assert.strict.ok(m.files.length === 4 && m.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && f.sha256 === sha(path.join(fdSnap, 'files', f.rel))), JSON.stringify(m.files))
             fs.writeFileSync(fpM, JSON.stringify({ ...m, pid: child.pid }))
             assert.throws(() => createDistGuard({ projRoot: proj, log: null }).start(), new RegExp(`備份由仍在執行之行程 ${child.pid} 持有`))
             assert.strict.deepStrictEqual(snap(fdDist), mid, '持有者存活時不動 dist')
@@ -415,8 +417,10 @@ describe('createDistGuard(排程第 604 項④)', function() {
         mutate()
         let mid = snap(fdDist)
         fs.writeFileSync(path.join(fdSnap, 'manifest.json'), '{bad json')
+        //訊息含 manifest 之路徑與原因(getErrorMessage(fsReadJson 之 error)), 並提示備份保留
+        let msg = `createDistGuard: manifest 無法讀取或解析(${path.resolve(fdSnap, 'manifest.json')}): invalid json: must be a valid JSON text; 備份保留, 請人工確認 dist 後處置`
         for (let fn of [() => createDistGuard({ projRoot: proj, log: null }).start(), () => g.restore(), () => g.status()]) {
-            assert.throws(fn, /manifest 無法讀取或解析/)
+            assert.throws(fn, { message: msg })
         }
         assert.strict.deepStrictEqual(snap(fdDist), mid)
         assert.strict.ok(fs.existsSync(path.join(fdSnap, 'files', 'index.tmp')), '備份保留')

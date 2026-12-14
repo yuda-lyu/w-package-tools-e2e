@@ -1,3 +1,6 @@
+import isenum from 'wsemi/src/isenum.mjs'
+
+
 /**
  * 畫布(canvas)目標之實際墨跡範圍：逐矩形讀其所在 canvas 之像素，回傳矩形內實際有墨跡之最小外接矩形(視窗座標)
  *
@@ -27,17 +30,26 @@
  *
  */
 async function canvasInkRects(page, rects, opt = {}) {
+    if (opt === null || typeof opt !== 'object') {
+        opt = {}
+    }
     let { canvas = null, alpha = 40, bg = null, trimY = false } = opt
-    let isRect = (r) => !!r && ['x', 'y', 'width', 'height'].every((k) => typeof r[k] === 'number')
-    if (!Array.isArray(rects) || !rects.every(isRect)) {
+    //數值皆為有限數字(數字或其十進位數字字串; NaN、Infinity、十六進位字串不是); 檢測後轉為數字再使用(檢測之值即使用之值, K4)
+    let isRect = (r) => !!r && typeof r === 'object' && ['x', 'y', 'width', 'height'].every((k) => isenum(r[k]))
+    let toRect = (r) => ({ x: Number(r.x), y: Number(r.y), width: Number(r.width), height: Number(r.height) })
+    let list = Array.isArray(rects) ? Array.from(rects) : null //Array.from 使稀疏陣列之空洞成為 undefined, 由 isRect 攔下
+    if (list === null || !list.every(isRect)) {
         throw new Error('canvasInkRects: rects 須為 {x,y,width,height} 之數值矩形陣列')
     }
-    if (typeof alpha !== 'number' || !(alpha >= 0 && alpha <= 255)) {
+    if (!isenum(alpha, { min: 0, max: 255 })) {
         throw new Error('canvasInkRects: alpha 須為 0～255 之數字')
     }
-    if (bg !== null && !(Array.isArray(bg) && bg.length === 3 && bg.every((v) => typeof v === 'number'))) {
+    if (bg !== null && !(Array.isArray(bg) && bg.length === 3 && Array.from(bg).every((v) => isenum(v)))) {
         throw new Error('canvasInkRects: bg 須為 [r,g,b] 或 null')
     }
+    rects = list.map(toRect)
+    alpha = Number(alpha)
+    bg = bg === null ? null : Array.from(bg).map(Number)
     let handle = null
     if (canvas) {
         let loc = typeof canvas === 'string' ? page.locator(canvas).first() : (typeof canvas.first === 'function' ? canvas.first() : canvas)

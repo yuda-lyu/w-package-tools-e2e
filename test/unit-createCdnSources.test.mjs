@@ -416,11 +416,11 @@ describe('unit-createCdnSources', function() {
     describe('opt.loopbackPorts 只放行指定回送埠(R-CL-15)', function() {
         let mk = (opt = {}) => createCdnLocal({ manifest: fx.manifest, cacheDir: dirOf('lb'), ...opt })
 
-        it('[CS10] 給了而無效即拋 E_CDN_ARG: 非陣列、元素非 1 至 65535 之整數(含字串、小數、0、65536、NaN、BigInt); 明確 allowLoopback:false 又給非空 loopbackPorts 為矛盾亦拋; false 加空陣列、true 加埠、未給／null 皆可', function() {
+        it('[CS10] 給了而無效即拋 E_CDN_ARG: 非陣列、元素非 1 至 65535 之整數或其十進位數字字串(含十六進位字串、小數、0、65536、NaN、BigInt; 十進位數字字串之有效案見 unit-inputChecks [IC12]); 明確 allowLoopback:false 又給非空 loopbackPorts 為矛盾亦拋; false 加空陣列、true 加埠、未給／null 皆可', function() {
             for (let bad of ['3000', 3000, {}, true]) {
                 assert.throws(() => mk({ loopbackPorts: bad }), (err) => err.code === 'E_CDN_ARG' && /opt\.loopbackPorts/.test(err.message), String(bad))
             }
-            for (let p of ['80', 80.5, 0, -1, 65536, NaN, Infinity, 1n, null, undefined, [80]]) {
+            for (let p of ['0x50', 'abc', '', '80.5', 80.5, 0, -1, 65536, NaN, Infinity, 1n, null, undefined, [80]]) {
                 assert.throws(() => mk({ loopbackPorts: [3000, p] }), (err) => err.code === 'E_CDN_ARG' && /opt\.loopbackPorts/.test(err.message), String(p))
             }
             let sparsePorts = [3000, 1, 3001]

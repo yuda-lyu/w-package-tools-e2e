@@ -1,4 +1,5 @@
-import fs from 'fs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 
 
@@ -51,7 +52,8 @@ function loadCdnManifest(input) {
             throw mkErr('loadCdnManifest: 清單路徑須為非空字串')
         }
         try {
-            m = JSON.parse(fs.readFileSync(input, 'utf8'))
+            //讀檔失敗之錯誤碼(ENOENT 等)與解析失敗(無 code)由 chkFsResult 區分, 下方依 code 或 'PARSE' 回報; 檔首 BOM 由 fsReadJson 移除後解析
+            m = chkFsResult(fsReadJson(input), 'failed to read manifest json')
         }
         catch (err) {
             throw mkErr(`loadCdnManifest: 清單檔無法讀取或解析(code ${err && err.code ? err.code : 'PARSE'})`)

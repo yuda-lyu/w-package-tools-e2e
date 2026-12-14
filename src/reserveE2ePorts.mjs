@@ -5,6 +5,10 @@ import { spawn, spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import { fileURLToPath } from 'url'
 import getTrace from 'wsemi/src/getTrace.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import resolveE2ePort, { resolvedBasePorts } from './resolveE2ePort.mjs'
 import pidExists from './pidExists.mjs'
 import sleepSync from './sleepSync.mjs'
@@ -40,9 +44,14 @@ let exitHooked = false
 let isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 
 
-function pickPosInt(v, def) {
-    return Number.isInteger(v) && v > 0 ? v : def
+//數值選項: 合格(依 spec 之整數或其十進位數字字串, K4)即轉為數字使用, 其餘視為未給而取預設(K3)
+//  計時類(waitPollMs)以 timer 界線 1..2147483647 檢測, 避免超界值交給計時器而被改為 1 毫秒(TE3)
+function pickInt(v, def, spec) {
+    return iseint(v, spec) ? Number(v) : def
 }
+let COUNT_SPEC = { use: 'count', min: 1 }
+let TIMER_SPEC = { use: 'timer', min: 1 }
+let SAFE_SPEC = { use: 'safe', min: 1 }
 
 
 //目前之位移(以環境變數之副本解析: 此處不算「已取過實際埠」)
@@ -55,12 +64,13 @@ function checkBases(basePorts) {
     if (!Array.isArray(basePorts)) {
         throw new Error('reserveE2ePorts: basePorts 須為基準埠陣列')
     }
-    let list = basePorts.map((p) => (typeof p === 'string' && p.trim() !== '' ? Number(p) : p))
-    let bad = list.filter((p) => !Number.isInteger(p) || p < 1 || p > 65535)
-    if (bad.length > 0) {
-        throw new Error(`reserveE2ePorts: basePorts 含不合法之埠: ${basePorts.filter((p, i) => bad.includes(list[i])).join(', ')}`)
+    //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉換一次, K4); 訊息為固定詞彙, 不回顯輸入值(K9)
+    //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素, 不被 every 略過)
+    let list = Array.from(basePorts)
+    if (!list.every((p) => iseint(p, { use: 'port' }))) {
+        throw new Error('reserveE2ePorts: basePorts 含不合法之埠(須為 1 至 65535 之整數)')
     }
-    return [...new Set(list)]
+    return [...new Set(list.map(Number))]
 }
 
 
@@ -76,7 +86,7 @@ let sameRoot = (a, b) => (process.platform === 'win32' ? String(a).toLowerCase()
 
 function readHolder(fp) {
     try {
-        let o = JSON.parse(fs.readFileSync(fp, 'utf8'))
+        let o = chkFsResult(fsReadJson(fp), 'failed to read holder json')
         return isObj(o) ? o : null
     }
     catch (err) {
@@ -709,12 +719,13 @@ function reserveE2ePorts(basePorts, opt = {}) {
     let env = opt.env || process.env
     let log = typeof opt.log === 'function' ? opt.log : console.log
     let trace = getTrace(opt)
-    let portStep = pickPosInt(opt.portStep, 100)
-    let maxTries = pickPosInt(opt.maxTries, 20)
-    let waitTimeoutMs = pickPosInt(opt.waitTimeoutMs, 1800000)
-    let waitPollMs = pickPosInt(opt.waitPollMs, 1000)
+    let portStep = pickInt(opt.portStep, 100, { use: 'port' })
+    let maxTries = pickInt(opt.maxTries, 20, COUNT_SPEC)
+    let waitTimeoutMs = pickInt(opt.waitTimeoutMs, 1800000, SAFE_SPEC)
+    let waitPollMs = pickInt(opt.waitPollMs, 1000, TIMER_SPEC)
     let sleepFn = typeof opt.sleepFn === 'function' ? opt.sleepFn : sleepSync
-    let avoid = new Set(Array.isArray(opt.avoid) ? opt.avoid.map(Number) : [])
+    //avoid: 只收合格之埠(整數或其十進位數字字串), 其餘元素略過(原 map(Number) 會把 '0x50'、true、[80]、'' 轉成可誤避開之數字)
+    let avoid = new Set(Array.isArray(opt.avoid) ? Array.from(opt.avoid).filter((p) => iseint(p, { use: 'port' })).map(Number) : [])
     let baseOnly = opt.baseOnly === true
     let applyEnv = opt.applyEnv !== false
     let exec = typeof opt.exec === 'function' ? opt.exec : undefined
@@ -746,9 +757,10 @@ function reserveE2ePorts(basePorts, opt = {}) {
         ownTokens: [claimer.token, ...(hold ? [hold] : [])],
         tableAsync: typeof opt.tableAsync === 'function' ? opt.tableAsync : tableAsync,
         trace,
-        noteTries: pickPosInt(opt.noteTries, NOTE_TRIES),
-        noteRetryMs: Math.min(Number.isFinite(opt.noteRetryMs) && opt.noteRetryMs >= 0 ? opt.noteRetryMs : NOTE_RETRY_MS, MAX_TIMER_MS),
-        noteTimeoutMs: Math.min(pickPosInt(opt.noteTimeoutMs, PORT_QUERY_TIMEOUT_MS), MAX_TIMER_MS),
+        noteTries: pickInt(opt.noteTries, NOTE_TRIES, COUNT_SPEC),
+        //noteRetryMs/noteTimeoutMs 超過計時器上限者夾在上限(既有行為, [NO13b]), 不改為預設; 數字字串亦收(K4)
+        noteRetryMs: Math.min(isenum(opt.noteRetryMs, { min: 0 }) ? Number(opt.noteRetryMs) : NOTE_RETRY_MS, MAX_TIMER_MS),
+        noteTimeoutMs: Math.min(pickInt(opt.noteTimeoutMs, PORT_QUERY_TIMEOUT_MS, SAFE_SPEC), MAX_TIMER_MS),
         offset: curOffset,
         source: 'auto',
         reselect: null,
