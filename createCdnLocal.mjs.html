@@ -64,6 +64,7 @@ import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import createDirLock from './createDirLock.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //時限常數(毫秒)，供使用端之before掛this.timeout(CDN_HOOK_TIMEOUT_MS)，不沿用mocha全域之逾時
@@ -190,10 +191,10 @@ export function cdnMimeOf(url) {
  */
 export function cdnNativeFetch() {
     let f = globalThis.fetch
-    while (typeof f === 'function' &amp;&amp; f[WRAPPED]) {
+    while (isfun(f) &amp;&amp; f[WRAPPED]) {
         f = f[WRAPPED].prev
     }
-    return typeof f === 'function' ? f : null
+    return isfun(f) ? f : null
 }
 
 
@@ -357,7 +358,7 @@ function createCdnLocal(opt) {
 
     //清單(信任範圍)：必給，無效即拋錯
     if (o.manifest === undefined || o.manifest === null) {
-        throw argErr('opt.manifest 須為清單物件或清單檔路徑')
+        throw argErr('invalid opt.manifest: must be a manifest object or a manifest file path')
     }
     let manifest = loadCdnManifest(o.manifest)
 
@@ -367,7 +368,7 @@ function createCdnLocal(opt) {
         let k = canonOf(u)
         let prev = files.get(k)
         if (prev &amp;&amp; (prev.sha256 !== e.sha256 || prev.size !== e.size || prev.type !== e.type)) {
-            throw mkErr('E_CDN_MANIFEST', `createCdnLocal: 清單內有正規化後相同之網址而內容不同: ${maskUrl(u)}`)
+            throw mkErr('E_CDN_MANIFEST', 'createCdnLocal: invalid opt.manifest: must be a manifest without urls that are equal once normalized but differ in content')
         }
         files.set(k, e)
     }
@@ -377,7 +378,7 @@ function createCdnLocal(opt) {
     let stubUrls = new Set()
     if (o.stubs !== undefined &amp;&amp; o.stubs !== null) {
         if (!Array.isArray(o.stubs)) {
-            throw argErr('opt.stubs 須為陣列(元素為網址字串或 { url, type })')
+            throw argErr('invalid opt.stubs: must be an array of urls or { url, type } objects')
         }
         for (let i = 0; i &lt; o.stubs.length; i++) { //以索引走訪(稀疏陣列之空洞視為無效元素，不被略過)
             let s = o.stubs[i]
@@ -396,13 +397,13 @@ function createCdnLocal(opt) {
                 one = loadCdnManifest({ schema: 1, files: { [url]: ent } }).files[url] //沿用清單之網址與 type 檢核
             }
             catch (err) {
-                throw argErr(`opt.stubs[${i}] 不合法(須為 http(s) 網址字串，或 { url, type }，type 為 1 至 200 字之可見 ASCII)`)
+                throw argErr(`invalid opt.stubs[${i}]: must be an http(s) url string or { url, type } with a printable ASCII type of 1 to 200 characters`)
             }
             let k = canonOf(url)
             let prev = files.get(k)
             if (prev) {
                 if (prev.sha256 !== EMPTY_SHA256 || prev.size !== 0 || (one.type !== undefined &amp;&amp; prev.type !== undefined &amp;&amp; prev.type !== one.type)) {
-                    throw argErr(`opt.stubs[${i}] 與清單矛盾(該網址在清單內，但不是空檔或 type 不同)`)
+                    throw argErr(`invalid opt.stubs[${i}]: must be a url that is not in the manifest, or whose manifest entry is an empty file of the same type`)
                 }
                 if (one.type !== undefined &amp;&amp; prev.type === undefined) {
                     files.set(k, { ...prev, type: one.type }) //清單項目未給 type 而空腳本給了：採用宣告之 type(不靜默丟棄)
@@ -421,23 +422,23 @@ function createCdnLocal(opt) {
     if (o.sources !== undefined &amp;&amp; o.sources !== null) {
         let proto = (typeof o.sources === 'object' &amp;&amp; !Array.isArray(o.sources)) ? Object.getPrototypeOf(o.sources) : undefined
         if (proto !== Object.prototype &amp;&amp; proto !== null) { //只收一般物件(Map、Set、類別實例等 Object.entries 取不到項目者會被靜默忽略，須拒收)
-            throw argErr('opt.sources 須為一般物件(網址 → 本機檔案路徑)')
+            throw argErr('invalid opt.sources: must be a plain object of url to local file path')
         }
-        let i = 0
+        let i = -1 //項次(從 0 起, 與 opt.stubs[i] 同; 物件之鍵為網址, 訊息不回顯)
         for (let [u, p] of Object.entries(o.sources)) {
             i++
             let k = canonOf(u)
             if (chkPath(p, 'opt.sources') !== '') { //非空字串且不含 NUL
-                throw argErr(`opt.sources 第 ${i} 項之檔案路徑須為不含 NUL 之非空字串`)
+                throw argErr(`invalid opt.sources[${i}]: must be a non-empty file path string without NUL`)
             }
             if (k === null || !files.has(k)) {
-                throw argErr(`opt.sources 第 ${i} 項之網址不在清單內(本機檔只能供應清單所列之網址)`)
+                throw argErr(`invalid opt.sources[${i}]: must be a url listed in the manifest`)
             }
             if (stubUrls.has(k)) {
-                throw argErr(`opt.sources 第 ${i} 項之網址已列為 opt.stubs(空腳本與本機檔擇一)`)
+                throw argErr(`invalid opt.sources[${i}]: must be a url not listed in opt.stubs`)
             }
             if (sources.has(k)) {
-                throw argErr(`opt.sources 第 ${i} 項之網址與前項正規化後相同`)
+                throw argErr(`invalid opt.sources[${i}]: must be a url that differs from the earlier entries once normalized`)
             }
             sources.set(k, path.resolve(p))
         }
@@ -462,7 +463,7 @@ function createCdnLocal(opt) {
     let cacheDir = path.resolve('test', '_cache', 'cdn')
     if (o.cacheDir !== undefined &amp;&amp; o.cacheDir !== null) {
         if (chkPath(o.cacheDir, 'opt.cacheDir') !== '') { //非空字串且不含 NUL
-            throw argErr('opt.cacheDir 須為不含 NUL 之非空字串')
+            throw argErr('invalid opt.cacheDir: must be a non-empty string without NUL')
         }
         cacheDir = path.resolve(o.cacheDir)
     }
@@ -470,8 +471,8 @@ function createCdnLocal(opt) {
     //額外放行(擴大信任範圍)：給了須為 RegExp 或函數之陣列
     let allow = []
     if (o.allow !== undefined &amp;&amp; o.allow !== null) {
-        if (!Array.isArray(o.allow) || o.allow.some((a) => !(a instanceof RegExp) &amp;&amp; typeof a !== 'function')) {
-            throw argErr('opt.allow 須為 RegExp 或函數之陣列')
+        if (!Array.isArray(o.allow) || o.allow.some((a) => !(a instanceof RegExp) &amp;&amp; !isfun(a))) {
+            throw argErr('invalid opt.allow: must be an array of RegExps or functions')
         }
         allow = o.allow.slice()
     }
@@ -485,11 +486,11 @@ function createCdnLocal(opt) {
         //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素，不被 every 略過)
         let list = Array.isArray(o.loopbackPorts) ? Array.from(o.loopbackPorts) : null
         if (list === null || !list.every((p) => iseint(p, { use: 'port' }))) {
-            throw argErr('opt.loopbackPorts 須為埠號(1 至 65535 之整數)之陣列')
+            throw argErr('invalid opt.loopbackPorts: must be an array of integers from 1 to 65535')
         }
         loopbackPorts = new Set(list.map(Number))
         if (o.allowLoopback === false &amp;&amp; loopbackPorts.size > 0) {
-            throw argErr('opt.allowLoopback 為 false 與非空之 opt.loopbackPorts 互相矛盾(只放行指定埠請省略 allowLoopback，或不給 loopbackPorts)')
+            throw argErr('invalid opt.allowLoopback: must be true or omitted when opt.loopbackPorts is non-empty')
         }
     }
 
@@ -506,7 +507,7 @@ function createCdnLocal(opt) {
     let timeouts = Object.freeze({ budgetMs, fileTimeoutMs, staleMs, waitMs, hookTimeoutMs })
 
     //下載用fetch：建立當下取原生fetch(剝除本模組之補丁)，之後patchFetch覆寫全域fetch不影響下載
-    let fetchFn = typeof o.fetch === 'function' ? o.fetch : cdnNativeFetch()
+    let fetchFn = isfun(o.fetch) ? o.fetch : cdnNativeFetch()
 
     let trace = getTrace(o)
     let emit = (type, extra) => {
@@ -566,7 +567,7 @@ function createCdnLocal(opt) {
                 }
                 else {
                     let r = a(u)
-                    if (r &amp;&amp; typeof r.catch === 'function') {
+                    if (r &amp;&amp; isfun(r.catch)) {
                         r.catch(() => {}) //async 函數不被等待，其 rejection 不成為未處理之拒絕
                     }
                     if (r === true) { //須恰回傳 true 才放行(async 函數回傳之 Promise、回傳 'yes' 等皆不放行)
@@ -970,13 +971,13 @@ function createCdnLocal(opt) {
         let handler = makeHandler(bucket)
         let routed = false
         try {
-            if (typeof ctx.on === 'function') {
+            if (isfun(ctx.on)) {
                 ctx.on('request', observer)
                 ctx.on('requestfinished', finished)
             }
             await ctx.route('**/*', handler)
             routed = true
-            if (typeof ctx.routeWebSocket === 'function') {
+            if (isfun(ctx.routeWebSocket)) {
 
                 //清單只含http(s)，故非放行之ws(s)連線皆為外部請求：關閉並記錄(放行者不攔截，原樣連線)
                 await ctx.routeWebSocket((url) => !isAllowed(url.href), async (ws) => {
@@ -987,11 +988,11 @@ function createCdnLocal(opt) {
         }
         catch (err) {
             routedBy.delete(ctx)
-            if (typeof ctx.off === 'function') {
+            if (isfun(ctx.off)) {
                 ctx.off('request', observer)
                 ctx.off('requestfinished', finished)
             }
-            if (routed &amp;&amp; typeof ctx.unroute === 'function') {
+            if (routed &amp;&amp; isfun(ctx.unroute)) {
                 try {
                     await ctx.unroute('**/*', handler) //路由已掛而 routeWebSocket 失敗：移除該處理器，重試才不疊兩層
                 }
@@ -1026,7 +1027,7 @@ function createCdnLocal(opt) {
 
     //Page(有route與context()而無newPage)取其context
     let pageToContext = (target) => {
-        if (target &amp;&amp; typeof target.route === 'function' &amp;&amp; typeof target.newPage !== 'function' &amp;&amp; typeof target.context === 'function') {
+        if (target &amp;&amp; isfun(target.route) &amp;&amp; !isfun(target.newPage) &amp;&amp; isfun(target.context)) {
             return target.context()
         }
         return target
@@ -1035,10 +1036,10 @@ function createCdnLocal(opt) {
     let routeBrowser = async (target, ropt) => {
         let failOnClose = !(ropt &amp;&amp; typeof ropt.failOnClose === 'boolean') || ropt.failOnClose
         target = pageToContext(target)
-        let isBrowser = !!target &amp;&amp; typeof target.newContext === 'function' &amp;&amp; typeof target.contexts === 'function'
-        let isContext = !!target &amp;&amp; typeof target.route === 'function' &amp;&amp; typeof target.newPage === 'function'
+        let isBrowser = !!target &amp;&amp; isfun(target.newContext) &amp;&amp; isfun(target.contexts)
+        let isContext = !!target &amp;&amp; isfun(target.route) &amp;&amp; isfun(target.newPage)
         if (!isBrowser &amp;&amp; !isContext) {
-            throw argErr('routeBrowser 之參數須為 Playwright 之 browser、context 或 page')
+            throw argErr('invalid target: must be a Playwright browser, context or page')
         }
         if (routedBy.has(target)) {
             return target
@@ -1046,7 +1047,7 @@ function createCdnLocal(opt) {
         let bucket = []
         if (isContext) {
             await attachContext(target, bucket)
-            if (failOnClose &amp;&amp; typeof target.close === 'function') {
+            if (failOnClose &amp;&amp; isfun(target.close)) {
                 wrapClose(target, bucket)
             }
             return target
@@ -1104,8 +1105,8 @@ function createCdnLocal(opt) {
     //啟動出口之接線：呼叫 next(...a) 啟動瀏覽器，啟動後掛 routeBrowser 並斷言已掛(isRouted)；掛路由失敗時先關閉已啟動之瀏覽器(免 Playwright 子行程使 mocha 不結束)再拋原錯誤。
     //  啟動函數之替身(例如 w-playwright 之 setBrowserTypeForTest)內拋出之錯誤常被改寫為固定訊息而隱藏原因，故失敗時先把原因(經遮蔽)印到 stderr
     let routeLaunch = async (next, ...a) => {
-        if (typeof next !== 'function') {
-            throw argErr('routeLaunch 之第一個參數須為啟動函數(next)')
+        if (!isfun(next)) {
+            throw argErr('invalid next: must be a function')
         }
         let browser = await next(...a)
         try {
@@ -1119,7 +1120,7 @@ function createCdnLocal(opt) {
             emit('route-launch-failed', { code })
             console.error(`createCdnLocal.routeLaunch: 掛路由失敗(code ${code}): ${maskDiagText(getErrorMessage(err))}`)
             try {
-                if (browser &amp;&amp; typeof browser.close === 'function') {
+                if (browser &amp;&amp; isfun(browser.close)) {
                     await browser.close()
                 }
             }
@@ -1136,7 +1137,7 @@ function createCdnLocal(opt) {
         let hk = (u.hooks &amp;&amp; typeof u.hooks === 'object') ? u.hooks : globalThis
         let doEnsure = typeof u.ensure === 'boolean' ? u.ensure : true
         let guard = typeof u.guard === 'boolean' ? u.guard : true
-        let install = typeof u.install === 'function' ? u.install : null
+        let install = isfun(u.install) ? u.install : null
         let need = []
         if (doEnsure || install) {
             need.push('before')
@@ -1148,7 +1149,7 @@ function createCdnLocal(opt) {
             need.push('beforeEach', 'afterEach')
         }
         for (let k of need) {
-            if (typeof hk[k] !== 'function') {
+            if (!isfun(hk[k])) {
                 throw argErr(`useMocha 須於 mocha 環境呼叫(找不到掛鉤 ${k})，或由 opt.hooks 提供`)
             }
         }
@@ -1156,7 +1157,7 @@ function createCdnLocal(opt) {
         let mark = null
         if (doEnsure || install) {
             hk.before(async function() {
-                if (this &amp;&amp; typeof this.timeout === 'function') {
+                if (this &amp;&amp; isfun(this.timeout)) {
                     this.timeout(hookTimeoutMs) //首次需下載時之取得點，時限對齊下載預算，不沿用 mocha 全域之逾時
                 }
                 if (doEnsure) {
@@ -1164,7 +1165,7 @@ function createCdnLocal(opt) {
                 }
                 if (install) {
                     let r = await install(routeLaunch)
-                    if (typeof r === 'function') {
+                    if (isfun(r)) {
                         restore = r
                     }
                 }
@@ -1249,7 +1250,7 @@ function createCdnLocal(opt) {
         let n = 0
         if (mark !== undefined &amp;&amp; mark !== null) {
             if (typeof mark !== 'object' || mark.id !== id || !Number.isSafeInteger(mark.n) || mark.n &lt; 0) {
-                throw argErr('assertNoViolation 之參數須為本實例之 violationMark() 所回傳')
+                throw argErr('invalid mark: must be a value returned by violationMark() of this instance')
             }
             n = mark.n
         }
@@ -1309,7 +1310,7 @@ export default createCdnLocal
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 18:11:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 00:19:21 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

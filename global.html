@@ -143,7 +143,7 @@ why不注入DOM：插入後又移除之暫時DOM偶發使整頁光柵化偏1px�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="composeBox.mjs.html">composeBox.mjs</a>, <a href="composeBox.mjs.html#line31">line 31</a>
+        <a href="composeBox.mjs.html">composeBox.mjs</a>, <a href="composeBox.mjs.html#line32">line 32</a>
     </li></ul></dd>
     
 
@@ -611,7 +611,7 @@ dryRun為true時只驗證並回傳預定之複製清單，不寫檔</p></li></ul
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="acceptPendingShots.mjs.html">acceptPendingShots.mjs</a>, <a href="acceptPendingShots.mjs.html#line36">line 36</a>
+        <a href="acceptPendingShots.mjs.html">acceptPendingShots.mjs</a>, <a href="acceptPendingShots.mjs.html#line37">line 37</a>
     </li></ul></dd>
     
 
@@ -1128,7 +1128,7 @@ console.log(done) //[{ label, cls: 'CHANGED', from: './testPending/...__capture.
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line19">line 19</a>
+        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line20">line 20</a>
     </li></ul></dd>
     
 
@@ -1820,7 +1820,7 @@ assertBaselineMatch(buf, './test/pics/tokens/tokens-eng-E2E-001-list-loaded.png'
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line1027">line 1027</a>
+        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line1028">line 1028</a>
     </li></ul></dd>
     
 
@@ -2450,7 +2450,7 @@ canvas 預設以各矩形中心點命中測試取得(該點最上層之 canvas)�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="canvasInkRects.mjs.html">canvasInkRects.mjs</a>, <a href="canvasInkRects.mjs.html#line32">line 32</a>
+        <a href="canvasInkRects.mjs.html">canvasInkRects.mjs</a>, <a href="canvasInkRects.mjs.html#line33">line 33</a>
     </li></ul></dd>
     
 
@@ -2916,7 +2916,7 @@ strict之決定：opt.strict為布林值時依之；否則呼叫strictDefault()(
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="captureStable.mjs.html">captureStable.mjs</a>, <a href="captureStable.mjs.html#line62">line 62</a>
+        <a href="captureStable.mjs.html">captureStable.mjs</a>, <a href="captureStable.mjs.html#line63">line 63</a>
     </li></ul></dd>
     
 
@@ -3869,7 +3869,7 @@ coverCheck：'throw'(預設，可由環境變數 E2E_COVER_CHECK 覆寫)、'warn
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="captureStableWithBox.mjs.html">captureStableWithBox.mjs</a>, <a href="captureStableWithBox.mjs.html#line120">line 120</a>
+        <a href="captureStableWithBox.mjs.html">captureStableWithBox.mjs</a>, <a href="captureStableWithBox.mjs.html#line121">line 121</a>
     </li></ul></dd>
     
 
@@ -4681,7 +4681,7 @@ let buf2 = await captureStableWithBox(page, [page.locator('.ag-row').filter({ ha
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line118">line 118</a>
+        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line119">line 119</a>
     </li></ul></dd>
     
 
@@ -4848,7 +4848,7 @@ console.log(cdnMimeOf('https://cdn.example.com/a/b.mjs?v=1'))
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line144">line 144</a>
+        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line145">line 145</a>
     </li></ul></dd>
     
 
@@ -5485,20 +5485,25 @@ console.log(await collectDomText(page))
 落差：呼叫端少給、給錯或尚未產生資料夾時不報錯，得出「全部相同」之空結果而無從察覺(兩側皆不存在或皆空時與真正之零差異無從區分之假綠)。
 改後：dirA、dirB須為非空路徑字串且為既有之可讀資料夾，否則拋錯，訊息為固定詞彙、含參數名、不回顯值與路徑：'compareImageDirs: invalid dirA: must be a non-empty path string'(非字串、空白、含NUL)、'compareImageDirs: invalid dirA: must be an existing readable directory'(不存在、不是資料夾、無法讀取)，dirB同；先檢dirA再檢dirB，先於opt與任何寫入；既有而為空之資料夾仍合法(得0筆)。
 opt為undefined、null視為未給，其餘須為一般物件(原型為Object.prototype或null)，否則(原始值、陣列、函數、Map、類別實例、已撤銷之Proxy)拋'compareImageDirs: invalid opt: must be a readable object'；只讀opt之自有屬性(不讀繼承之鍵)。pattern、threshold、maxDiffPixels、drift給了而無效時取預設、不拋錯(讀取拋錯之存取器亦視為未給取預設；opt.debug恰為true時，以opt.funLog或console.warn輸出不含值之警告)；sideBySideDir為寫入目標，給了而無效仍拋錯(同前)，其存取器讀取拋錯亦拋同一固定訊息(不視為未給：無從得知使用端是否要寫圖，靜默不寫即為假綠)。
-各鍵之有效值：pattern須為RegExp(以去除g、y旗標之副本比對，不再因lastIndex之狀態使交替之檔漏列，使用端之正規式不被改動)；threshold須為0至1之數字；maxDiffPixels須為不小於0之數字(可為Infinity，字串型數字如'50'不再被轉換、視為無效而取預設)；drift須為物件之陣列，其files(若有)須為RegExp，省略(undefined、null)則適用全部檔，給了而非RegExp(含''、0、false、NaN等假值)即整份drift無效而取預設[]。
+各鍵之有效值：pattern須為RegExp(以去除g、y旗標之副本比對，不再因lastIndex之狀態使交替之檔漏列，使用端之正規式不被改動)；threshold須為0至1之數字(2026-12-14起亦收十進位數字字串，見該日之追加)；maxDiffPixels須為不小於0之數字(可為Infinity；2026-12-14起亦收十進位數字字串，見該日之追加)；drift須為物件之陣列，其files(若有)須為RegExp，省略(undefined、null)則適用全部檔，給了而非RegExp(含''、0、false、NaN等假值)即整份drift無效而取預設[]。
 使用端須配合：傳入之兩個路徑須為既有資料夾——原先倚賴「不存在即空」者(例如以空結果代表尚無舊圖)改為先自行判斷存在，不存在即不呼叫；opt須為一般物件(不傳、undefined、null皆可)，不再傳類別實例或帶原型鏈之物件；原先傳字串型數字、超出範圍之threshold或maxDiffPixels者，結果改為預設(100、0.1)，須改傳有效數字。
 ②sizeMismatch之各檔新增sizeA、sizeB：{ width, height }(各為dirA、dirB之圖之寬、高，單位為像素)，其餘各檔(位元組相同者未解碼、缺檔者無從取得)為null；既有欄位不變。
 ③檔名配對：兩側皆以列舉所得之檔名逐字配對(區分大小寫，不論作業系統之檔案系統是否區分)，只在一側列舉到者即只在該側，同一檔不會既被比對、又被列為只在一側。
 改前：dirB之有無以existsSync判斷(Windows不區分大小寫)，而onlyInB以區分大小寫之集合差求得；大小寫相異之檔(dirA之Shot.png與dirB之shot.png)於Windows被比對、同時又列入onlyInB，於區分大小寫之系統則為missingInB加onlyInB，結果隨平臺而異。
 改後：各平臺一致——dirA之Shot.png為missingInB(亦列於onlyInA)、dirB之shot.png列於onlyInB，兩者皆不比對。理由：大小寫相異者於區分大小寫之系統即為不同檔，而檔名大小寫之變動(例如重新命名產製檔)本就是需要被看見之差異；逐字配對使結果不隨平臺而異。
 使用端須配合：需要「大小寫不同視為同一檔」者，須先自行統一兩側之檔名大小寫再呼叫。
-另：dirB內名稱符合pattern而與dirA同名之壞掉符號連結(列得到、讀不到)，改前existsSync跟隨連結得false而記為missingInB，改後已列入配對而於讀取時以系統之ENOENT中斷(罕見；使用端須先自行處理壞掉之連結)。</p></li></ul></dd>
+另：dirB內名稱符合pattern而與dirA同名之壞掉符號連結(列得到、讀不到)，改前existsSync跟隨連結得false而記為missingInB，改後已列入配對而於讀取時以系統之ENOENT中斷(罕見；使用端須先自行處理壞掉之連結)。</p>
+<p>追加(2026-12-14，threshold、maxDiffPixels收十進位數字字串；為放寬，原有效輸入之行為不變)：
+改前：threshold、maxDiffPixels給字串型數字(如'0.2'、'50')視為無效而取預設(2026-12-13之①所定)。
+落差：以環境變數、命令列或設定檔取得之容差本為字串，使用端須先自行轉為數字；漏轉時靜默取預設，容差不如所設而無從察覺。
+改後：兩鍵之有效值同跨套件之「有效數字」(wsemi isenum)：有限之數字，或去頭尾空白後為十進位寫法(可帶正負號、小數點、科學記號)之字串，且落在上述範圍內；檢測之值即使用之值(轉為數值一次、-0為0)。'0x10'、''、純空白、'abc'、'Infinity'、'1e400'、布林、陣列、包裝物件、超出範圍者仍為無效，取預設、不拋錯，opt.debug恰為true時才警告(不含值)，與原有之無效處置相同。數字型之Infinity仍為maxDiffPixels之有效值；字串'Infinity'為無效。
+使用端須配合：無，原有效之輸入結果不變；原以字串型數字傳入而得預設者，改為依所傳之值比對。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="compareImageDirs.mjs.html">compareImageDirs.mjs</a>, <a href="compareImageDirs.mjs.html#line71">line 71</a>
+        <a href="compareImageDirs.mjs.html">compareImageDirs.mjs</a>, <a href="compareImageDirs.mjs.html#line77">line 77</a>
     </li></ul></dd>
     
 
@@ -5770,6 +5775,9 @@ console.log(r2.onlyInA, r2.files.filter((f) => !f.rgbaEqual &amp;&amp; f.status 
             
                 
 <span class="param-type">Number</span>
+|
+
+<span class="param-type">String</span>
 
 
 
@@ -5796,7 +5804,7 @@ console.log(r2.onlyInA, r2.files.filter((f) => !f.rgbaEqual &amp;&amp; f.status 
                 </td>
             
 
-            <td class="description last"><p>輸入pixelmatch之色差門檻(0至1)，無效取預設，預設0.1</p></td>
+            <td class="description last"><p>輸入pixelmatch之色差門檻(0至1之數字或十進位數字字串)，無效取預設，預設0.1</p></td>
         </tr>
 
     
@@ -5810,6 +5818,9 @@ console.log(r2.onlyInA, r2.files.filter((f) => !f.rgbaEqual &amp;&amp; f.status 
             
                 
 <span class="param-type">Number</span>
+|
+
+<span class="param-type">String</span>
 
 
 
@@ -5836,7 +5847,7 @@ console.log(r2.onlyInA, r2.files.filter((f) => !f.rgbaEqual &amp;&amp; f.status 
                 </td>
             
 
-            <td class="description last"><p>輸入容許之真不同像素數(不小於0，可為Infinity)，無效取預設，預設100</p></td>
+            <td class="description last"><p>輸入容許之真不同像素數(不小於0之數字或十進位數字字串，數字型可為Infinity)，無效取預設，預設100</p></td>
         </tr>
 
     
@@ -6086,7 +6097,7 @@ deferIfMismatch()：已收集不符時拋延後彙整之標記錯誤(runBaseline
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line148">line 148</a>
+        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line149">line 149</a>
     </li></ul></dd>
     
 
@@ -6562,7 +6573,7 @@ finalize()不再把這類--names項目當成未命中(整案缺陷：該案被�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createBaselineGate.mjs.html">createBaselineGate.mjs</a>, <a href="createBaselineGate.mjs.html#line81">line 81</a>
+        <a href="createBaselineGate.mjs.html">createBaselineGate.mjs</a>, <a href="createBaselineGate.mjs.html#line82">line 82</a>
     </li></ul></dd>
     
 
@@ -7208,7 +7219,7 @@ E_CDN_ROUTE(routeLaunch：啟動之瀏覽器未掛路由)、E_CDN_EXTERNAL(清�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line307">line 307</a>
+        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line308">line 308</a>
     </li></ul></dd>
     
 
@@ -8153,7 +8164,7 @@ tryLock(建鎖，成功即開始心跳)、release(核對token後才刪鎖)、jud
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createDirLock.mjs.html">createDirLock.mjs</a>, <a href="createDirLock.mjs.html#line73">line 73</a>
+        <a href="createDirLock.mjs.html">createDirLock.mjs</a>, <a href="createDirLock.mjs.html#line74">line 74</a>
     </li></ul></dd>
     
 
@@ -8532,7 +8543,7 @@ manifest 無法解析時拋錯並保留備份(不當成無備份)。只還原檔
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createDistGuard.mjs.html">createDistGuard.mjs</a>, <a href="createDistGuard.mjs.html#line98">line 98</a>
+        <a href="createDistGuard.mjs.html">createDistGuard.mjs</a>, <a href="createDistGuard.mjs.html#line99">line 99</a>
     </li></ul></dd>
     
 
@@ -8951,7 +8962,7 @@ guard.restore() //cleanup 內(後端已停): 原位元組還原、逐檔 sha256 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line258">line 258</a>
+        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line259">line 259</a>
     </li></ul></dd>
     
 
@@ -9845,7 +9856,7 @@ url給字串者其埠(含協定預設埠80/443)須等於基準埠(位移時改�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createServiceManager.mjs.html">createServiceManager.mjs</a>, <a href="createServiceManager.mjs.html#line95">line 95</a>
+        <a href="createServiceManager.mjs.html">createServiceManager.mjs</a>, <a href="createServiceManager.mjs.html#line96">line 96</a>
     </li></ul></dd>
     
 
@@ -11818,7 +11829,7 @@ if (!r.unchanged) throw new Error(`標準圖被改動: ${JSON.stringify(r)}`)</c
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="genCdnManifest.mjs.html">genCdnManifest.mjs</a>, <a href="genCdnManifest.mjs.html#line210">line 210</a>
+        <a href="genCdnManifest.mjs.html">genCdnManifest.mjs</a>, <a href="genCdnManifest.mjs.html#line211">line 211</a>
     </li></ul></dd>
     
 
@@ -12016,7 +12027,7 @@ console.log(diffCdnManifest(a, b))
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="removeE2eInstance.mjs.html">removeE2eInstance.mjs</a>, <a href="removeE2eInstance.mjs.html#line69">line 69</a>
+        <a href="removeE2eInstance.mjs.html">removeE2eInstance.mjs</a>, <a href="removeE2eInstance.mjs.html#line70">line 70</a>
     </li></ul></dd>
     
 
@@ -12202,7 +12213,7 @@ why：改名後重產只寫新名、從不刪舊名，舊圖成為無人產出�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="findOrphanBaselines.mjs.html">findOrphanBaselines.mjs</a>, <a href="findOrphanBaselines.mjs.html#line28">line 28</a>
+        <a href="findOrphanBaselines.mjs.html">findOrphanBaselines.mjs</a>, <a href="findOrphanBaselines.mjs.html#line29">line 29</a>
     </li></ul></dd>
     
 
@@ -12885,7 +12896,7 @@ sha256為首次取得時之釘選值：之後之下載一律以其校驗(不符�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="genCdnManifest.mjs.html">genCdnManifest.mjs</a>, <a href="genCdnManifest.mjs.html#line87">line 87</a>
+        <a href="genCdnManifest.mjs.html">genCdnManifest.mjs</a>, <a href="genCdnManifest.mjs.html#line88">line 88</a>
     </li></ul></dd>
     
 
@@ -13362,7 +13373,7 @@ console.log(Object.keys(m.files).length)
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line1008">line 1008</a>
+        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line1009">line 1009</a>
     </li></ul></dd>
     
 
@@ -14158,7 +14169,7 @@ let buf = await captureStableWithBox(page, gridContentBox('.ag-root-wrapper'))</
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line30">line 30</a>
+        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line31">line 31</a>
     </li></ul></dd>
     
 
@@ -14433,7 +14444,7 @@ console.log(isChildAlive(child))
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="listDirLinks.mjs.html">listDirLinks.mjs</a>, <a href="listDirLinks.mjs.html#line32">line 32</a>
+        <a href="listDirLinks.mjs.html">listDirLinks.mjs</a>, <a href="listDirLinks.mjs.html#line33">line 33</a>
     </li></ul></dd>
     
 
@@ -14625,7 +14636,7 @@ svg 之 use/image/marker、shadow DOM、iframe 內之圖表，以 graphicAreas �
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="itemsUnionBox.mjs.html">itemsUnionBox.mjs</a>, <a href="itemsUnionBox.mjs.html#line63">line 63</a>
+        <a href="itemsUnionBox.mjs.html">itemsUnionBox.mjs</a>, <a href="itemsUnionBox.mjs.html#line64">line 64</a>
     </li></ul></dd>
     
 
@@ -16777,7 +16788,7 @@ before(async function() {
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="listDirLinks.mjs.html">listDirLinks.mjs</a>, <a href="listDirLinks.mjs.html#line67">line 67</a>
+        <a href="listDirLinks.mjs.html">listDirLinks.mjs</a>, <a href="listDirLinks.mjs.html#line68">line 68</a>
     </li></ul></dd>
     
 
@@ -18472,7 +18483,7 @@ normalizeShots({ 'E2E-002-1-a': b1, 'E2E-002-2-b': b2 }, 'E2E-002-x')
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="openCasePage.mjs.html">openCasePage.mjs</a>, <a href="openCasePage.mjs.html#line20">line 20</a>
+        <a href="openCasePage.mjs.html">openCasePage.mjs</a>, <a href="openCasePage.mjs.html#line22">line 22</a>
     </li></ul></dd>
     
 
@@ -19750,7 +19761,7 @@ officialOnly、together為安全限制，型別錯誤或含不存在之檔名一
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="planE2eShards.mjs.html">planE2eShards.mjs</a>, <a href="planE2eShards.mjs.html#line59">line 59</a>
+        <a href="planE2eShards.mjs.html">planE2eShards.mjs</a>, <a href="planE2eShards.mjs.html#line60">line 60</a>
     </li></ul></dd>
     
 
@@ -20241,7 +20252,7 @@ fn可據以中止(例如fetch(url,{signal:ctx.signal}))；其後才完成之結�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="pollUntil.mjs.html">pollUntil.mjs</a>, <a href="pollUntil.mjs.html#line50">line 50</a>
+        <a href="pollUntil.mjs.html">pollUntil.mjs</a>, <a href="pollUntil.mjs.html#line51">line 51</a>
     </li></ul></dd>
     
 
@@ -20658,7 +20669,7 @@ opt.identify可讀回應內文判斷是否為本專案之服務(契約C2：healt
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="probeHttp.mjs.html">probeHttp.mjs</a>, <a href="probeHttp.mjs.html#line21">line 21</a>
+        <a href="probeHttp.mjs.html">probeHttp.mjs</a>, <a href="probeHttp.mjs.html#line23">line 23</a>
     </li></ul></dd>
     
 
@@ -21074,7 +21085,7 @@ display:none與visibility:hidden(popper之data-popper-reference-hidden)皆非畫
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="probeStuckTooltip.mjs.html">probeStuckTooltip.mjs</a>, <a href="probeStuckTooltip.mjs.html#line28">line 28</a>
+        <a href="probeStuckTooltip.mjs.html">probeStuckTooltip.mjs</a>, <a href="probeStuckTooltip.mjs.html#line30">line 30</a>
     </li></ul></dd>
     
 
@@ -22000,7 +22011,7 @@ console.log(r.kills.map((v) => v.basis))
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="registerCleanupHooks.mjs.html">registerCleanupHooks.mjs</a>, <a href="registerCleanupHooks.mjs.html#line23">line 23</a>
+        <a href="registerCleanupHooks.mjs.html">registerCleanupHooks.mjs</a>, <a href="registerCleanupHooks.mjs.html#line25">line 25</a>
     </li></ul></dd>
     
 
@@ -22454,7 +22465,7 @@ registerCleanupHooks(cleanup, { afterTimeoutMs: 20000 })</code></pre>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="removeE2eInstance.mjs.html">removeE2eInstance.mjs</a>, <a href="removeE2eInstance.mjs.html#line206">line 206</a>
+        <a href="removeE2eInstance.mjs.html">removeE2eInstance.mjs</a>, <a href="removeE2eInstance.mjs.html#line207">line 207</a>
     </li></ul></dd>
     
 
@@ -22890,7 +22901,7 @@ applyEnv為false時不寫環境變數，由回傳值之portOf取實際埠：供�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line714">line 714</a>
+        <a href="reserveE2ePorts.mjs.html">reserveE2ePorts.mjs</a>, <a href="reserveE2ePorts.mjs.html#line715">line 715</a>
     </li></ul></dd>
     
 
@@ -24569,7 +24580,7 @@ let baseUrl = `http://127.0.0.1:${resolveE2ePort(8080)}` //http://127.0.0.1:8180
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="writeBaselineIfChanged.mjs.html">writeBaselineIfChanged.mjs</a>, <a href="writeBaselineIfChanged.mjs.html#line20">line 20</a>
+        <a href="writeBaselineIfChanged.mjs.html">writeBaselineIfChanged.mjs</a>, <a href="writeBaselineIfChanged.mjs.html#line21">line 21</a>
     </li></ul></dd>
     
 
@@ -25806,7 +25817,7 @@ createBaselineCollector之範圍內，run內逐階段之assertBaselineMatch與�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="runBaselineCase.mjs.html">runBaselineCase.mjs</a>, <a href="runBaselineCase.mjs.html#line103">line 103</a>
+        <a href="runBaselineCase.mjs.html">runBaselineCase.mjs</a>, <a href="runBaselineCase.mjs.html#line104">line 104</a>
     </li></ul></dd>
     
 
@@ -27901,7 +27912,7 @@ await runIsolatedE2e({
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line46">line 46</a>
+        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line47">line 47</a>
     </li></ul></dd>
     
 
@@ -28065,7 +28076,7 @@ log於執行中即直接寫入outDir(行程被硬殺仍保留)。有失敗、未
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="runShardedE2e.mjs.html">runShardedE2e.mjs</a>, <a href="runShardedE2e.mjs.html#line351">line 351</a>
+        <a href="runShardedE2e.mjs.html">runShardedE2e.mjs</a>, <a href="runShardedE2e.mjs.html#line358">line 358</a>
     </li></ul></dd>
     
 
@@ -29329,7 +29340,7 @@ process.exit(r.exitCode)</code></pre>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line58">line 58</a>
+        <a href="createBaselineCollector.mjs.html">createBaselineCollector.mjs</a>, <a href="createBaselineCollector.mjs.html#line59">line 59</a>
     </li></ul></dd>
     
 
@@ -30204,7 +30215,7 @@ let after = snapshotBaselines('./test/pics')</code></pre>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="removeE2eInstance.mjs.html">removeE2eInstance.mjs</a>, <a href="removeE2eInstance.mjs.html#line31">line 31</a>
+        <a href="removeE2eInstance.mjs.html">removeE2eInstance.mjs</a>, <a href="removeE2eInstance.mjs.html#line32">line 32</a>
     </li></ul></dd>
     
 
@@ -30532,7 +30543,7 @@ let after = snapshotBaselines('./test/pics')</code></pre>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="stepShots.mjs.html">stepShots.mjs</a>, <a href="stepShots.mjs.html#line34">line 34</a>
+        <a href="stepShots.mjs.html">stepShots.mjs</a>, <a href="stepShots.mjs.html#line36">line 36</a>
     </li></ul></dd>
     
 
@@ -32286,7 +32297,7 @@ opt.debug為true時(非布林視為false)另輸出警告，說明哪個鍵因非
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="waitDrawerReady.mjs.html">waitDrawerReady.mjs</a>, <a href="waitDrawerReady.mjs.html#line47">line 47</a>
+        <a href="waitDrawerReady.mjs.html">waitDrawerReady.mjs</a>, <a href="waitDrawerReady.mjs.html#line48">line 48</a>
     </li></ul></dd>
     
 
@@ -34121,7 +34132,7 @@ w-web-sso之ag-grid等待以async判斷直呼waitForFunction 14處、w-web-task�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="waitUntilExist.mjs.html">waitUntilExist.mjs</a>, <a href="waitUntilExist.mjs.html#line28">line 28</a>
+        <a href="waitUntilExist.mjs.html">waitUntilExist.mjs</a>, <a href="waitUntilExist.mjs.html#line29">line 29</a>
     </li></ul></dd>
     
 
@@ -34571,7 +34582,7 @@ opt 之非預期輸入(型別不符、空字串、空陣列、非 RegExp)視為�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="warnDistStale.mjs.html">warnDistStale.mjs</a>, <a href="warnDistStale.mjs.html#line66">line 66</a>
+        <a href="warnDistStale.mjs.html">warnDistStale.mjs</a>, <a href="warnDistStale.mjs.html#line67">line 67</a>
     </li></ul></dd>
     
 
@@ -34997,7 +35008,7 @@ RGBA逐像素相同 → 保留(same)；keepMaxDiff為0 → 寫(只保留完全�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="writeBaselineIfChanged.mjs.html">writeBaselineIfChanged.mjs</a>, <a href="writeBaselineIfChanged.mjs.html#line81">line 81</a>
+        <a href="writeBaselineIfChanged.mjs.html">writeBaselineIfChanged.mjs</a>, <a href="writeBaselineIfChanged.mjs.html#line82">line 82</a>
     </li></ul></dd>
     
 
@@ -35639,7 +35650,7 @@ console.log(r) //{ written: false, reason: 'same', numDiff: 0 }</code></pre>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 18:11:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 00:19:21 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
