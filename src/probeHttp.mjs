@@ -1,3 +1,5 @@
+import isfun from 'wsemi/src/isfun.mjs'
+
 /**
  * 探測HTTP服務是否有回應(用於「port已有服務則沿用、否則啟動」之判斷)
  *
@@ -27,7 +29,7 @@ async function probeHttp(url, opt = {}) {
         if (!accept(res.status)) {
             return false
         }
-        if (typeof identify === 'function') {
+        if (isfun(identify)) {
             let text = await res.text()
             return !!identify(text)
         }

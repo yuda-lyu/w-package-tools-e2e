@@ -1,3 +1,5 @@
+import isfun from 'wsemi/src/isfun.mjs'
+
 /**
  * 「每步兩張」之單步：操作前框住將被操作之元素整顆 → 執行操作 → 等反應就緒 → 框住有反應之內容
  *
@@ -33,24 +35,24 @@
  */
 async function stepShots(page, opt = {}) {
     let { capture, before, act, ready = null, after, beforeOpt = {}, afterOpt = {} } = opt
-    if (typeof capture !== 'function') {
-        throw new Error('stepShots: capture 須為函數(通常為專案之 captureStableWithBox)')
+    if (!isfun(capture)) {
+        throw new Error('stepShots: invalid opt.capture: must be a function')
     }
-    if (typeof act !== 'function') {
-        throw new Error('stepShots: act 須為函數')
+    if (!isfun(act)) {
+        throw new Error('stepShots: invalid opt.act: must be a function')
     }
     if (before === undefined) {
-        throw new Error('stepShots: before 不可省略——給操作前之框選目標, 或傳 null 表示由前一步之後圖兼任(技能 §7.3-1)')
+        throw new Error('stepShots: invalid opt.before: must be a target or null')
     }
     if (after === undefined || after === null) {
-        throw new Error('stepShots: after 為必填(操作後有反應之內容, 技能 §7.2)')
+        throw new Error('stepShots: invalid opt.after: must be a target or a function returning a target')
     }
     let bufBefore = before === null ? null : await capture(page, before, beforeOpt)
     await act()
     if (ready) {
         await ready()
     }
-    let target = typeof after === 'function' ? await after() : after
+    let target = isfun(after) ? await after() : after
     let bufAfter = await capture(page, target, afterOpt)
     return { before: bufBefore, after: bufAfter }
 }

@@ -41,33 +41,41 @@ describe('unit-createCdnLocal', function() {
             assert.throws(() => createCdnLocal(), (err) => err.code === 'E_CDN_ARG')
             let ok = { sha256: 'a'.repeat(64), size: 1 }
             let u = 'https://x.invalid/a.js'
+            //V19: 固定詞彙(含錯誤之鍵名與期望種類), 不回顯 sha256、type 等輸入值
+            let M_SCHEMA = 'loadCdnManifest: invalid input.schema: must be 1'
+            let M_FILES = 'loadCdnManifest: invalid input.files: must be an object of url to { sha256, size }'
+            let M_ENTRY = 'loadCdnManifest: invalid input.files: must be an object of http(s) url to { sha256 of 64 hex digits, size of a non-negative integer, optional type of 1 to 200 printable ASCII characters }'
+            let M_ROOTS = 'loadCdnManifest: invalid input.roots: must be an object'
+            let M_ROOTS_URL = 'loadCdnManifest: invalid input.roots: must be an object of http(s) urls'
+            let M_INPUT = 'loadCdnManifest: invalid input: must be a manifest object or a manifest file path'
             let cases = [
-                [{ schema: 2, files: {} }, /schema/],
-                [{ schema: 1 }, /files/],
-                [{ schema: 1, files: [] }, /files/],
-                [{ schema: 1, files: { [u]: { ...ok, sha256: 'abc' } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, sha256: 'g'.repeat(64) } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, size: -1 } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, size: 1.5 } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, size: '5' } } }, /不合法/],
-                [{ schema: 1, files: { [u]: null } }, /不合法/],
-                [{ schema: 1, files: { 'x.invalid/a.js': ok } }, /不合法/],
-                [{ schema: 1, files: { 'ftp://x.invalid/a.js': ok } }, /不合法/],
-                [{ schema: 1, files: { 'https://x.invalid/a.js#frag': ok } }, /不合法/],
-                [{ schema: 1, files: { 'https://x.invalid/a b.js': ok } }, /不合法/],
-                [{ schema: 1, roots: [], files: {} }, /roots/],
-                [{ schema: 1, roots: { k: 'nope' }, files: {} }, /roots/],
-                ['not-an-object', /清單檔/],
-                [[], /物件/],
-                [{ schema: 1, files: { [u]: { ...ok, type: 5 } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, type: '' } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, type: '   ' } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, type: 'text/css\r\nx-evil: 1' } } }, /不合法/],
-                [{ schema: 1, files: { [u]: { ...ok, type: 'a'.repeat(201) } } }, /不合法/],
-                [{ schema: 1, files: { 'https://[::1/a.js': ok } }, /不合法/],
+                [{ schema: 2, files: {} }, M_SCHEMA],
+                [{ schema: 1 }, M_FILES],
+                [{ schema: 1, files: [] }, M_FILES],
+                [{ schema: 1, files: { [u]: { ...ok, sha256: 'abc' } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, sha256: 'g'.repeat(64) } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, size: -1 } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, size: 1.5 } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, size: '5' } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: null } }, M_ENTRY],
+                [{ schema: 1, files: { 'x.invalid/a.js': ok } }, M_ENTRY],
+                [{ schema: 1, files: { 'ftp://x.invalid/a.js': ok } }, M_ENTRY],
+                [{ schema: 1, files: { 'https://x.invalid/a.js#frag': ok } }, M_ENTRY],
+                [{ schema: 1, files: { 'https://x.invalid/a b.js': ok } }, M_ENTRY],
+                [{ schema: 1, roots: [], files: {} }, M_ROOTS],
+                [{ schema: 1, roots: { k: 'nope' }, files: {} }, M_ROOTS_URL],
+                ['not-an-object', /清單檔無法讀取或解析\(code ENOENT\)/], //檔案讀取失敗屬操作錯誤(非輸入種類之描述), 維持原訊息
+                [[], M_INPUT],
+                [{ schema: 1, files: { [u]: { ...ok, type: 5 } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, type: '' } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, type: '   ' } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, type: 'text/css\r\nx-evil: 1' } } }, M_ENTRY],
+                [{ schema: 1, files: { [u]: { ...ok, type: 'a'.repeat(201) } } }, M_ENTRY],
+                [{ schema: 1, files: { 'https://[::1/a.js': ok } }, M_ENTRY],
             ]
-            for (let [m, re] of cases) {
-                assert.throws(() => createCdnLocal({ manifest: m }), (err) => err.code === 'E_CDN_MANIFEST' && re.test(err.message) && !/a{20}/.test(err.message), JSON.stringify(m).slice(0, 80))
+            for (let [m, exp] of cases) {
+                let same = typeof exp === 'string' ? (msg) => msg === exp : (msg) => exp.test(msg)
+                assert.throws(() => createCdnLocal({ manifest: m }), (err) => err.code === 'E_CDN_MANIFEST' && same(err.message) && !/a{20}/.test(err.message), JSON.stringify(m).slice(0, 80))
             }
         })
 

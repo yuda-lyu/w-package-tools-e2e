@@ -7,6 +7,7 @@ import assertBaselineMatch from './assertBaselineMatch.mjs'
 import createBaselineCollector, { activeBaselineCollector, insideEnabledCollect, runOutsideCollector, runTaggedCall } from './createBaselineCollector.mjs'
 import writeBaselineIfChanged, { resolveKeepSame } from './writeBaselineIfChanged.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -155,10 +156,10 @@ function runCase(opt) {
     }
     let match = opt.match || (Object.keys(matchOpt).length > 0 ? (b, p, l) => assertBaselineMatch(b, p, l, matchOpt) : assertBaselineMatch)
     if (mode !== 'regen' && mode !== 'compare') {
-        throw new Error(`runBaselineCase: mode 須為 'regen' 或 'compare'，實得「${mode}」`)
+        throw new Error('runBaselineCase: invalid opt.mode: must be one of regen, compare')
     }
-    if (!lang || !name || typeof launch !== 'function' || typeof run !== 'function' || typeof pathOf !== 'function') {
-        throw new Error('runBaselineCase: lang、name、launch、run、pathOf 為必填')
+    if (!lang || !name || !isfun(launch) || !isfun(run) || !isfun(pathOf)) {
+        throw new Error('runBaselineCase: invalid opt: must be an object with non-empty lang and name, and functions launch, run and pathOf')
     }
     //收集模式(比對端)與有變更才改寫(產製端)之組態檢查(開瀏覽器前)
     //collect: 恰為布林才採用; 未給(undefined、null)或非布林(字串 'false'、數字 0 與 1 等)視為未給而依環境變數(K3; 不以 !! 轉型, 否則字串 'false' 為真而啟用收集模式)
@@ -171,15 +172,15 @@ function runCase(opt) {
     //自訂 match 之容差與覆蓋套件看不到: 啟用有變更才改寫時須明給保留上限(maxDiffPixels 或 keepMaxDiff／E2E_BASELINE_KEEP_MAXDIFF; null 與空字串同未給, 與 resolveKeepSame 一致), 免保留後比對仍失敗
     let given = (v) => v !== undefined && v !== null && String(v).trim() !== ''
     if (keep.keepSame && opt.match && !given(opt.maxDiffPixels) && !given(opt.keepMaxDiff) && !given(env.E2E_BASELINE_KEEP_MAXDIFF)) {
-        throw new Error('runBaselineCase: 有變更才改寫配自訂 match 時，須明給與該 match 相同之容差(maxDiffPixels)，或 keepMaxDiff／E2E_BASELINE_KEEP_MAXDIFF')
+        throw new Error('runBaselineCase: invalid opt.keepMaxDiff: must be given as the tolerance of the custom opt.match (or give opt.maxDiffPixels or E2E_BASELINE_KEEP_MAXDIFF)')
     }
-    if (transient !== null && !Array.isArray(transient) && typeof transient !== 'function') {
-        throw new Error('runBaselineCase: transient 須為圖鍵陣列或函數(lang,圖鍵)=>Boolean')
+    if (transient !== null && !Array.isArray(transient) && !isfun(transient)) {
+        throw new Error('runBaselineCase: invalid opt.transient: must be an array of image keys or a function')
     }
-    if (compareBuf !== null && typeof compareBuf !== 'function') {
-        throw new Error('runBaselineCase: compareBuf 須為函數')
+    if (compareBuf !== null && !isfun(compareBuf)) {
+        throw new Error('runBaselineCase: invalid opt.compareBuf: must be a function')
     }
-    let isTransient = (key) => (Array.isArray(transient) ? transient.includes(key) : (typeof transient === 'function' ? !!transient(lang, key) : false))
+    let isTransient = (key) => (Array.isArray(transient) ? transient.includes(key) : (isfun(transient) ? !!transient(lang, key) : false))
     let col = collect ? createBaselineCollector({ caseKey: `${lang}-${name}`, enabled: true, pendingDir, log }) : null
     //defectStages 組態檢查(開瀏覽器前; 組態錯誤不應被當成案例失敗); 空陣列等同未給(無缺陷步可豁免, 不強制併用 stages)
     if (Array.isArray(defectStages) && defectStages.length === 0) {
@@ -187,21 +188,21 @@ function runCase(opt) {
     }
     if (defectStages !== null) {
         if (!Array.isArray(defectStages) || defectStages.some((k) => typeof k !== 'string' || k === '')) {
-            throw new Error('runBaselineCase: defectStages 須為圖鍵字串陣列')
+            throw new Error('runBaselineCase: invalid opt.defectStages: must be an array of non-empty strings')
         }
         if (!Array.isArray(stages)) {
-            throw new Error('runBaselineCase: defectStages 須與 stages 併用(部分已知缺陷須以完整宣告核對前段圖鍵)')
+            throw new Error('runBaselineCase: invalid opt.defectStages: must be used together with opt.stages')
         }
         let bad = defectStages.filter((k) => !stages.includes(k))
         if (bad.length > 0) {
-            throw new Error(`runBaselineCase: ${lang}-${name} defectStages 含不在 stages 內之圖鍵 [${bad.join(', ')}]`)
+            throw new Error('runBaselineCase: invalid opt.defectStages: must be an array of keys listed in opt.stages')
         }
     }
     //告知篩選器標準圖路徑函數, 供其 finalize() 做孤兒檢查(篩選器建立時已給 pathOf 者不覆寫)
-    if (gate && typeof gate.usePathOf === 'function') {
+    if (gate && isfun(gate.usePathOf)) {
         gate.usePathOf(pathOf)
     }
-    let gateNotes = gate && typeof gate.noteKnownDefect === 'function'
+    let gateNotes = gate && isfun(gate.noteKnownDefect)
 
     let ctx = { mode, lang, name, browser: null, browserRef: { current: null }, page: null, shots: [], result: undefined }
     let out = { status: mode, shots: [], written: [], kept: [], skipped: [] }
@@ -333,7 +334,7 @@ function runCase(opt) {
         if (col) {
             col.deferIfMismatch()
         }
-        if (typeof onKnownDefect === 'function') {
+        if (isfun(onKnownDefect)) {
             await onKnownDefect(err)
         }
         throw err
@@ -407,7 +408,7 @@ function runCase(opt) {
         if (col) {
             col.deferIfMismatch()
         }
-        if (typeof onKnownDefect === 'function') {
+        if (isfun(onKnownDefect)) {
             await onKnownDefect(err)
         }
         throw err

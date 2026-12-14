@@ -21,14 +21,14 @@ let argv = process.argv.slice(2)
 let need = (i) => {
     let v = argv[i]
     if (v === undefined || (String(v).startsWith('--') && argv[i - 1] !== '--mocha-args')) {
-        fail(`${argv[i - 1]} 缺少值`)
+        fail(`invalid ${argv[i - 1]}: must be followed by a value`)
     }
     return v
 }
 let list = (s) => sep(s, ',')
 let num = (name, s, re) => {
     if (!re.test(s)) {
-        fail(`${name} 數值不合法，實得「${s}」`)
+        fail(`invalid ${name}: must be ${re === reInt ? 'a positive integer' : 'a non-negative number'}`)
     }
     return Number(s)
 }
@@ -70,7 +70,7 @@ for (let i = 0; i < argv.length; i++) {
             o.durations = JSON.parse(need(++i))
         }
         catch (err) {
-            fail(`--durations 須為 JSON 物件(${err.message})`)
+            fail('invalid --durations: must be a JSON object')
         }
     }
     else if (a === '--exclude') {
@@ -107,7 +107,7 @@ for (let i = 0; i < argv.length; i++) {
         o.treeSampleMs = num(a, need(++i), reInt)
     }
     else {
-        fail(`不明參數「${a}」`)
+        fail('invalid argument: must be one of the options in usage')
     }
 }
 

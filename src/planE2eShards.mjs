@@ -15,13 +15,14 @@ function toPos(v) {
 
 
 //檢查檔名清單: 須為字串陣列且每項皆存在於 files(收嚴: 改名後未同步會使限制靜默失效)
-function checkNames(names, set, key) {
+//what 為訊息中之種類描述(together 之每項為檔名陣列, 其描述為檔名陣列之陣列)
+function checkNames(names, set, key, what = 'an array of file names') {
     if (!Array.isArray(names)) {
-        throw new Error(`planE2eShards: ${key} 須為檔名陣列`)
+        throw new Error(`planE2eShards: invalid opt.${key}: must be ${what}`)
     }
     let lack = names.filter((f) => typeof f !== 'string' || !set.has(f))
     if (lack.length > 0) {
-        throw new Error(`planE2eShards: ${key} 含不存在之檔名: ${lack.map(String).join(', ')}`)
+        throw new Error(`planE2eShards: invalid opt.${key}: must be ${what} listed in opt.files`)
     }
 }
 
@@ -59,7 +60,7 @@ function checkNames(names, set, key) {
 function planE2eShards(opt = {}) {
     let { files, officialOnly, together, durations, instances, availMemGb, memPerInstanceGb } = opt
     if (!Array.isArray(files) || files.length === 0 || files.some((f) => typeof f !== 'string' || f === '')) {
-        throw new Error('planE2eShards: files 須為非空之檔名字串陣列')
+        throw new Error('planE2eShards: invalid opt.files: must be a non-empty array of non-empty strings')
     }
     let list = [...new Set(files)].sort()
     let set = new Set(list)
@@ -67,9 +68,9 @@ function planE2eShards(opt = {}) {
     together = together === undefined || together === null ? [] : together
     checkNames(officialOnly, set, 'officialOnly')
     if (!Array.isArray(together)) {
-        throw new Error('planE2eShards: together 須為檔名陣列之陣列')
+        throw new Error('planE2eShards: invalid opt.together: must be an array of arrays of file names')
     }
-    together.forEach((t) => checkNames(t, set, 'together'))
+    together.forEach((t) => checkNames(t, set, 'together', 'an array of arrays of file names'))
 
     //非預期值改用預設(K3)
     let requested = iseint(instances, { use: 'count', min: 1 }) ? Number(instances) : 5

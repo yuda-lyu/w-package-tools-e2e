@@ -134,7 +134,7 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
     it('[R03] acceptPendingShots: 未指定標籤即拋錯; 任一標籤不合格(無證據／另因錯誤失敗／非收集無路徑)即全部不採用', async function() {
         let before = snap()
         for (let labels of [undefined, [], [''], 'chg']) {
-            await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels }), /labels 須為非空/)
+            await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels }), { message: 'acceptPendingShots: invalid opt.labels: must be a non-empty array of non-empty strings' })
         }
         await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['chg', 'nope'] }), /nope: .+內無此標籤之證據/)
         await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['chg', 'bad'] }), /bad: 所屬案例 flow-eng-E2E-002 另因錯誤失敗/)
@@ -203,7 +203,8 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
         assert.strict.equal(r4.status, 2)
         let r5 = spawnSync(process.execPath, [tool, '--pending', fdPending, '--since', 'not-a-time'], { encoding: 'utf8', windowsHide: true })
         assert.strict.equal(r5.status, 2)
-        assert.match(r5.stderr, /since 無法解析為時間/)
+        assert.ok(r5.stderr.startsWith('reviewPendingShots: invalid opt.since: must be a Date, a number of milliseconds or a date string\nusage: '), r5.stderr) //V19 固定詞彙, 其後接用法列
+        assert.ok(!r5.stderr.includes('not-a-time'), '不回顯輸入值')
     })
 
     it('[R08] 多個標籤指向同一標準圖即全部不採用(外審 F15)', async function() {
@@ -345,7 +346,7 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
         assert.ok(!rs.some((r) => r.label === 'chg'))
         assert.strict.deepStrictEqual(await reviewPendingShots({ pendingDir: fdPending, since: new Date(tLegacy + 60000) }), [])
         assert.strict.equal((await reviewPendingShots({ pendingDir: fdPending, since: '2000-01-01T00:00:00Z' })).length, 6)
-        await assert.rejects(reviewPendingShots({ pendingDir: fdPending, since: 'x' }), /since 無法解析/)
+        await assert.rejects(reviewPendingShots({ pendingDir: fdPending, since: 'x' }), { message: 'reviewPendingShots: invalid opt.since: must be a Date, a number of milliseconds or a date string' })
         let before = snap()
         await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['chg'], since: tLegacy }), /chg: .+內無此標籤之證據\(since 之後\)/)
         assert.strict.deepStrictEqual(snap(), before)

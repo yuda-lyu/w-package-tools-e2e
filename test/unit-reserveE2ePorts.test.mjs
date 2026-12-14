@@ -512,9 +512,9 @@ describe('reserveE2ePorts', function() {
 
         it('[PR32] E2E_PORT_OFFSET 不合法: 同 resolveE2ePort 拋錯, 不靜默沿用', function() {
             for (let bad of ['abc', '-1', '1.5']) {
-                assert.throws(() => reserve(mk([], { env: { E2E_PORT_OFFSET: bad } }), [8080]), /E2E_PORT_OFFSET 須為非負整數/, bad)
+                assert.throws(() => reserve(mk([], { env: { E2E_PORT_OFFSET: bad } }), [8080]), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be a non-negative integer' }, bad)
             }
-            assert.throws(() => reserve(mk([], { env: { E2E_PORT_OFFSET: '70000' } }), [8080]), /超過 65535/)
+            assert.throws(() => reserve(mk([], { env: { E2E_PORT_OFFSET: '70000' } }), [8080]), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be an offset that keeps the port at most 65535' })
         })
 
         it('[PR33] 空白或空字串之位移視為未設', function() {
@@ -632,7 +632,7 @@ describe('reserveE2ePorts', function() {
             assert.strict.equal(assertE2eBasePort('f', { env: {} }), undefined)
             assert.strict.equal(assertE2eBasePort('f', { env: { E2E_PORT_OFFSET: '0' } }), undefined)
             assert.throws(() => assertE2eBasePort('e2e-apitest', { env: { E2E_PORT_OFFSET: '100' } }), /e2e-apitest.*只能在基準埠跑.*100/)
-            assert.throws(() => assertE2eBasePort('', { env: { E2E_PORT_OFFSET: 'x' } }), /須為非負整數/)
+            assert.throws(() => assertE2eBasePort('', { env: { E2E_PORT_OFFSET: 'x' } }), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be a non-negative integer' })
         })
 
     })
@@ -704,10 +704,10 @@ describe('reserveE2ePorts', function() {
 
         it('[PR60] basePorts 非陣列或含不合法之埠: 拋錯', function() {
             for (let bad of [null, undefined, 8080, '8080', {}]) {
-                assert.throws(() => reserveE2ePorts(bad, { env: {} }), /basePorts 須為基準埠陣列/, String(bad))
+                assert.throws(() => reserveE2ePorts(bad, { env: {} }), { message: 'reserveE2ePorts: invalid basePorts: must be an array' }, String(bad))
             }
             for (let bad of [[0], [-1], [65536], [80.5], ['abc'], [null], [NaN]]) {
-                assert.throws(() => reserveE2ePorts(bad, { env: {} }), /不合法之埠/, String(bad))
+                assert.throws(() => reserveE2ePorts(bad, { env: {} }), { message: 'reserveE2ePorts: invalid basePorts: must be an array of integers from 1 to 65535' }, String(bad))
             }
         })
 
@@ -725,7 +725,7 @@ describe('reserveE2ePorts', function() {
             }
             assert.strict.deepEqual(regFiles(fx), [])
             //opt 非物件時退回預設登錄目錄: 只驗不拋錯之前提(於輸入檢查階段)
-            assert.throws(() => reserveE2ePorts(null, null), /basePorts/)
+            assert.throws(() => reserveE2ePorts(null, null), { message: 'reserveE2ePorts: invalid basePorts: must be an array' })
         })
 
     })

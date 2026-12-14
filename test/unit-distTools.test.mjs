@@ -19,6 +19,15 @@ let write = (fp, s, mtimeSec = null) => {
 }
 let sha = (fp) => crypto.createHash('sha256').update(fs.readFileSync(fp)).digest('hex')
 
+//V19 訊息(固定詞彙, 不回顯路徑): createDistGuard 之路徑守門
+let M_DG_DIST_ROOT = 'createDistGuard: invalid opt.distDir: must be a directory that is not a drive root'
+let M_DG_DIST_ANCESTOR = 'createDistGuard: invalid opt.distDir: must be a directory that is neither opt.projRoot nor its ancestor'
+let M_DG_DIST_INSIDE = 'createDistGuard: invalid opt.distDir: must be a directory inside opt.projRoot'
+let M_DG_SNAP_INSIDE = 'createDistGuard: invalid opt.snapDir: must be a directory inside opt.projRoot and not opt.projRoot itself'
+let M_DG_SNAP_KIN = 'createDistGuard: invalid opt.snapDir: must be a directory that is not the same as, nor an ancestor or descendant of, opt.distDir'
+let M_DG_BUILD_KIN = 'createDistGuard: invalid buildDir: must be a directory that is not the same as, nor an ancestor or descendant of, opt.distDir'
+let M_DG_BUILD_EXISTS = 'createDistGuard: invalid buildDir: must be an existing directory'
+
 //以相對路徑列出目錄樹之 { 檔: sha256 } 與目錄清單(不跟進連結)
 let snap = (dir) => {
     if (!fs.existsSync(dir)) {
@@ -303,7 +312,7 @@ describe('createDistGuard(排程第 604 項④)', function() {
         assert.strict.equal(fs.readFileSync(path.join(fdDist, 'js', 'app.1111.js'), 'utf8'), 'app-NEW')
         g.restore()
         assert.strict.deepStrictEqual(snap(fdDist), before)
-        assert.throws(() => createDistGuard({ projRoot: proj, log: null }).useBuild(fdBuild, { mode: 'merge' }), /mode 須為/)
+        assert.throws(() => createDistGuard({ projRoot: proj, log: null }).useBuild(fdBuild, { mode: 'merge' }), { message: 'createDistGuard: invalid opt.mode: must be one of replace, overlay' })
     })
 
     it('[DG-06] 備份時 dist 不存在: 建置產生之 dist 於還原時移除; status 列出多餘', function() {
@@ -356,17 +365,17 @@ describe('createDistGuard(排程第 604 項④)', function() {
     })
 
     it('[DG-09] 路徑守門: distDir 為磁碟根、projRoot 或其祖先, snapDir 與 distDir 相同或互為祖孫, 空字串, 皆於建立時拋錯(未動任何檔)', function() {
-        assert.throws(() => createDistGuard({ projRoot: proj, distDir: path.parse(proj).root }), /磁碟根/)
-        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '.' }), /projRoot 或其祖先/)
-        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '..' }), /projRoot 或其祖先/)
-        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: 'dist' }), /互為祖孫/)
-        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: 'dist/bak' }), /互為祖孫/)
-        assert.throws(() => createDistGuard({ projRoot: proj, distDir: 'tmp/x/dist', snapDir: 'tmp' }), /互為祖孫/)
-        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '' }), /distDir 須為非空字串/)
+        assert.throws(() => createDistGuard({ projRoot: proj, distDir: path.parse(proj).root }), { message: M_DG_DIST_ROOT })
+        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '.' }), { message: M_DG_DIST_ANCESTOR })
+        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '..' }), { message: M_DG_DIST_ANCESTOR })
+        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: 'dist' }), { message: M_DG_SNAP_KIN })
+        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: 'dist/bak' }), { message: M_DG_SNAP_KIN })
+        assert.throws(() => createDistGuard({ projRoot: proj, distDir: 'tmp/x/dist', snapDir: 'tmp' }), { message: M_DG_SNAP_KIN })
+        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '' }), { message: 'createDistGuard: invalid opt.distDir: must be a non-empty string' })
         //兩者皆為遞迴刪除之對象: 須在 projRoot 之內且不得為 projRoot
-        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '../other' }), /distDir 須在 projRoot 之內/)
-        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: '../bak' }), /snapDir 須在 projRoot 之內/)
-        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: '.' }), /snapDir 須在 projRoot 之內/)
+        assert.throws(() => createDistGuard({ projRoot: proj, distDir: '../other' }), { message: M_DG_DIST_INSIDE })
+        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: '../bak' }), { message: M_DG_SNAP_INSIDE })
+        assert.throws(() => createDistGuard({ projRoot: proj, snapDir: '.' }), { message: M_DG_SNAP_INSIDE })
         assert.strict.deepStrictEqual(fs.readdirSync(proj), [])
     })
 
@@ -442,11 +451,11 @@ describe('createDistGuard(排程第 604 項④)', function() {
 //每列 [輸入, 預期], 預期為 'ok'(useBuild 為 'ok:<檔數>')或固定訊息全文
 describe('createDistGuard 之路徑內判定(排程第 737 項)', function() {
 
-    let E_ANC = 'createDistGuard: distDir 不得為 projRoot 或其祖先'
-    let E_DIN = 'createDistGuard: distDir 須在 projRoot 之內'
-    let E_SIN = 'createDistGuard: snapDir 須在 projRoot 之內(且不得為 projRoot)'
-    let E_NEST = 'createDistGuard: snapDir 與 distDir 不得相同或互為祖孫'
-    let E_BNEST = 'createDistGuard: buildDir 與 distDir 不得相同或互為祖孫'
+    let E_ANC = M_DG_DIST_ANCESTOR
+    let E_DIN = M_DG_DIST_INSIDE
+    let E_SIN = M_DG_SNAP_INSIDE
+    let E_NEST = M_DG_SNAP_KIN
+    let E_BNEST = M_DG_BUILD_KIN
     let isWin = process.platform === 'win32'
 
     let base = path.join(fdTmp, 'pi', 'base')
@@ -733,7 +742,7 @@ describe('createDistGuard 之掛載點型目錄連結', function() {
             mk(extBuild, bld)
             let g = createDistGuard({ projRoot: proj, log: null })
             g.start()
-            assert.strict.deepStrictEqual([kind, msg(() => g.useBuild(bld)), fs.readdirSync(fdDist)], [kind, 'createDistGuard: buildDir 不存在或不是目錄', ['a.js']])
+            assert.strict.deepStrictEqual([kind, msg(() => g.useBuild(bld)), fs.readdirSync(fdDist)], [kind, M_DG_BUILD_EXISTS, ['a.js']])
             g.restore()
             fs.rmdirSync(bld)
         }

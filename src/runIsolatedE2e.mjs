@@ -66,8 +66,11 @@ async function runIsolatedE2e(opt = {}) {
         platform = process.platform,
         log = console.log,
     } = opt
-    if (!projRoot || !testDir) {
-        throw new Error('runIsolatedE2e: projRoot 與 testDir 為必填')
+    if (!projRoot) {
+        throw new Error('runIsolatedE2e: invalid opt.projRoot: must be a non-empty string')
+    }
+    if (!testDir) {
+        throw new Error('runIsolatedE2e: invalid opt.testDir: must be a non-empty string')
     }
     let isWin = platform === 'win32'
     let rel = path.relative(projRoot, testDir)
@@ -78,7 +81,7 @@ async function runIsolatedE2e(opt = {}) {
         items = targets.map((t) => (typeof t === 'string' ? { file: t, grep: '' } : { file: t.file, grep: t.grep || '' }))
         let lack = items.filter((t) => !t.file || !fs.existsSync(path.join(testDir, t.file))).map((t) => t.file)
         if (lack.length > 0) {
-            throw new Error(`runIsolatedE2e: targets 之檔案不存在: ${lack.join(', ')}`)
+            throw new Error('runIsolatedE2e: invalid opt.targets: must be an array of existing test files')
         }
     }
     else {
@@ -89,7 +92,7 @@ async function runIsolatedE2e(opt = {}) {
     let bin = path.resolve(projRoot, mochaBin || path.join('node_modules', 'mocha', 'bin', 'mocha.js'))
     let useNode = fs.existsSync(bin)
     if (mochaBin && !useNode) {
-        throw new Error(`runIsolatedE2e: mochaBin 不存在: ${bin}`)
+        throw new Error('runIsolatedE2e: invalid opt.mochaBin: must be an existing file')
     }
 
     //Windows 下之 npx 退路經 cmd.exe 重新解析參數: 含空白或 " & | < > ^ % 者會被拆開、吃掉、展開或轉向, 執行前即拋錯(一個都不跑)
@@ -98,7 +101,7 @@ async function runIsolatedE2e(opt = {}) {
             .flatMap(({ file, grep }) => [path.join(rel, file), ...mochaArgs, ...(grep ? [grep] : [])])
             .filter((a, i, arr) => /[\s"&|<>^%]/.test(a) && arr.indexOf(a) === i)
         if (bad.length > 0) {
-            throw new Error(`runIsolatedE2e: 無本地 mocha, 經 npx(cmd.exe)執行時下列參數含空白或 " & | < > ^ % 會被改寫: ${bad.join(', ')}; 請將 mocha 裝為 devDependency 或以 mochaBin 指定`)
+            throw new Error('runIsolatedE2e: invalid opt: must have test file names, grep values and opt.mochaArgs free of whitespace and " & | < > ^ % when mocha runs through npx on Windows (install mocha locally or set opt.mochaBin)')
         }
     }
 

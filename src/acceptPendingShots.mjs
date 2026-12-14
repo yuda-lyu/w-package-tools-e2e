@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { PNG } from 'pngjs'
 import reviewPendingShots from './reviewPendingShots.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -36,7 +37,7 @@ import reviewPendingShots from './reviewPendingShots.mjs'
 async function acceptPendingShots(opt = {}) {
     let { labels, pendingDir = './testPending', root = process.cwd(), pathOf = null, legacy = false, dryRun = false, since = null, log = console.log } = opt
     if (!Array.isArray(labels) || labels.length === 0 || labels.some((s) => typeof s !== 'string' || s === '')) {
-        throw new Error('acceptPendingShots: labels 須為非空之標籤字串陣列(未指定不採用任何截圖)')
+        throw new Error('acceptPendingShots: invalid opt.labels: must be a non-empty array of non-empty strings')
     }
     let rs = await reviewPendingShots({ pendingDir, labels, since })
     let byLabel = new Map(rs.map((r) => [r.label, r]))
@@ -63,7 +64,7 @@ async function acceptPendingShots(opt = {}) {
         }
         //相對路徑之根: 明給 root 者以之, 否則以比對當時之工作目錄(案例清單之 cwd), 皆無則 process.cwd()
         let base = opt.root !== undefined ? root : (r.cwd || process.cwd())
-        let raw = r.baselinePath || (typeof pathOf === 'function' ? pathOf(label) : null)
+        let raw = r.baselinePath || (isfun(pathOf) ? pathOf(label) : null)
         if (!raw) {
             problems.push(`${label}: 無案例清單可取標準圖路徑(非收集模式之證據)，請給 pathOf`)
             continue
@@ -126,7 +127,7 @@ async function acceptPendingShots(opt = {}) {
     for (let p of plan) {
         fs.mkdirSync(path.dirname(p.to), { recursive: true })
         fs.copyFileSync(p.from, p.to)
-        if (typeof log === 'function') {
+        if (isfun(log)) {
             log(`[accept] ${p.label} (${p.cls}) → ${p.to}`)
         }
     }

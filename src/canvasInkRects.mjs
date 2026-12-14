@@ -1,4 +1,5 @@
 import isenum from 'wsemi/src/isenum.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -39,20 +40,20 @@ async function canvasInkRects(page, rects, opt = {}) {
     let toRect = (r) => ({ x: Number(r.x), y: Number(r.y), width: Number(r.width), height: Number(r.height) })
     let list = Array.isArray(rects) ? Array.from(rects) : null //Array.from 使稀疏陣列之空洞成為 undefined, 由 isRect 攔下
     if (list === null || !list.every(isRect)) {
-        throw new Error('canvasInkRects: rects 須為 {x,y,width,height} 之數值矩形陣列')
+        throw new Error('canvasInkRects: invalid rects: must be an array of rectangles with numeric x, y, width and height')
     }
     if (!isenum(alpha, { min: 0, max: 255 })) {
-        throw new Error('canvasInkRects: alpha 須為 0～255 之數字')
+        throw new Error('canvasInkRects: invalid opt.alpha: must be a number from 0 to 255')
     }
     if (bg !== null && !(Array.isArray(bg) && bg.length === 3 && Array.from(bg).every((v) => isenum(v)))) {
-        throw new Error('canvasInkRects: bg 須為 [r,g,b] 或 null')
+        throw new Error('canvasInkRects: invalid opt.bg: must be null or an array of 3 numbers')
     }
     rects = list.map(toRect)
     alpha = Number(alpha)
     bg = bg === null ? null : Array.from(bg).map(Number)
     let handle = null
     if (canvas) {
-        let loc = typeof canvas === 'string' ? page.locator(canvas).first() : (typeof canvas.first === 'function' ? canvas.first() : canvas)
+        let loc = typeof canvas === 'string' ? page.locator(canvas).first() : (isfun(canvas.first) ? canvas.first() : canvas)
         if (await loc.count() === 0) {
             throw new Error('canvasInkRects: 找不到指定之 canvas') //不交 elementHandle 等待逾時
         }

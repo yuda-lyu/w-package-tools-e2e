@@ -48,7 +48,7 @@ function killPortListeners(port, opt = {}) {
         exclude = [process.pid]
     }
     if (!Array.isArray(exclude) || Array.from(exclude).some((p) => !iseint(p, { use: 'int32', min: 0 }))) {
-        throw new Error('killPortListeners: opt.exclude 須為 PID(整數)之陣列')
+        throw new Error('killPortListeners: invalid opt.exclude: must be an array of integer PIDs')
     }
     let ex = Array.from(exclude).map((p) => String(Number(p)))
     let pids = listenerPids(port, { exec, platform, timeout: to, useBoth: true })

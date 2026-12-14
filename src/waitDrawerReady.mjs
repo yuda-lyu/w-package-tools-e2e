@@ -1,4 +1,5 @@
 import isenum from 'wsemi/src/isenum.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -160,7 +161,7 @@ function parseOpt(opt) {
             debug = v === true //非布林視為false
         }
         else if (k === 'funLog') {
-            funLog = typeof v === 'function' ? v : null
+            funLog = isfun(v) ? v : null
         }
         else if (k === 'timeout') {
             if (isenum(v, { gt: 0, max: TIMEOUT_MAX })) {

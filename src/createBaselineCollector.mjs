@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { AsyncLocalStorage } from 'async_hooks'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //目前作用中之案例範圍(以非同步脈絡界定; 同一行程內並行之案例互不混入)
@@ -261,7 +262,7 @@ function createBaselineCollector(opt = {}) {
                 side.push(`案例清單寫入失敗: ${e.message}`)
             }
             try {
-                if (typeof log === 'function') {
+                if (isfun(log)) {
                     log(`[baseline-collect] ${head} (案例另因錯誤失敗, 以該錯誤為準)`)
                 }
             }

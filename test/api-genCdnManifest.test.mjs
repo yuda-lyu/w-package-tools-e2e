@@ -140,20 +140,21 @@ describe('api-genCdnManifest', function() {
     it('[GC04] 參數錯誤離開碼 2(不連網、不寫檔): 缺 --out、缺根、--roots 與 --url 並用、未知參數、缺值、--concurrency 超出範圍', async function() {
         let dir = dirOf()
         let out = path.join(dir, 'x.json')
+        //V19: 固定詞彙(`invalid <名稱>: must be <種類描述>`), 不回顯輸入值; 首行為訊息
         let cases = [
-            [['--url', 'http://127.0.0.1:9/a.js'], /--out/],
-            [['--out', out], /--roots/],
-            [['--out', out, '--roots', 'r.json', '--url', 'http://127.0.0.1:9/a.js'], /擇一/],
-            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--nope'], /未知/],
-            [['--out', out, '--url'], /缺值/],
-            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', '0'], /concurrency/],
-            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', 'x'], /concurrency/],
-            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', '17'], /concurrency/],
+            [['--url', 'http://127.0.0.1:9/a.js'], 'genCdnManifest: invalid --out: must be a manifest json path'],
+            [['--out', out], 'genCdnManifest: invalid --roots: must be given unless at least one --url is given'],
+            [['--out', out, '--roots', 'r.json', '--url', 'http://127.0.0.1:9/a.js'], 'genCdnManifest: invalid --url: must be omitted when --roots is given'],
+            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--nope'], 'genCdnManifest: invalid argument: must be one of --roots, --out, --note, --concurrency, --url, --check'],
+            [['--out', out, '--url'], 'genCdnManifest: invalid --url: must be followed by a value'],
+            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', '0'], 'genCdnManifest: invalid --concurrency: must be an integer from 1 to 16'],
+            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', 'x'], 'genCdnManifest: invalid --concurrency: must be an integer from 1 to 16'],
+            [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', '17'], 'genCdnManifest: invalid --concurrency: must be an integer from 1 to 16'],
         ]
-        for (let [args, re] of cases) {
+        for (let [args, msg] of cases) {
             let r = await run(args)
             assert.strictEqual(r.status, 2, args.join(' ') + ' → ' + r.stdout + r.stderr)
-            assert.ok(re.test(r.stderr), r.stderr)
+            assert.strictEqual(r.stderr.split(/\r?\n/)[0], msg, r.stderr)
         }
         assert.ok(!fs.existsSync(out))
     })

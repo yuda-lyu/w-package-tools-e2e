@@ -79,8 +79,9 @@ describe('planE2eShards', function() {
         })
 
         it('officialOnly 含不存在之檔名即拋錯(改名未同步不得靜默跑到位移埠)', function() {
-            assert.throws(() => planE2eShards({ files, officialOnly: ['e2e-x.test.mjs'] }), /officialOnly 含不存在之檔名: e2e-x\.test\.mjs/)
-            assert.throws(() => planE2eShards({ files, officialOnly: 'e2e-a.test.mjs' }), /officialOnly 須為檔名陣列/)
+            //V19: 固定詞彙, 不回顯檔名
+            assert.throws(() => planE2eShards({ files, officialOnly: ['e2e-x.test.mjs'] }), { message: 'planE2eShards: invalid opt.officialOnly: must be an array of file names listed in opt.files' })
+            assert.throws(() => planE2eShards({ files, officialOnly: 'e2e-a.test.mjs' }), { message: 'planE2eShards: invalid opt.officialOnly: must be an array of file names' })
         })
 
     })
@@ -101,9 +102,9 @@ describe('planE2eShards', function() {
         })
 
         it('together 含不存在之檔名或型別錯誤即拋錯', function() {
-            assert.throws(() => planE2eShards({ files, together: [['e2e-a.test.mjs', 'e2e-x.test.mjs']] }), /together 含不存在之檔名/)
-            assert.throws(() => planE2eShards({ files, together: 'x' }), /together 須為檔名陣列之陣列/)
-            assert.throws(() => planE2eShards({ files, together: ['e2e-a.test.mjs'] }), /together 須為檔名陣列/)
+            assert.throws(() => planE2eShards({ files, together: [['e2e-a.test.mjs', 'e2e-x.test.mjs']] }), { message: 'planE2eShards: invalid opt.together: must be an array of arrays of file names listed in opt.files' })
+            assert.throws(() => planE2eShards({ files, together: 'x' }), { message: 'planE2eShards: invalid opt.together: must be an array of arrays of file names' })
+            assert.throws(() => planE2eShards({ files, together: ['e2e-a.test.mjs'] }), { message: 'planE2eShards: invalid opt.together: must be an array of arrays of file names' })
         })
 
     })
@@ -163,9 +164,9 @@ describe('planE2eShards', function() {
         })
 
         it('files 空或型別錯誤即拋錯', function() {
-            assert.throws(() => planE2eShards({ files: [] }), /files 須為非空/)
-            assert.throws(() => planE2eShards({}), /files 須為非空/)
-            assert.throws(() => planE2eShards({ files: [1] }), /files 須為非空/)
+            assert.throws(() => planE2eShards({ files: [] }), { message: 'planE2eShards: invalid opt.files: must be a non-empty array of non-empty strings' })
+            assert.throws(() => planE2eShards({}), { message: 'planE2eShards: invalid opt.files: must be a non-empty array of non-empty strings' })
+            assert.throws(() => planE2eShards({ files: [1] }), { message: 'planE2eShards: invalid opt.files: must be a non-empty array of non-empty strings' })
         })
 
     })

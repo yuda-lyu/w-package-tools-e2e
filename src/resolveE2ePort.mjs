@@ -45,7 +45,7 @@ function resolveE2ePort(basePort, opt) {
     let name = typeof offsetEnv === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(offsetEnv) ? offsetEnv : 'offsetEnv'
     let s = String(raw).trim()
     if (!/^\d+$/.test(s)) {
-        throw new Error(`${name} 須為非負整數`)
+        throw new Error(`resolveE2ePort: invalid ${name}: must be a non-negative integer`)
     }
     let offset = Number(s)
     if (offset === 0) {
@@ -54,11 +54,11 @@ function resolveE2ePort(basePort, opt) {
 
     //基準埠須為 1 至 65535 之整數(或其十進位數字字串, 去頭尾空白後轉換一次, K4); 陣列、布林、十六進位字串、BigInt 等非預期之值無效
     if (!iseint(basePort, { use: 'port' })) {
-        throw new Error('resolveE2ePort: 基準埠須為 1～65535 之整數')
+        throw new Error('resolveE2ePort: invalid basePort: must be an integer from 1 to 65535')
     }
     let port = Number(basePort) + offset
     if (!iseint(port, { use: 'port' })) {
-        throw new Error(`resolveE2ePort: 基準埠加 ${name} 後超過 65535`)
+        throw new Error(`resolveE2ePort: invalid ${name}: must be an offset that keeps the port at most 65535`)
     }
     return port
 }

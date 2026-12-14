@@ -149,9 +149,9 @@ describe('inkRect: 緊貼墨跡之矩形外擴 INK_PAD', function() {
         assert.deepStrictEqual(inkRect({ x: 10, y: 20, width: 30, height: 12 }), { x: 6, y: 16, width: 38, height: 20 })
         assert.deepStrictEqual(inkRect({ x: 10, y: 20, width: 30, height: 12 }, 0), { x: 10, y: 20, width: 30, height: 12 })
         assert.deepStrictEqual(inkRect({ x: 10.5, y: 0, width: 1, height: 1 }, 2), { x: 8.5, y: -2, width: 5, height: 5 })
-        assert.throws(() => inkRect(null), /inkRect: rect 須為/)
-        assert.throws(() => inkRect({ x: 1, y: 2, width: 3 }), /inkRect: rect 須為/)
-        assert.throws(() => inkRect({ x: 1, y: 2, width: 3, height: 4 }, -1), /inkRect: pad 須為非負數/)
+        assert.throws(() => inkRect(null), { message: 'inkRect: invalid rect: must be a rectangle with numeric x, y, width and height' })
+        assert.throws(() => inkRect({ x: 1, y: 2, width: 3 }), { message: 'inkRect: invalid rect: must be a rectangle with numeric x, y, width and height' })
+        assert.throws(() => inkRect({ x: 1, y: 2, width: 3, height: 4 }, -1), { message: 'inkRect: invalid pad: must be a non-negative number' })
     })
 
     it('neighbors: 框線中心不越過與鄰項間隙之正中(框線中心在目標邊外 BOX_PAD 6 - BOX_STROKE/2 2.5 = 3.5); 不相鄰者不影響', function() {

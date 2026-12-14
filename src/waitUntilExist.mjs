@@ -1,4 +1,5 @@
 import delay from 'wsemi/src/delay.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -28,7 +29,7 @@ import delay from 'wsemi/src/delay.mjs'
 async function waitUntilExist(page, label, fn, opt = {}) {
     let { timeout = 10000, arg = null, polling = 100 } = opt
     let fail = () => new Error(`waitUntilExist 超過 ${timeout}ms 仍找不到「${label}」 — 此為真實異常 (production race / 元件未渲染)`)
-    if (typeof fn === 'function' && fn.constructor && fn.constructor.name === 'AsyncFunction') {
+    if (isfun(fn) && fn.constructor && fn.constructor.name === 'AsyncFunction') {
         let deadline = Date.now() + timeout
         while (Date.now() < deadline) {
             //evaluate會await fn回傳之Promise; 導頁中之評估失敗視為未就緒, 繼續輪詢

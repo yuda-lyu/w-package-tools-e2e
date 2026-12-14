@@ -1,3 +1,5 @@
+import isfun from 'wsemi/src/isfun.mjs'
+
 /**
  * 為單一案例開新的瀏覽器context與頁面，並掛上對話框(alert/confirm/prompt)處理器
  *
@@ -31,7 +33,7 @@ async function openCasePage(browser, opt = {}) {
             await dialog.dismiss()
         })
     }
-    else if (typeof onDialog === 'function') {
+    else if (isfun(onDialog)) {
         page.on('dialog', onDialog)
     }
     return page

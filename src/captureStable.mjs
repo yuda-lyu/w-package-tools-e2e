@@ -2,6 +2,7 @@ import sharp from 'sharp'
 import maskRegions from './maskRegions.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import waitStyleSheets from './waitStyleSheets.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //去掉 SVG 之 SMIL 動畫元素(自閉合與成對兩種寫法), 留下初始靜態影格
@@ -112,7 +113,7 @@ async function captureStable(page, opt = {}) {
     //等樣式表載入: 未載入之素頁本身穩定, 連拍相同即被回傳(排程第 529 項); 字型宣告於樣式表內, 故先於 fonts.ready
     if (waitStyles !== false) {
         //非預期之輸入視為未給(依輸入參數檢測規格 K3)
-        let fnStyles = typeof waitStylesFn === 'function' ? waitStylesFn : waitStyleSheets
+        let fnStyles = isfun(waitStylesFn) ? waitStylesFn : waitStyleSheets
         let st = await fnStyles(page, { timeout: styleTimeoutMs })
         let pending = (st && Array.isArray(st.pending)) ? st.pending : []
         let failed = (st && Array.isArray(st.failed)) ? st.failed : []

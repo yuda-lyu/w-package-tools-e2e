@@ -127,14 +127,14 @@ describe('有變更才改寫(keepSame)', function() {
 
         it('[K04] KEEP_MAXDIFF 格式錯誤即拋錯(啟用時); 選項值優先於環境變數', async function() {
             for (let bad of ['abc', '-1', '1.5', '1e2']) {
-                assert.throws(() => resolveKeepSame({ env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: bad } }), /E2E_BASELINE_KEEP_MAXDIFF 須為非負整數/)
+                assert.throws(() => resolveKeepSame({ env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: bad } }), { message: 'invalid E2E_BASELINE_KEEP_MAXDIFF: must be a non-negative integer' })
             }
             assert.strict.deepStrictEqual(resolveKeepSame({ env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: ' 7 ' } }), { keepSame: true, keepMaxDiff: 7 })
             assert.strict.deepStrictEqual(resolveKeepSame({ env: { E2E_BASELINE_KEEP_SAME: '1' }, maxDiffPixels: 30 }), { keepSame: true, keepMaxDiff: 30 })
             assert.strict.deepStrictEqual(resolveKeepSame({ keepSame: false, env: { E2E_BASELINE_KEEP_SAME: '1' } }), { keepSame: false, keepMaxDiff: null })
             assert.strict.deepStrictEqual(resolveKeepSame({ keepSame: true, keepMaxDiff: 3, env: {} }), { keepSame: true, keepMaxDiff: 3 })
             assert.strict.deepStrictEqual(resolveKeepSame({ env: { E2E_BASELINE_KEEP_SAME: 'true' } }), { keepSame: false, keepMaxDiff: null })
-            assert.throws(() => resolveKeepSame({ keepSame: true, keepMaxDiff: -1 }), /keepMaxDiff 須為非負整數/)
+            assert.throws(() => resolveKeepSame({ keepSame: true, keepMaxDiff: -1 }), { message: 'invalid opt.keepMaxDiff: must be a non-negative integer' })
         })
 
         it('[K05] 啟用時: 標準圖不存在→寫(missing); 尺寸不同→寫(sizeChanged); 暫時狀態圖既有者不改寫(transient, 即使有變), 不存在者照寫', async function() {
@@ -160,7 +160,7 @@ describe('有變更才改寫(keepSame)', function() {
             let r = await writeBaselineIfChanged(cap, fp, { env, outPath: fpOut })
             assert.strict.deepStrictEqual([r.written, fs.existsSync(fpOut), mtimeOf(fp)], [true, true, OLD.getTime()])
             assert.ok(fs.readFileSync(fpOut).equals(cap))
-            await assert.rejects(writeBaselineIfChanged(cap, fp, { env, toCompare: async () => 'x' }), /toCompare 須回傳/)
+            await assert.rejects(writeBaselineIfChanged(cap, fp, { env, toCompare: async () => 'x' }), { message: 'writeBaselineIfChanged: invalid opt.toCompare: must be a function returning a Buffer of a PNG' })
         })
 
     })
@@ -265,9 +265,9 @@ describe('有變更才改寫(keepSame)', function() {
                 launched++
                 return fakeBrowser()
             }
-            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: 'x' } })), /E2E_BASELINE_KEEP_MAXDIFF/)
-            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, transient: 'E2E-001-1-a' })), /transient 須為/)
-            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, compareBuf: 'x' })), /compareBuf 須為函數/)
+            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: 'x' } })), { message: 'invalid E2E_BASELINE_KEEP_MAXDIFF: must be a non-negative integer' })
+            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, transient: 'E2E-001-1-a' })), { message: 'runBaselineCase: invalid opt.transient: must be an array of image keys or a function' })
+            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, compareBuf: 'x' })), { message: 'runBaselineCase: invalid opt.compareBuf: must be a function' })
             assert.strict.equal(launched, 0)
             let r = await runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { mode: 'compare', launch, env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: 'x' }, match: () => {} }))
             assert.strict.equal(r.status, 'compare')
@@ -314,7 +314,8 @@ describe('有變更才改寫(keepSame)', function() {
                 return fakeBrowser()
             }
             let match = () => {}
-            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, env: { E2E_BASELINE_KEEP_SAME: '1' } })), /自訂 match 時，須明給/)
+            let M_NEED_TOL = { message: 'runBaselineCase: invalid opt.keepMaxDiff: must be given as the tolerance of the custom opt.match (or give opt.maxDiffPixels or E2E_BASELINE_KEEP_MAXDIFF)' }
+            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, env: { E2E_BASELINE_KEEP_SAME: '1' } })), M_NEED_TOL)
             assert.strict.equal(launched, 0)
             let r1 = await runBaselineCase(caseOpt([], { 'E2E-001-1-a': png(300, 200, 1) }, { launch, match, maxDiffPixels: 0, env: { E2E_BASELINE_KEEP_SAME: '1' } }))
             assert.strict.deepStrictEqual(r1.written, ['E2E-001-1-a'])
@@ -325,9 +326,9 @@ describe('有變更才改寫(keepSame)', function() {
             await runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, env: {} }))
             //null 與空字串同未給(複審 G6)
             let before = launched
-            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, keepMaxDiff: null, env: { E2E_BASELINE_KEEP_SAME: '1' } })), /自訂 match 時，須明給/)
-            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: '' } })), /自訂 match 時，須明給/)
-            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: null } })), /自訂 match 時，須明給/)
+            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, keepMaxDiff: null, env: { E2E_BASELINE_KEEP_SAME: '1' } })), M_NEED_TOL)
+            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: '' } })), M_NEED_TOL)
+            await assert.rejects(runBaselineCase(caseOpt([], { 'E2E-001-1-a': BASE }, { launch, match, env: { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: null } })), M_NEED_TOL)
             assert.strict.equal(launched, before)
         })
 

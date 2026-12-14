@@ -135,8 +135,8 @@ describe('runShardedE2e 之路徑內判定(排程第 737 項; S-D1)', function()
 
     this.timeout(30000)
 
-    let E_UP = 'runShardedE2e: workDir 不可為專案根或其上層'
-    let E_IN = 'runShardedE2e: workDir 不可位於 node_modules、test/pics、.git 內'
+    let E_UP = 'runShardedE2e: invalid opt.workDir: must be a directory that is neither the project root nor its ancestor'
+    let E_IN = 'runShardedE2e: invalid opt.workDir: must be a directory outside node_modules, test/pics and .git'
 
     let removeFx = () => {
         removeMountLinks()

@@ -55,20 +55,20 @@ describe('unit-createCdnSources', function() {
         it('[CS01] 給了而無效即拋 E_CDN_ARG(fail-closed): 非物件、路徑非非空字串或含 NUL、網址不在清單內或無法解析、同網址正規化後重複、與 opt.stubs 並列; 未給／null 視為未給; 訊息不回顯路徑', function() {
             let mk = (sources) => createCdnLocal({ manifest: fx.manifest, cacheDir: dirOf('arg'), sources })
             for (let bad of ['x', 5, true, ['a'], new Map([[urlOf(0), srcOf(0)]]), new Set([urlOf(0)]), new (class Src {})(), () => {}]) {
-                assert.throws(() => mk(bad), (err) => err.code === 'E_CDN_ARG' && /opt\.sources/.test(err.message), String(bad))
+                assert.throws(() => mk(bad), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.sources: must be a plain object of url to local file path', String(bad))
             }
             assert.doesNotThrow(() => mk(Object.create(null)), '無原型之物件亦為一般物件')
             for (let p of [5, '', null, undefined, {}, [], 'a\0b']) {
-                assert.throws(() => mk({ [urlOf(0)]: p }), (err) => err.code === 'E_CDN_ARG' && /第 1 項之檔案路徑/.test(err.message), String(p))
+                assert.throws(() => mk({ [urlOf(0)]: p }), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.sources[0]: must be a non-empty file path string without NUL', String(p))
             }
             //網址不在清單內(含只差查詢、清單外之其他主機、無法解析者)
             for (let u of [HOST + '/other.js', urlOf(0) + '?v=2', 'https://other.invalid/x.js', 'not a url', '']) {
-                assert.throws(() => mk({ [urlOf(1)]: srcOf(1), [u]: srcOf(0) }), (err) => err.code === 'E_CDN_ARG' && /第 2 項之網址不在清單內/.test(err.message) && !err.message.includes(srcOf(0)), String(u))
+                assert.throws(() => mk({ [urlOf(1)]: srcOf(1), [u]: srcOf(0) }), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.sources[1]: must be a url listed in the manifest' && !err.message.includes(srcOf(0)), String(u))
             }
             //同網址正規化後重複(大小寫主機、預設埠、片段)
-            assert.throws(() => mk({ [urlOf(0)]: srcOf(0), ['https://CDN.FIXTURE.INVALID:443' + urlOf(0).slice(HOST.length) + '#h']: srcOf(0) }), (err) => err.code === 'E_CDN_ARG' && /正規化後相同/.test(err.message))
+            assert.throws(() => mk({ [urlOf(0)]: srcOf(0), ['https://CDN.FIXTURE.INVALID:443' + urlOf(0).slice(HOST.length) + '#h']: srcOf(0) }), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.sources[1]: must be a url that differs from the earlier entries once normalized')
             //與 stubs 並列
-            assert.throws(() => createCdnLocal({ manifest: { schema: 1, files: { [urlOf(0)]: { sha256: EMPTY, size: 0 } } }, cacheDir: dirOf('arg'), stubs: [urlOf(0)], sources: { [urlOf(0)]: srcOf(0) } }), (err) => err.code === 'E_CDN_ARG' && /opt\.stubs/.test(err.message))
+            assert.throws(() => createCdnLocal({ manifest: { schema: 1, files: { [urlOf(0)]: { sha256: EMPTY, size: 0 } } }, cacheDir: dirOf('arg'), stubs: [urlOf(0)], sources: { [urlOf(0)]: srcOf(0) } }), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.sources[0]: must be a url not listed in opt.stubs')
             //未給、null: 視為未給
             assert.doesNotThrow(() => mk(undefined))
             assert.doesNotThrow(() => mk(null))
@@ -321,29 +321,31 @@ describe('unit-createCdnSources', function() {
         it('[CS08] 給了而無效即拋 E_CDN_ARG(帶索引): 非陣列、元素非網址字串或 { url, type }、url 非 http(s)、type 非可見 ASCII; 與清單矛盾(清單內非空檔、type 不同)亦拋; 清單內已是空檔者、重複同內容者接受', function() {
             let mk = (stubs, manifest = fx.manifest) => createCdnLocal({ manifest, cacheDir: dirOf('stubarg'), stubs })
             for (let bad of ['x', 5, {}, true]) {
-                assert.throws(() => mk(bad), (err) => err.code === 'E_CDN_ARG' && /opt\.stubs/.test(err.message), String(bad))
+                assert.throws(() => mk(bad), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.stubs: must be an array of urls or { url, type } objects', String(bad))
             }
             let u = HOST + '/unpinned.js'
+            let M_STUB_EL = 'createCdnLocal: invalid opt.stubs[1]: must be an http(s) url string or { url, type } with a printable ASCII type of 1 to 200 characters'
+            let M_STUB_CONFLICT = (i) => `createCdnLocal: invalid opt.stubs[${i}]: must be a url that is not in the manifest, or whose manifest entry is an empty file of the same type`
             for (let el of [5, null, [], {}, { url: 5 }, { url: u, type: 5 }, { url: u, type: '' }, { url: u, type: 'a\r\nb' }, 'not a url', 'ftp://x/a.js', 'https://x/a b.js', 'https://x/a.js#h', '']) {
-                assert.throws(() => mk([u, el]), (err) => err.code === 'E_CDN_ARG' && /opt\.stubs\[1\]/.test(err.message), JSON.stringify(el))
+                assert.throws(() => mk([u, el]), (err) => err.code === 'E_CDN_ARG' && err.message === M_STUB_EL, JSON.stringify(el))
             }
             //與清單矛盾: 該網址在清單內但不是空檔
-            assert.throws(() => mk([urlOf(0)]), (err) => err.code === 'E_CDN_ARG' && /opt\.stubs\[0\].*矛盾/.test(err.message))
+            assert.throws(() => mk([urlOf(0)]), (err) => err.code === 'E_CDN_ARG' && err.message === M_STUB_CONFLICT(0))
             //清單內已是空檔: 接受(併入, 不重複計檔); type 不同則矛盾
             let m = { schema: 1, files: { [u]: { sha256: EMPTY, size: 0, type: 'text/css' } } }
             assert.doesNotThrow(() => mk([u], m))
             assert.doesNotThrow(() => mk([{ url: u, type: 'text/css' }], m))
-            assert.throws(() => mk([{ url: u, type: 'text/plain' }], m), (err) => err.code === 'E_CDN_ARG' && /矛盾/.test(err.message))
+            assert.throws(() => mk([{ url: u, type: 'text/plain' }], m), (err) => err.code === 'E_CDN_ARG' && err.message === M_STUB_CONFLICT(0))
             assert.strictEqual(mk([u], m).stats().files, 1)
             assert.strictEqual(mk([u], m).stats().stubs, 1)
             //同網址重複(同內容): 接受; type 不同則矛盾
             assert.doesNotThrow(() => mk([u, u, 'https://CDN.FIXTURE.INVALID:443/unpinned.js']))
             assert.strictEqual(mk([u, u, 'https://CDN.FIXTURE.INVALID:443/unpinned.js']).stats().files, 7, '正規化後相同者併為一項(清單 6 ＋ 空腳本 1)')
-            assert.throws(() => mk([{ url: u, type: 'text/css' }, { url: u, type: 'text/plain' }]), (err) => err.code === 'E_CDN_ARG' && /opt\.stubs\[1\]/.test(err.message))
+            assert.throws(() => mk([{ url: u, type: 'text/css' }, { url: u, type: 'text/plain' }]), (err) => err.code === 'E_CDN_ARG' && err.message === M_STUB_CONFLICT(1))
             //稀疏陣列之空洞視為無效元素(不被略過)
             let sparseStubs = [u, 'x', u + '2']
             delete sparseStubs[1] //造出空洞(以 delete 而非字面逗號, 免 no-sparse-arrays)
-            assert.throws(() => mk(sparseStubs), (err) => err.code === 'E_CDN_ARG' && /opt\.stubs\[1\]/.test(err.message))
+            assert.throws(() => mk(sparseStubs), (err) => err.code === 'E_CDN_ARG' && err.message === M_STUB_EL)
             //清單項目未給 type 而空腳本給了: 採用宣告之 type(不靜默丟棄); 清單與空腳本皆給且相同者保留
             let noType = { schema: 1, files: { [u]: { sha256: EMPTY, size: 0 } } }
             assert.strictEqual(mk([{ url: u, type: 'text/css' }], noType).lookup(u).type, 'text/css')
@@ -417,16 +419,17 @@ describe('unit-createCdnSources', function() {
         let mk = (opt = {}) => createCdnLocal({ manifest: fx.manifest, cacheDir: dirOf('lb'), ...opt })
 
         it('[CS10] 給了而無效即拋 E_CDN_ARG: 非陣列、元素非 1 至 65535 之整數或其十進位數字字串(含十六進位字串、小數、0、65536、NaN、BigInt; 十進位數字字串之有效案見 unit-inputChecks [IC12]); 明確 allowLoopback:false 又給非空 loopbackPorts 為矛盾亦拋; false 加空陣列、true 加埠、未給／null 皆可', function() {
+            let M_PORTS = 'createCdnLocal: invalid opt.loopbackPorts: must be an array of integers from 1 to 65535'
             for (let bad of ['3000', 3000, {}, true]) {
-                assert.throws(() => mk({ loopbackPorts: bad }), (err) => err.code === 'E_CDN_ARG' && /opt\.loopbackPorts/.test(err.message), String(bad))
+                assert.throws(() => mk({ loopbackPorts: bad }), (err) => err.code === 'E_CDN_ARG' && err.message === M_PORTS, String(bad))
             }
             for (let p of ['0x50', 'abc', '', '80.5', 80.5, 0, -1, 65536, NaN, Infinity, 1n, null, undefined, [80]]) {
-                assert.throws(() => mk({ loopbackPorts: [3000, p] }), (err) => err.code === 'E_CDN_ARG' && /opt\.loopbackPorts/.test(err.message), String(p))
+                assert.throws(() => mk({ loopbackPorts: [3000, p] }), (err) => err.code === 'E_CDN_ARG' && err.message === M_PORTS, String(p))
             }
             let sparsePorts = [3000, 1, 3001]
             delete sparsePorts[1]
-            assert.throws(() => mk({ loopbackPorts: sparsePorts }), (err) => err.code === 'E_CDN_ARG' && /opt\.loopbackPorts/.test(err.message), '稀疏陣列之空洞視為無效元素')
-            assert.throws(() => mk({ allowLoopback: false, loopbackPorts: [3000] }), (err) => err.code === 'E_CDN_ARG' && /矛盾/.test(err.message))
+            assert.throws(() => mk({ loopbackPorts: sparsePorts }), (err) => err.code === 'E_CDN_ARG' && err.message === M_PORTS, '稀疏陣列之空洞視為無效元素')
+            assert.throws(() => mk({ allowLoopback: false, loopbackPorts: [3000] }), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.allowLoopback: must be true or omitted when opt.loopbackPorts is non-empty')
             assert.doesNotThrow(() => mk({ allowLoopback: false, loopbackPorts: [] }))
             assert.doesNotThrow(() => mk({ allowLoopback: true, loopbackPorts: [3000] }))
             assert.doesNotThrow(() => mk({ loopbackPorts: [1, 65535, 3000, 3000] }))

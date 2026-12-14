@@ -83,16 +83,17 @@ describe('createTempSettings', function() {
 
     it('forbiddenKeys不可覆寫', function() {
         let ts = createTempSettings({ basePath: fpBase, tmpDir: path.join(fdTmp, '_tmp3'), forbiddenKeys: ['serverPort', 'logFd'] })
-        assert.throws(() => ts.genTempSettings({ serverPort: 1 }), /不可覆寫 serverPort/)
-        assert.throws(() => ts.genTempSettings({ logFd: 'x' }), /不可覆寫 logFd/)
+        //V19: 固定詞彙, 不寫出被覆寫之鍵名與值
+        assert.throws(() => ts.genTempSettings({ serverPort: 1 }), { message: 'genTempSettings: invalid overrides: must be an object without the forbidden keys' })
+        assert.throws(() => ts.genTempSettings({ logFd: 'x' }), { message: 'genTempSettings: invalid overrides: must be an object without the forbidden keys' })
         let p = ts.genTempSettings({ language: 'cht' })
         assert.strict.ok(fs.existsSync(p))
         ts.cleanupTempSettings()
     })
 
     it('basePath/tmpDir必填', function() {
-        assert.throws(() => createTempSettings({ tmpDir: 'x' }), /必填/)
-        assert.throws(() => createTempSettings({ basePath: 'x' }), /必填/)
+        assert.throws(() => createTempSettings({ tmpDir: 'x' }), { message: 'createTempSettings: invalid opt.basePath: must be a non-empty string' })
+        assert.throws(() => createTempSettings({ basePath: 'x' }), { message: 'createTempSettings: invalid opt.tmpDir: must be a non-empty string' })
     })
 
 })
@@ -272,10 +273,10 @@ describe('pollUntil', function() {
     })
 
     it('參數檢核', async function() {
-        await assert.rejects(pollUntil('', () => true), /label 須為非空字串/)
-        await assert.rejects(pollUntil('x', null), /fn 須為函數/)
-        await assert.rejects(pollUntil('x', () => true, { timeout: 0 }), /timeout 須為正數/)
-        await assert.rejects(pollUntil('x', () => true, { interval: -1 }), /interval 須為正數/)
+        await assert.rejects(pollUntil('', () => true), { message: 'pollUntil: invalid label: must be a non-empty string' })
+        await assert.rejects(pollUntil('x', null), { message: 'pollUntil: invalid fn: must be a function' })
+        await assert.rejects(pollUntil('x', () => true, { timeout: 0 }), { message: 'pollUntil: invalid opt.timeout: must be a positive number' })
+        await assert.rejects(pollUntil('x', () => true, { interval: -1 }), { message: 'pollUntil: invalid opt.interval: must be a positive number' })
     })
 
     //以下為排程第 604 項②(每次判斷之期限): 判斷卡住時不再等它, 整體逾時一到即拋錯; 被放棄者之 signal abort
@@ -497,7 +498,8 @@ describe('runIsolatedE2e', function() {
     })
 
     it('projRoot/testDir必填', async function() {
-        await assert.rejects(runIsolatedE2e({ testDir }), /必填/)
+        await assert.rejects(runIsolatedE2e({ testDir }), { message: 'runIsolatedE2e: invalid opt.projRoot: must be a non-empty string' })
+        await assert.rejects(runIsolatedE2e({ projRoot: path.dirname(testDir) }), { message: 'runIsolatedE2e: invalid opt.testDir: must be a non-empty string' })
     })
 
     it('有本地mocha時以node直接執行(不經shell, 正則參數原樣傳入); 無則沿用npx', async function() {
@@ -559,7 +561,7 @@ describe('runIsolatedE2e', function() {
                 return { status: 0 }
             },
             log: () => {},
-        }), /targets 之檔案不存在: e2e-none\.test\.mjs/)
+        }), { message: 'runIsolatedE2e: invalid opt.targets: must be an array of existing test files' })
         assert.strict.equal(called, 0)
     })
 
@@ -599,11 +601,12 @@ describe('runIsolatedE2e', function() {
                 return { status: 0 }
             },
             log: () => {},
-        }), /mochaBin 不存在/)
+        }), { message: 'runIsolatedE2e: invalid opt.mochaBin: must be an existing file' })
         assert.strict.equal(called, 0)
     })
 
     it('無本地mocha而於Windows經npx(cmd.exe)時: 參數含空白或 " & | < > ^ % 即拋錯且一個都不跑; 無此類字元或非Windows照常以npx執行', async function() {
+        let M_NPX = 'runIsolatedE2e: invalid opt: must have test file names, grep values and opt.mochaArgs free of whitespace and " & | < > ^ % when mocha runs through npx on Windows (install mocha locally or set opt.mochaBin)'
         let projRoot = path.dirname(testDir)
         let called = 0
         await assert.rejects(runIsolatedE2e({
@@ -619,11 +622,12 @@ describe('runIsolatedE2e', function() {
                 return { status: 0 }
             },
             log: () => {},
-        }), /會被改寫: E2E-0\(0\[2-9\]\|1\[0-5\]\)-;/)
+        }), { message: M_NPX })
         assert.strict.equal(called, 0)
         for (let [grep, bad] of [['^E2E-001-', '^E2E-001-'], ['E2E-001 登入', 'E2E-001 登入'], ['a>b', 'a>b'], ['x%OS%y', 'x%OS%y']]) {
             await assert.rejects(runIsolatedE2e({ projRoot, testDir, targets: [{ file: 'e2e-a.test.mjs', grep }], platform: 'win32', spawnSyncFn: () => ({ status: 0 }), log: () => {} }), (err) => {
-                assert.strict.ok(err.message.includes(`會被改寫: ${bad};`), err.message)
+                assert.strict.equal(err.message, M_NPX) //V19 固定詞彙
+                assert.strict.ok(!err.message.includes(bad), '不回顯輸入值(V20)')
                 return true
             })
         }

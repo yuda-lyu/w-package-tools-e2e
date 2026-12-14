@@ -276,6 +276,21 @@
 - **mutcheck 之操作**: `--bail` 須基準 0 紅,`--test-timeout` 要大於基準中最慢之案(本輪 `createDirLock` 等組於 8 秒下基準即紅而中止,改 40 秒);變異進行中不得改所選測試檔與 `src/`(離開碼 4 之 INTEGRITY);補案後以 `--rerun <前一輪輸出夾> --status survived --out <新夾>` 只重跑存活者;須真起行程之整合測試(`api-shardE2e`)才殺得掉之站點另以 `--at <檔:行>` ＋該測試集獨立跑一組(本輪 `runShardedE2e` 之 4 處 33 個變異全殺).
 - **留下之等價與缺口**: `use:'safe'` 之省略、`chkPath` 之 name、`avoid` 之越界元素等價(證據腳本於本輪任務資料夾);`createCdnLocal` 殘留鎖「搬走失敗後之等候」(`await delay(pollMs)`)與殘留墓碑之 `retries` 僅 Windows 以開啟中之檔可重現,未寫,列待辦(`state.md`).
 
+## 注意事項: `isfun` 全面替換、數字字串容差與失敗訊息格式 V19(2026-12-14 te1182; 規則見 `sgud/rule/rulebook_input.md` R-IC-14、R-IC-15、`rulebook_message.md`、`rulebook_compare.md` R-CI-13)
+
+- **機械替換先逐站分類再改**: `typeof x === 'function'` 在 `src/` 共 97 站(Node 端 93、頁面端 3、註解 1)——先以腳本列出每站之檔與行,人判「Node 端或 `page.evaluate` 序列化之函數本體」,只改 Node 端;頁面端(`captureStable.mjs` 之 3 站)頁面內無模組匯入,改了即 `ReferenceError`,且測試只在該分支被走到時才現形.殘留以 Grep 證明(命中恰為頁面端 3 行).匯入行之插入位置(既有 `import` 區塊之尾、空行)依檔而異,以腳本改後須逐檔檢查匯入區塊.
+- **數字字串之有效集合以 wsemi `isenum` 為準**: 去頭尾空白後之十進位寫法,**含科學記號**(`'1e1'` 有效,`'1e400'` 溢位無效),不含 `'0x10'`、`''`、純空白、字串 `'Infinity'`;故 README、帳本、測試之「無效字串」範例不可寫 `'1e1'`.`maxDiffPixels` 之數字型 `Infinity` 為既有有效值而 `isenum` 只收有限數,以 `ro.read(...) === Infinity` 先判再走 `ro.num`.
+- **V19 之適用範圍先分類再動**: 只有「輸入無效」之訊息套 `invalid <名稱>: must be <種類描述>`;操作、狀態、環境、內部錯誤類(鎖被他人持有、實例夾使用中、某步驟失敗、`E2E_REGEN` 衝突、找不到 `e2e-*.test.mjs` 等)照舊.分類之判準寫在 `rulebook_message.md` §1、§2;改前以下游掃描(18 個套件之 `test/`、`src/` 對本套件訊息之比對)確認 V19 適用之訊息 0 站被比對,才一次全改.
+- **V20 不回顯輸入值連帶改了三類訊息**: ①`normalizeShots`、`assertTextSpec` 原把使用者給之案名或標籤放進訊息,改後只寫名稱與種類描述;②命令列之未知引數原回顯該字,改為列出允許之旗標(`genCdnManifest`、`reviewPending`;固定集合可列出,不算回顯;`shardE2e` 之旗標過多,寫「須為說明中之選項」);③`createServiceManager` 之服務名稱不再進訊息(`無此服務 <名>`、`服務 <名> 之 beforeSpawn 須為函數`、`服務名稱重複 <名>` 皆改為固定詞彙),url-port 不一致之訊息原附「`E2E_PORT_OFFSET` 下無法位移,請改給 url 函數」之提示,改後只剩種類描述(`…whose url is a function or has the same port as the service port`,「url 為函數」即指出改法).
+- **索引之基底**: 訊息內之索引一律 0 起算(`opt.sources[0]`);`createCdnLocal` 原以 1 起算,改為 0 起算並於 README §5 註明.陣列元素名稱用 `opt.<鍵>[<索引>]`.
+- **除錯警告與拋錯之格式不同**: `runShardedE2e` 之「無效取預設」警告(`opt.debug === true` 時輸出)為 `invalid opt.<鍵>: must be <描述>, using default <預設>`,以 `[shard]` 前綴寫入日誌;不是拋錯訊息,不含函數名前綴.測試斷言以前綴加正則(`/^\[shard\] invalid opt\./`),不逐字釘住預設值之寫法.
+- **mocha 一個 `it` 內於第一個失敗之斷言即中止**: 改訊息後單跑只見首個失敗,同案內後續之舊訊息要修完再重跑才現形(本輪 `[IC34]` 於第二次全集才紅,首跑之彙整只見其第一個);先以 Grep 搜舊訊息之獨有片段(舊詞彙與舊中文片段)列全釘住點,一次改完再跑,不依賴「跑、修、跑」之迴圈.
+- **改訊息之測試先分兩類**: 釘「整句」者逐字改為新句;釘「片段」者(`includes`、正則)先確認片段仍出現於新句,否則改釘新種類描述.整句釘住是 V19 之意圖(格式即契約),片段釘住會在措辭改動時靜默失去鑑別力.
+- **「訊息是否逐字釘住」以 mutcheck 為準,不以子字串比對估計**: 以固定片段是否出現在測試檔估計(`msgCoverage`),本輪誤報 2 則未釘(實已釘,片段含運算式或項次),又漏報 6 處真未釘;mutcheck 對訊息行植 `throw-del`／`arg-undef`(405 個變異)才找出:`itemsUnionBox` 之 `itemSel`／`graphicAreas`、`loadCdnManifest` 之診斷欄位 `err.url`(V20 不回顯後,遮蔽後之網址改走診斷欄位,須獨立釘住)、`createBaselineGate` 之 `--names` 命中只比對案例之兩條路徑、`runShardedE2e` 之 `mochaArgs`／`exclude` debug 警告列.
+- **mutcheck 測試清單須含所有可能釘住該行之測試檔**: 首輪 e 組漏列 `api-shardE2e`,使其逐字釘住之 22 個訊息變異假存活;而存活者每個要跑完整基準(`api-shardE2e` 約 4.5 分),補案後重跑先以 `--ids` 切批:能快殺者(`unit-inputChecks`)與須慢測試者(`api-shardE2e`)分批,慢批以 `--bail` 於 `[S-I5]` 處即殺(每個約 8 秒)。`--test-cmd` 於 `test/` 含 `e2e-` 檔時被拒(規則 ⑤),只能用 `--test-files`;`--test-cmd` 內之 `|` 會被 cmd 殼層解讀(`-g "a|b"` 失敗),須改以包裝腳本。跑期間改動所選之測試檔或 `src/` 會判 INTEGRITY(離開碼 4):補案一律等整串跑完再改;被 `TaskStop` 強制停止時須以主控之 mutcheck 工具之 `--restore <out>` 依 journal 還原並回驗。
+- **既有行為之釘住**: mutation 之存活者若揭露「現行行為未必合宜」(`createBaselineGate` 之精確圖鍵優先於案例名),不改行為、不略過:以測試釘住現況並於測試標題與報告註明「待裁示」,使將來改動有據;該行為之取捨列入〈需你決定〉。
+- **工具備忘**: 全套測試經 `quiet-run --lock` 約 12 分鐘;等待時前景用 `node -e` 輪詢(前景 `sleep` 被擋),背景指令與 `Monitor` 才有完成通知;`Edit` 會剪去錨點尾端空白並解碼 `\uXXXX`,改完逐檔以字元級差異核對.
+
 ## 注意事項: 日期與時間字串(2026-12-04 rwpe; 主控第 846 項; 規則見 `sgud/rule/rulebook_shard.md` S-O5)
 
 - 日期處理優先用 wsemi 之日期函數, 不自寫曆法運算; 本套件唯一之**本機時間**格式化為 `runShardedE2e` 之預設輸出夾名(`nowms2strp` 後插分隔).

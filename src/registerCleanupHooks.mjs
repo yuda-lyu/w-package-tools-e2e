@@ -1,3 +1,5 @@
+import isfun from 'wsemi/src/isfun.mjs'
+
 /**
  * 註冊e2e收尾之兩條觸發來源與中斷備援：mocha root after(框架環境)、process之exit與中斷訊號
  *
@@ -30,10 +32,10 @@ function registerCleanupHooks(cleanup, opt = {}) {
     } = opt
 
     let mochaAfter = false
-    if (typeof globals.after === 'function') {
+    if (isfun(globals.after)) {
         globals.after(async function() {
             this.timeout(afterTimeoutMs)
-            if (typeof teardown === 'function') {
+            if (isfun(teardown)) {
                 await teardown()
             }
             else {

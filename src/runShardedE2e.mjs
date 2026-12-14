@@ -21,6 +21,7 @@ import pidExists from './pidExists.mjs'
 import { waitPortsFree } from './checkPortFree.mjs'
 import { createE2ePortClaimer } from './reserveE2ePorts.mjs'
 import reapShardProcesses, { describePortOwners as describeOwners, fmtKillRecord, listProcessTable, mkKillRecord, sampleShardKnown, walkLiveTree } from './reapShardProcesses.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 export { findProcessDescendants, listProcessTable, reapShardProcesses, sampleShardKnown } from './reapShardProcesses.mjs'
@@ -44,11 +45,17 @@ let isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 
 //計時毫秒之範圍(輸入參數之檢測機制 K3: 超過 2147483647 者 setTimeout/setInterval 會改以 1ms 觸發, 逾時計時器立即殺掉各組、進度與取樣空轉, 故視為未給取預設)
 let TIMER_SPEC = { use: 'timer', min: 1 }
-let TIMER_DESC = '須為 1 至 2147483647 之整數'
+let TIMER_DESC = 'an integer from 1 to 2147483647'
+
+
+//記錄非預期之選項(opt.debug 為 true 時印出): V19 格式 `invalid opt.<鍵>: must be <種類描述>, using default <預設>`, 固定詞彙不含輸入值(K9)
+function noteBad(probs, key, desc, def) {
+    probs.push(`invalid opt.${key}: must be ${desc}, using default ${def}`)
+}
 
 
 //整數取值(數字字串去頭尾空白後轉換一次, K4), 非預期值(含超出 spec 範圍者)改用預設並記錄(K3, 訊息為固定詞彙不含輸入值, K9)
-//  spec 為 iseint 之範圍設定(use、min、max), desc 為其種類描述
+//  spec 為 iseint 之範圍設定(use、min、max), desc 為其種類描述(英文, 接於 must be 之後)
 function pickInt(v, def, key, probs, spec, desc) {
     if (v === undefined || v === null) {
         return def
@@ -56,7 +63,7 @@ function pickInt(v, def, key, probs, spec, desc) {
     if (iseint(v, spec)) {
         return Number(v)
     }
-    probs.push(`${key} ${desc}, 改用預設 ${def}`)
+    noteBad(probs, key, desc, def)
     return def
 }
 
@@ -69,7 +76,7 @@ function pickPos(v, def, key, probs) {
     if (isenum(v, { gt: 0 })) {
         return Number(v)
     }
-    probs.push(`${key} 須為正數, 改用預設 ${def}`)
+    noteBad(probs, key, 'a positive number', def)
     return def
 }
 
@@ -84,14 +91,14 @@ function readShardConfig(fp) {
         cfg = chkFsResult(fsReadJson(fp), 'failed to read config json')
     }
     catch (err) {
-        throw new Error(`runShardedE2e: 設定檔 ${fp} 無法解析(${err.message})`)
+        throw new Error('runShardedE2e: invalid config: must be a readable JSON file')
     }
     if (!isObj(cfg)) {
-        throw new Error(`runShardedE2e: 設定檔 ${fp} 須為物件`)
+        throw new Error('runShardedE2e: invalid config: must be an object')
     }
     let unknown = Object.keys(cfg).filter((k) => !CONFIG_KEYS.includes(k))
     if (unknown.length > 0) {
-        throw new Error(`runShardedE2e: 設定檔 ${fp} 含未知之鍵: ${unknown.join(', ')}(可用: ${CONFIG_KEYS.join(', ')})`)
+        throw new Error(`runShardedE2e: invalid config: must contain only the keys ${CONFIG_KEYS.join(', ')}`)
     }
     return { exists: true, cfg }
 }
@@ -100,13 +107,13 @@ function readShardConfig(fp) {
 //檢查基準埠陣列
 function checkPorts(ports) {
     if (!Array.isArray(ports)) {
-        throw new Error('runShardedE2e: ports 須為基準埠陣列')
+        throw new Error('runShardedE2e: invalid opt.ports: must be an array')
     }
     //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉換一次, K4); 訊息為固定詞彙, 不回顯輸入值(K9)
     //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素, 不被 every 略過)
     let list = Array.from(ports)
     if (!list.every((p) => iseint(p, { use: 'port' }))) {
-        throw new Error('runShardedE2e: ports 含不合法之埠(須為 1 至 65535 之整數)')
+        throw new Error('runShardedE2e: invalid opt.ports: must be an array of integers from 1 to 65535')
     }
     return [...new Set(list.map(Number))]
 }
@@ -121,10 +128,10 @@ function buildPortTable(groups, ports, portStep) {
         for (let base of ports) {
             let port = base + offset
             if (port > 65535) {
-                throw new Error(`runShardedE2e: 第 ${g.index} 組之埠 ${base}+${offset}=${port} 超過 65535`)
+                throw new Error('runShardedE2e: invalid opt.ports: must keep the port of every group (base port plus offset) at most 65535')
             }
             if (seen.has(port)) {
-                throw new Error(`runShardedE2e: 埠 ${port} 同時為第 ${seen.get(port)} 組與第 ${g.index} 組所用, 請調整 ports 或 portStep`)
+                throw new Error('runShardedE2e: invalid opt.ports: must give distinct ports to all groups (adjust opt.ports or opt.portStep)')
             }
             seen.set(port, g.index)
             table.push({ group: g.index, base, offset, port })
@@ -224,7 +231,7 @@ function normExclude(list) {
     return list.map((v) => {
         let s = String(v).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
         if (s === '' || s === '.' || path.isAbsolute(s) || s.split('/').includes('..')) {
-            throw new Error('runShardedE2e: exclude 須為專案根內之相對路徑') //固定詞彙, 不回顯輸入值(K9)
+            throw new Error('runShardedE2e: invalid opt.exclude: must be an array of relative paths inside the project root') //固定詞彙, 不回顯輸入值(K9)
         }
         return s
     })
@@ -350,15 +357,15 @@ function printPlan(plan, table, portStep, log) {
  */
 async function runShardedE2e(opt = {}) {
     if (!isObj(opt) || typeof opt.root !== 'string' || opt.root === '') {
-        throw new Error('runShardedE2e: root 為必填字串')
+        throw new Error('runShardedE2e: invalid opt: must be an object with a non-empty string root')
     }
     let root = path.resolve(opt.root)
     if (!fs.existsSync(root)) {
-        throw new Error(`runShardedE2e: root 不存在: ${root}`)
+        throw new Error('runShardedE2e: invalid opt.root: must be an existing directory')
     }
-    let log = typeof opt.log === 'function' ? opt.log : console.log
-    let proc = opt.proc && typeof opt.proc.on === 'function' ? opt.proc : process
-    let ctx = { exec: typeof opt.exec === 'function' ? opt.exec : undefined }
+    let log = isfun(opt.log) ? opt.log : console.log
+    let proc = opt.proc && isfun(opt.proc.on) ? opt.proc : process
+    let ctx = { exec: isfun(opt.exec) ? opt.exec : undefined }
     let probs = []
 
     //設定: opt 覆寫設定檔
@@ -368,39 +375,39 @@ async function runShardedE2e(opt = {}) {
     let ports = pick('ports')
     let portsGiven = ports !== undefined && ports !== null
     ports = portsGiven ? checkPorts(ports) : []
-    let portStep = pickInt(pick('portStep'), 100, 'portStep', probs, { use: 'port' }, '須為 1 至 65535 之整數')
+    let portStep = pickInt(pick('portStep'), 100, 'portStep', probs, { use: 'port' }, 'an integer from 1 to 65535')
     let memPerInstanceGb = pickPos(opt.memPerInstanceGb, 1.5, 'memPerInstanceGb', probs)
     let testDir = typeof opt.testDir === 'string' && opt.testDir ? opt.testDir : 'test'
     let groupTimeoutMs = pickInt(opt.groupTimeoutMs, 14400000, 'groupTimeoutMs', probs, TIMER_SPEC, TIMER_DESC)
     let progressMs = pickInt(opt.progressMs, 300000, 'progressMs', probs, TIMER_SPEC, TIMER_DESC)
     let treeSampleMs = pickInt(opt.treeSampleMs, TREE_SAMPLE_MS, 'treeSampleMs', probs, TIMER_SPEC, TIMER_DESC)
-    let portTries = pickInt(pick('portTries'), 20, 'portTries', probs, { use: 'count', min: 1 }, '須為正整數')
+    let portTries = pickInt(pick('portTries'), 20, 'portTries', probs, { use: 'count', min: 1 }, 'a positive integer')
     let portWaitMs = pickInt(pick('portWaitMs'), 1800000, 'portWaitMs', probs, TIMER_SPEC, TIMER_DESC)
     let mochaArgs = opt.mochaArgs
     if (!Array.isArray(mochaArgs) || mochaArgs.some((v) => typeof v !== 'string')) {
         if (mochaArgs !== undefined && mochaArgs !== null) {
-            probs.push('mochaArgs 須為字串陣列, 改用預設')
+            noteBad(probs, 'mochaArgs', 'an array of strings', '["--timeout","180000"]')
         }
         mochaArgs = ['--timeout', '180000']
     }
     let exUser = pick('exclude')
     if (exUser !== undefined && exUser !== null && !Array.isArray(exUser)) {
-        probs.push('exclude 須為陣列, 改用預設 []')
+        noteBad(probs, 'exclude', 'an array', '[]')
         exUser = []
     }
     let exclude = normExclude([...DEFAULT_EXCLUDE, ...(exUser || [])])
     let workDir = path.resolve(root, typeof opt.workDir === 'string' && opt.workDir ? opt.workDir : path.join('tmp', 'e2e-shards'))
     let outDir = path.resolve(root, typeof opt.outDir === 'string' && opt.outDir ? opt.outDir : path.join('tmp', 'e2e-shards-out', stamp()))
     if (opt.debug === true) {
-        probs.forEach((p) => log(`[shard] 選項非預期: ${p}`))
+        probs.forEach((p) => log(`[shard] ${p}`))
     }
 
     //工作目錄不得為專案根或其上層(刪除範圍), 也不得落在連結目標內
     if (isPathInside(workDir, root, { includeSelf: true })) {
-        throw new Error(`runShardedE2e: workDir 不可為專案根或其上層: ${workDir}`)
+        throw new Error('runShardedE2e: invalid opt.workDir: must be a directory that is neither the project root nor its ancestor')
     }
     if (makeExcluded(['node_modules', 'test/pics', '.git'])(path.relative(root, workDir).replace(/\\/g, '/'))) {
-        throw new Error(`runShardedE2e: workDir 不可位於 node_modules、test/pics、.git 內: ${workDir}`)
+        throw new Error('runShardedE2e: invalid opt.workDir: must be a directory outside node_modules, test/pics and .git')
     }
     //工作目錄與輸出目錄在專案樹內時不複製
     let inRoot = (p) => (isPathInside(root, p) ? path.relative(root, p).replace(/\\/g, '/') : '')
@@ -435,14 +442,14 @@ async function runShardedE2e(opt = {}) {
 
     //開跑前之守門: 皆不建立任何東西
     if (!portsGiven) {
-        throw new Error('runShardedE2e: 未給 ports, 無法預檢(不預檢即可能打到別人的服務而不報錯); 專案確實無服務者明寫 ports: []')
+        throw new Error('runShardedE2e: invalid opt.ports: must be given as an array of base ports (use [] when the project has no service)')
     }
     if (process.env.E2E_REGEN === '1') {
         throw new Error('runShardedE2e: 本工具只跑比對; 環境變數 E2E_REGEN=1 會經 test/pics 之 junction 寫入正式標準圖, 請先移除')
     }
     let badArgs = mochaArgs.filter((v) => ['--baseline', '--reporter', '-R', '--parallel', '-p'].includes(v) || /^--reporter=/.test(v))
     if (badArgs.length > 0) {
-        throw new Error(`runShardedE2e: mochaArgs 不可含 ${badArgs.join(', ')}(--baseline 會寫入正式標準圖; 報告器由本工具提供; 固定 --no-parallel)`)
+        throw new Error('runShardedE2e: invalid opt.mochaArgs: must be an array without --baseline, --reporter, -R, --parallel and -p')
     }
     let hasNm = fs.existsSync(path.join(root, 'node_modules', 'mocha', 'bin', 'mocha.js'))
     if (!hasNm) {
@@ -889,7 +896,7 @@ async function runShardedE2e(opt = {}) {
     }
 
     handlers.forEach(([sig, h]) => {
-        if (typeof proc.removeListener === 'function') {
+        if (isfun(proc.removeListener)) {
             proc.removeListener(sig, h)
         }
     })

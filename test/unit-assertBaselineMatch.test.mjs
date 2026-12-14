@@ -139,8 +139,8 @@ describe('assertBaselineMatch', function() {
     it('不再提供寫檔旁路: 傳 opt.regen 即拋錯且不寫任何檔(標準圖寫檔一律經 runBaselineCase)', async function() {
         let fpNew = path.join(fdTmp, 'pics2', 'sub', 'flow-cht-E2E-002-y.png')
         let cap = await withDiffPixels(base, 500)
-        assert.throws(() => assertBaselineMatch(cap, fpNew, 'y', { regen: true, pendingDir: fdPending }), /opt\.regen 已移除/)
-        assert.throws(() => assertBaselineMatch(cap, fpBase, 'y', { regen: false, pendingDir: fdPending }), /opt\.regen 已移除/)
+        assert.throws(() => assertBaselineMatch(cap, fpNew, 'y', { regen: true, pendingDir: fdPending }), { message: 'assertBaselineMatch: invalid opt.regen: removed, use runBaselineCase' })
+        assert.throws(() => assertBaselineMatch(cap, fpBase, 'y', { regen: false, pendingDir: fdPending }), { message: 'assertBaselineMatch: invalid opt.regen: removed, use runBaselineCase' })
         assert.strict.ok(!fs.existsSync(fpNew))
         assert.strict.ok(fs.readFileSync(fpBase).equals(base))
         assert.strict.deepStrictEqual(listPending(), [])

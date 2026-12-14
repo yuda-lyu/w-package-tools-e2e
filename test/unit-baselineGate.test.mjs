@@ -20,6 +20,11 @@ let tokensCases = [
 ]
 let mk = (argv, extra = {}) => createBaselineGate({ langs: ['eng', 'cht'], cases: tokensCases, argv, env: {}, ...extra })
 
+//V19 訊息(固定詞彙, 不回顯輸入值): 未命中任何案例或階段圖鍵者, 訊息首行固定, 其後列出可用鍵(不含輸入值)
+let UNKNOWN_NAMES_HEAD = 'invalid --names: must be a declared case name or stage key; available keys:\n'
+let isUnknownNames = (e) => e instanceof Error && e.message.startsWith(UNKNOWN_NAMES_HEAD) && e.message.length > UNKNOWN_NAMES_HEAD.length
+let COMPARE_ONLY = { message: 'invalid --names: must not select compare-only cases (they produce no images)' }
+
 
 describe('createBaselineGate', function() {
 
@@ -54,7 +59,7 @@ describe('createBaselineGate', function() {
         let g = mk(argvOf('--names', 'cht-E2E-005'))
         assert.strict.deepStrictEqual(g.casesFor('cht').map((c) => c.name), ['E2E-005-grant-perms-save-success'])
         assert.strict.equal(g.shouldWrite('cht', 'E2E-005-grant-perms-save-success', 'E2E-005-1-click-perms'), true)
-        assert.throws(() => mk(argvOf('--names', 'E2E-00')), /不符合任何案例或階段圖鍵/)
+        assert.throws(() => mk(argvOf('--names', 'E2E-00')), isUnknownNames)
     })
 
     it('③階段邊界前綴: E2E-005-2 只寫 E2E-005-2-xxx', function() {
@@ -83,7 +88,7 @@ describe('createBaselineGate', function() {
 
     it('只比對案例(共用他案標準圖)被點名即拋錯; 全部案例模式照跑它(產製端跑流程與語意斷言、不寫圖, 技能 §7.9)', function() {
         let cases = [{ name: 'E2E-002-login-ok' }, { name: 'E2E-015-login-again', compareOnly: true }]
-        assert.throws(() => createBaselineGate({ langs: ['eng'], cases, argv: argvOf('--names', 'eng-E2E-015'), env: {} }), /只比對/)
+        assert.throws(() => createBaselineGate({ langs: ['eng'], cases, argv: argvOf('--names', 'eng-E2E-015'), env: {} }), COMPARE_ONLY)
         let g = createBaselineGate({ langs: ['eng'], cases, argv: argvOf(), env: {} })
         assert.strict.deepStrictEqual(g.casesFor('eng').map((c) => c.name), ['E2E-002-login-ok', 'E2E-015-login-again'])
     })
@@ -100,21 +105,21 @@ describe('createBaselineGate', function() {
         //邊界前綴亦同
         let g2 = createBaselineGate({ langs: ['eng'], cases, argv: argvOf('--names', 'E2E-004'), env: {} })
         assert.strict.deepStrictEqual(g2.casesFor('eng').map((c) => c.name), ['E2E-004-no-token'])
-        assert.throws(() => createBaselineGate({ langs: ['eng'], cases, argv: argvOf('--names', 'E2E-099-elsewhere'), env: {} }), /只比對/)
-        assert.throws(() => createBaselineGate({ langs: ['eng'], cases, argv: argvOf('--names', 'E2E-099'), env: {} }), /只比對/)
+        assert.throws(() => createBaselineGate({ langs: ['eng'], cases, argv: argvOf('--names', 'E2E-099-elsewhere'), env: {} }), COMPARE_ONLY)
+        assert.throws(() => createBaselineGate({ langs: ['eng'], cases, argv: argvOf('--names', 'E2E-099'), env: {} }), COMPARE_ONLY)
     })
 
     it('--langs 須完全等於已宣告語系; 與 --names 之語系前綴衝突即拋錯', function() {
-        assert.throws(() => mk(argvOf('--langs', 'en')), /不是已宣告語系/)
+        assert.throws(() => mk(argvOf('--langs', 'en')), { message: 'invalid --langs: must be a comma-separated list of eng, cht' })
         let g = mk(argvOf('--langs', 'cht', '--names', 'E2E-001-list-loaded'))
         assert.strict.deepStrictEqual(g.langs, ['cht'])
         assert.strict.deepStrictEqual(g.casesFor('eng'), [])
-        assert.throws(() => mk(argvOf('--langs', 'cht', '--names', 'eng-E2E-001-list-loaded')), /衝突/)
+        assert.throws(() => mk(argvOf('--langs', 'cht', '--names', 'eng-E2E-001-list-loaded')), { message: 'invalid --names: must only name languages selected by --langs' })
     })
 
     it('旗標缺值或值為另一旗標即拋錯(防 --names --langs cht 把 --langs 吃成名單); 值會 trim', function() {
-        assert.throws(() => mk(argvOf('--names', '--langs', 'cht')), /--names 缺少值/)
-        assert.throws(() => mk(argvOf('--names')), /--names 缺少值/)
+        assert.throws(() => mk(argvOf('--names', '--langs', 'cht')), { message: 'invalid --names: must be followed by a comma-separated list' })
+        assert.throws(() => mk(argvOf('--names')), { message: 'invalid --names: must be followed by a comma-separated list' })
         let g = mk(argvOf('--names', ' eng-E2E-001-list-loaded , '))
         assert.strict.deepStrictEqual(g.casesFor('eng').map((c) => c.name), ['E2E-001-list-loaded'])
     })
@@ -123,13 +128,13 @@ describe('createBaselineGate', function() {
         let cases = [{ name: 'E2E-017-eye', langs: ['eng'] }, { name: 'E2E-001-a' }]
         let g = createBaselineGate({ langs: ['eng', 'cht'], cases, argv: argvOf(), env: {} })
         assert.strict.deepStrictEqual(g.casesFor('cht').map((c) => c.name), ['E2E-001-a'])
-        assert.throws(() => createBaselineGate({ langs: ['eng', 'cht'], cases, argv: argvOf('--names', 'cht-E2E-017-eye'), env: {} }), /不符合任何案例/)
+        assert.throws(() => createBaselineGate({ langs: ['eng', 'cht'], cases, argv: argvOf('--names', 'cht-E2E-017-eye'), env: {} }), isUnknownNames)
     })
 
     it('案例鍵重複或缺必要參數即拋錯', function() {
-        assert.throws(() => createBaselineGate({ langs: ['eng'], cases: ['a', 'a'], argv: argvOf(), env: {} }), /案例鍵重複/)
-        assert.throws(() => createBaselineGate({ langs: [], cases: ['a'] }), /langs/)
-        assert.throws(() => createBaselineGate({ langs: ['eng'], cases: [] }), /cases/)
+        assert.throws(() => createBaselineGate({ langs: ['eng'], cases: ['a', 'a'], argv: argvOf(), env: {} }), { message: 'createBaselineGate: invalid opt.cases: must be an array of unique case names' })
+        assert.throws(() => createBaselineGate({ langs: [], cases: ['a'] }), { message: 'createBaselineGate: invalid opt.langs: must be a non-empty array' })
+        assert.throws(() => createBaselineGate({ langs: ['eng'], cases: [] }), { message: 'createBaselineGate: invalid opt.cases: must be a non-empty array' })
     })
 
     describe('write-mode 與 outDir', function() {
@@ -159,7 +164,7 @@ describe('createBaselineGate', function() {
             assert.strict.deepStrictEqual(gc.decideWrite(png(20, 20, 100), base), { write: false, reason: 'withinTolerance(diff=0px)' })
             assert.strict.equal(gc.decideWrite(png(20, 20, 0), base).write, true) //400px 全異 > 100
             assert.strict.equal(gc.decideWrite(png(21, 20, 100), base).reason, 'sizeChanged')
-            assert.throws(() => mk(argvOf('--write-mode', 'some')), /write-mode/)
+            assert.throws(() => mk(argvOf('--write-mode', 'some')), { message: 'invalid --write-mode: must be one of all, missing, changed' })
         })
 
         it('outDir: 寫出路徑改導至 outDir(取檔名), 未設則為原路徑', function() {
@@ -207,7 +212,7 @@ describe('createBaselineGate', function() {
             let findOrphanBaselines = (await import('../src/findOrphanBaselines.mjs')).default
             let got = findOrphanBaselines({ cases, langs: ['eng', 'cht'], pathOf }).map((p) => path.basename(p))
             assert.strict.deepStrictEqual(got, ['rela-eng-E2E-005-9-click-chips-all.png', 'rela-cht-E2E-006-readonly-view.png', 'rela-cht-E2E-008-x.png'])
-            assert.throws(() => findOrphanBaselines({ cases, langs: ['eng'], pathOf: (lang, key) => path.join(dir, key, 'x.png') }), /圖鍵須在檔名內/)
+            assert.throws(() => findOrphanBaselines({ cases, langs: ['eng'], pathOf: (lang, key) => path.join(dir, key, 'x.png') }), { message: 'findOrphanBaselines: invalid opt.pathOf: must return a path whose file name contains the image key' })
         })
 
         it('gate: 給 pathOf(或經 usePathOf 告知)時 finalize 列出孤兒並拋錯; 與 --names 局部執行無關(靜態); 無孤兒則通過', function() {
@@ -312,7 +317,7 @@ describe('createBaselineGate 已知缺陷紀錄(noteKnownDefect 與 finalize)', 
         await go(g, 'E2E-007-view', async () => ({ 'E2E-007-1-a': B('1') }))
         await go(g, 'E2E-013-no-station', runWhole)
         assert.throws(() => g.finalize(), (e) => /eng-E2E-007-9-nope/.test(e.message) && !/eng-E2E-013(,|\s|$)/.test(e.message))
-        assert.throws(() => gateOf('eng-E2E-013-1-xx'), /不符合任何案例或階段圖鍵/)
+        assert.throws(() => gateOf('eng-E2E-013-1-xx'), isUnknownNames)
     })
 
     it('[B12] token 選中缺陷案例但案例未執行(沒走到 runBaselineCase): 仍拋(只有實際記下缺陷者才豁免)', function() {
@@ -440,10 +445,10 @@ describe('createBaselineGate 已知缺陷紀錄(noteKnownDefect 與 finalize)', 
     it('[B19] noteKnownDefect 之 keys 型別: 僅省略 / undefined / null(整案)或圖鍵字串陣列(含空陣列)合法; 其餘拋錯且不留紀錄, 不把部分豁免擴大成整案', function() {
         for (let bad of ['E2E-018-4-d', {}, 0, ['E2E-018-4-d', 1], [''], [null]]) {
             let g = gateOf('eng-E2E-018-1-a,eng-E2E-018-4-d')
-            assert.throws(() => g.noteKnownDefect('eng', 'E2E-018-x', { keys: bad }), /keys 須省略/, JSON.stringify(bad))
+            assert.throws(() => g.noteKnownDefect('eng', 'E2E-018-x', { keys: bad }), { message: 'createBaselineGate: invalid opt.keys: must be omitted, null or an array of non-empty strings' }, JSON.stringify(bad))
             assert.throws(() => g.finalize(), /eng-E2E-018-1-a/) //前段 token 未被誤放
             let g2 = createBaselineGate({ langs: ['eng'], cases: caseDecl, argv: argvOf(), env: {}, log: null })
-            assert.throws(() => g2.noteKnownDefect('eng', 'E2E-018-x', { keys: bad }), /keys 須省略/)
+            assert.throws(() => g2.noteKnownDefect('eng', 'E2E-018-x', { keys: bad }), { message: 'createBaselineGate: invalid opt.keys: must be omitted, null or an array of non-empty strings' })
             assert.strict.deepStrictEqual(g2.finalize().knownDefects, []) //不留紀錄
         }
         let ok = createBaselineGate({ langs: ['eng'], cases: caseDecl, argv: argvOf(), env: {}, log: null })

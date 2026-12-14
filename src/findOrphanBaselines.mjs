@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -28,13 +29,13 @@ import path from 'path'
 function findOrphanBaselines(opt = {}) {
     let { cases, langs, pathOf, idPattern = /^(E2E-\d+)(?=-|$)/ } = opt
     if (!Array.isArray(cases)) {
-        throw new Error('findOrphanBaselines: cases 須為陣列')
+        throw new Error('findOrphanBaselines: invalid opt.cases: must be an array')
     }
     if (!Array.isArray(langs) || langs.length === 0) {
-        throw new Error('findOrphanBaselines: langs 須為非空陣列')
+        throw new Error('findOrphanBaselines: invalid opt.langs: must be a non-empty array')
     }
-    if (typeof pathOf !== 'function') {
-        throw new Error('findOrphanBaselines: pathOf 須為函數')
+    if (!isfun(pathOf)) {
+        throw new Error('findOrphanBaselines: invalid opt.pathOf: must be a function')
     }
     let decls = cases.map((c) => (typeof c === 'string' ? { name: c } : c))
     let idOf = (key) => {
@@ -48,7 +49,7 @@ function findOrphanBaselines(opt = {}) {
         let base = path.basename(tpl)
         let j = base.indexOf(MARK)
         if (j < 0) {
-            throw new Error(`findOrphanBaselines: pathOf(${lang}, key) 之圖鍵須在檔名內 (實得 ${tpl})`)
+            throw new Error('findOrphanBaselines: invalid opt.pathOf: must return a path whose file name contains the image key')
         }
         let dir = path.dirname(tpl)
         let prefix = base.slice(0, j)

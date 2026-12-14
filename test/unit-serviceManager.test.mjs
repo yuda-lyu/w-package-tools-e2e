@@ -214,12 +214,13 @@ describe('createServiceManager', function() {
     })
 
     it('參數檢查', function() {
-        assert.throws(() => createServiceManager({ services: [] }), /services/)
-        assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1 }] }), /spawn/)
-        assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1, spawn: () => {} }], failureMode: 'x' }), /failureMode/)
-        assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1, spawn: () => {}, beforeSpawn: 'x' }] }), /beforeSpawn/)
+        assert.throws(() => createServiceManager({ services: [] }), { message: 'createServiceManager: invalid opt.services: must be a non-empty array' })
+        assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1 }] }), { message: 'createServiceManager: invalid opt.services: must be an array of services each with name, port and spawn' })
+        assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1, spawn: () => {} }], failureMode: 'x' }), { message: 'createServiceManager: invalid opt.failureMode: must be one of once, sticky' })
+        assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1, spawn: () => {}, beforeSpawn: 'x' }] }), { message: 'createServiceManager: invalid opt.services: must be an array of services whose beforeSpawn is a function when given' })
+        assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1, spawn: () => {} }, { name: 'a', port: 2, spawn: () => {} }] }), { message: 'createServiceManager: invalid opt.services: must be an array of services with unique names' })
         let sm = createServiceManager({ services: [{ name: 'a', port: 1, spawn: () => {} }] })
-        assert.throws(() => sm.state('b'), /無此服務/)
+        assert.throws(() => sm.state('b'), { message: 'createServiceManager: invalid name: must be the name of a declared service' })
     })
 
 })

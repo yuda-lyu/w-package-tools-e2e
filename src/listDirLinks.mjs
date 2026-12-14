@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //dir 之目錄列舉中名為 name 之項目(Dirent); Windows 另以不分大小寫比對; 列舉不到(8.3短名等)或 dir 不可列舉時回 null
@@ -66,9 +67,9 @@ export function isLinkPath(p) {
  */
 function listDirLinks(root, opt = {}) {
     if (typeof root !== 'string' || root === '') {
-        throw new Error('listDirLinks: root 須為非空字串')
+        throw new Error('listDirLinks: invalid root: must be a non-empty string')
     }
-    let skip = opt && typeof opt.skip === 'function' ? opt.skip : null
+    let skip = opt && isfun(opt.skip) ? opt.skip : null
     let abs = path.resolve(root)
     let readTarget = (p) => {
         try {

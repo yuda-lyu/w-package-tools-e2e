@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //遞迴取最新修改時間之一般檔案; 不跟進連結(symlink、junction), 非一般檔案略過
@@ -87,11 +88,11 @@ function warnDistStale(opt = {}) {
     if (!Array.isArray(ignore) || ignore.some((re) => !(re instanceof RegExp))) {
         ignore = []
     }
-    if (log !== null && typeof log !== 'function') {
+    if (log !== null && !isfun(log)) {
         log = console.warn
     }
     let say = (s) => {
-        if (typeof log === 'function') {
+        if (isfun(log)) {
             log(s)
         }
     }

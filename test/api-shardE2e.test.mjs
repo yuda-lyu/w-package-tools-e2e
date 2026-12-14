@@ -460,30 +460,36 @@ describe('runShardedE2e', function() {
             let silent = { log: () => {} }
             let fpCfg = path.join(fx.root, 'test', 'tools', 'e2eShard.json')
             fs.writeFileSync(fpCfg, '{"officalOnly":[]}')
-            await assert.rejects(runShardedE2e({ root: fx.root, ...silent }), /含未知之鍵: officalOnly/)
+            //V19: 固定詞彙, 不回顯鍵名、埠值與檔名
+            await assert.rejects(runShardedE2e({ root: fx.root, ...silent }), { message: 'runShardedE2e: invalid config: must contain only the keys ports, instances, officialOnly, together, durations, exclude, portStep, portTries, portWaitMs' })
             fs.writeFileSync(fpCfg, '{bad')
-            await assert.rejects(runShardedE2e({ root: fx.root, ...silent }), /無法解析/)
+            await assert.rejects(runShardedE2e({ root: fx.root, ...silent }), { message: 'runShardedE2e: invalid config: must be a readable JSON file' })
+            //可讀之 JSON 而非物件(陣列、數字、字串、null)
+            for (let bad of ['[1]', '5', '"x"', 'null']) {
+                fs.writeFileSync(fpCfg, bad)
+                await assert.rejects(runShardedE2e({ root: fx.root, ...silent }), { message: 'runShardedE2e: invalid config: must be an object' }, bad)
+            }
             fs.rmSync(fpCfg)
-            await assert.rejects(runShardedE2e({ root: fx.root, availMemGb: 64, ...silent }), /未給 ports/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: 'x', ...silent }), /ports 須為基準埠陣列/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [70000], ...silent }), /ports 含不合法之埠\(須為 1 至 65535 之整數\)/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE, BASE + 100], instances: 2, availMemGb: 64, ...silent }), /同時為第 0 組與第 1 組所用/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [65500], instances: 2, availMemGb: 64, ...silent }), /超過 65535/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], officialOnly: ['e2e-x.test.mjs'], ...silent }), /officialOnly 含不存在之檔名/)
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], testDir: 'none', ...silent }), /沒有 e2e-\*\.test\.mjs/)
+            await assert.rejects(runShardedE2e({ root: fx.root, availMemGb: 64, ...silent }), { message: 'runShardedE2e: invalid opt.ports: must be given as an array of base ports (use [] when the project has no service)' })
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: 'x', ...silent }), { message: 'runShardedE2e: invalid opt.ports: must be an array' })
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: [70000], ...silent }), { message: 'runShardedE2e: invalid opt.ports: must be an array of integers from 1 to 65535' })
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE, BASE + 100], instances: 2, availMemGb: 64, ...silent }), { message: 'runShardedE2e: invalid opt.ports: must give distinct ports to all groups (adjust opt.ports or opt.portStep)' })
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: [65500], instances: 2, availMemGb: 64, ...silent }), { message: 'runShardedE2e: invalid opt.ports: must keep the port of every group (base port plus offset) at most 65535' })
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], officialOnly: ['e2e-x.test.mjs'], ...silent }), { message: 'planE2eShards: invalid opt.officialOnly: must be an array of file names listed in opt.files' })
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], testDir: 'none', ...silent }), /沒有 e2e-\*\.test\.mjs/) //找不到測試檔屬環境/狀態訊息(不屬輸入種類之描述), 維持原訊息
             //探測連結: workDir 之守門一旦失效, 來源樹連結檢查於複製之前拋錯, 不會把專案根複製進自己之內
             let fdProbe = path.join(fx.root, '_probeLink')
             fs.symlinkSync(path.join(fx.root, 'src'), fdProbe, 'junction')
             try {
-                await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: fx.root, ...silent }), /workDir 不可為專案根或其上層/)
-                await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: path.dirname(fx.root), ...silent }), /workDir 不可為專案根或其上層/)
+                await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: fx.root, ...silent }), { message: 'runShardedE2e: invalid opt.workDir: must be a directory that is neither the project root nor its ancestor' })
+                await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: path.dirname(fx.root), ...silent }), { message: 'runShardedE2e: invalid opt.workDir: must be a directory that is neither the project root nor its ancestor' })
             }
             finally {
                 fs.rmdirSync(fdProbe)
             }
-            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: path.join(fx.root, 'node_modules', 'x'), ...silent }), /workDir 不可位於/)
-            await assert.rejects(runShardedE2e({}), /root 為必填字串/)
-            await assert.rejects(runShardedE2e({ root: path.join(fx.root, 'none') }), /root 不存在/)
+            await assert.rejects(runShardedE2e({ root: fx.root, ports: [BASE], workDir: path.join(fx.root, 'node_modules', 'x'), ...silent }), { message: 'runShardedE2e: invalid opt.workDir: must be a directory outside node_modules, test/pics and .git' })
+            await assert.rejects(runShardedE2e({}), { message: 'runShardedE2e: invalid opt: must be an object with a non-empty string root' })
+            await assert.rejects(runShardedE2e({ root: path.join(fx.root, 'none') }), { message: 'runShardedE2e: invalid opt.root: must be an existing directory' })
             assert.strict.equal(fs.existsSync(tmp), false)
             assert.strict.deepEqual(fx.records(), [])
         })
@@ -498,8 +504,8 @@ describe('runShardedE2e', function() {
             finally {
                 delete process.env.E2E_REGEN
             }
-            await assert.rejects(runShardedE2e({ root: fx.root, mochaArgs: ['--baseline'], ...silent }), /不可含 --baseline/)
-            await assert.rejects(runShardedE2e({ root: fx.root, mochaArgs: ['--reporter', 'list'], ...silent }), /不可含 --reporter/)
+            await assert.rejects(runShardedE2e({ root: fx.root, mochaArgs: ['--baseline'], ...silent }), { message: 'runShardedE2e: invalid opt.mochaArgs: must be an array without --baseline, --reporter, -R, --parallel and -p' })
+            await assert.rejects(runShardedE2e({ root: fx.root, mochaArgs: ['--reporter', 'list'], ...silent }), { message: 'runShardedE2e: invalid opt.mochaArgs: must be an array without --baseline, --reporter, -R, --parallel and -p' })
             assert.strict.equal(fs.existsSync(path.join(fx.root, 'tmp')), false)
             let fx2 = mkFixture({ a: 'ok', b: 'ok' }, { noAdopt: true })
             await assert.rejects(runShardedE2e({ root: fx2.root, ...silent }), /未使用 resolveE2ePort 或 E2E_PORT_OFFSET/)

@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -41,7 +42,7 @@ async function composeBox(buf, box, opt = {}) {
     let br = Math.min(bounds.right - margin, box.right + pad)
     let bb = Math.min(bounds.bottom - margin, box.bottom + pad)
     if (guardSmall && (br - bl <= strokeWidth || bb - bt <= strokeWidth)) {
-        if (typeof opt.onSkip === 'function') {
+        if (isfun(opt.onSkip)) {
             opt.onSkip(`框過小(夾邊後 ${Math.round(br - bl)}x${Math.round(bb - bt)}px, 不足 stroke ${strokeWidth}px; 目標可能在畫面外或尺寸為 0)`)
         }
         return buf

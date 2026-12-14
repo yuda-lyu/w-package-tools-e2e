@@ -93,10 +93,12 @@ describe('normalizeShots', function() {
         assert.strict.deepStrictEqual(normalizeShots(null, 'k'), [])
     })
     it('非 Buffer、圖鍵重複、缺鍵、不支援型別皆拋錯', function() {
-        assert.throws(() => normalizeShots({ a: 'x' }, 'k'), /不是 Buffer/)
-        assert.throws(() => normalizeShots([{ name: 'a', buf: B('1') }, { name: 'a', buf: B('2') }], 'k'), /圖鍵重複/)
-        assert.throws(() => normalizeShots([{ buf: B('1') }], 'k'), /缺 name/)
-        assert.throws(() => normalizeShots(123, 'k'), /不支援/)
+        //V19: 固定詞彙, 不回顯案例名與圖鍵
+        assert.throws(() => normalizeShots({ a: 'x' }, 'k'), { message: 'normalizeShots: invalid result: must contain only Buffers' })
+        assert.throws(() => normalizeShots([{ name: 'a', buf: B('1') }, { name: 'a', buf: B('2') }], 'k'), { message: 'normalizeShots: invalid result: must contain unique keys' })
+        assert.throws(() => normalizeShots([{ buf: B('1') }], 'k'), { message: 'normalizeShots: invalid result[0]: must have a non-empty name or key' })
+        assert.throws(() => normalizeShots([{ name: 'a', buf: B('1') }, { buf: B('2') }], 'k'), { message: 'normalizeShots: invalid result[1]: must have a non-empty name or key' })
+        assert.throws(() => normalizeShots(123, 'k'), { message: 'normalizeShots: invalid result: must be a Buffer, an object or an array' })
     })
 })
 
@@ -268,8 +270,8 @@ describe('runBaselineCase', function() {
     })
 
     it('參數檢查: mode 與必填', async function() {
-        await assert.rejects(runBaselineCase({ ...baseOpt([]).opt, mode: 'x' }), /mode/)
-        await assert.rejects(runBaselineCase({ ...baseOpt([]).opt, pathOf: null }), /必填/)
+        await assert.rejects(runBaselineCase({ ...baseOpt([]).opt, mode: 'x' }), { message: 'runBaselineCase: invalid opt.mode: must be one of regen, compare' })
+        await assert.rejects(runBaselineCase({ ...baseOpt([]).opt, pathOf: null }), { message: 'runBaselineCase: invalid opt: must be an object with non-empty lang and name, and functions launch, run and pathOf' })
     })
 
 })
@@ -328,7 +330,7 @@ describe('runBaselineCase 部分已知缺陷(createKnownDefect shots + defectSta
         let s = front3()
         assert.strict.equal(createKnownDefect('x', { shots: s }).shots, s)
         assert.strict.equal('shots' in createKnownDefect('x', { shots: null }), false)
-        assert.throws(() => createKnownDefect('x', { shots: 'abc' }), /shots/)
+        assert.throws(() => createKnownDefect('x', { shots: 'abc' }), { message: 'createKnownDefect: invalid opt.shots: must be a Buffer, an object or an array' })
     })
 
     it('[A01/A02] 未走到缺陷而回傳 4 張: 與現行相同, 4 張全寫 / 全比; stages 檢查不因 defectStages 放寬', async function() {
@@ -517,10 +519,10 @@ describe('runBaselineCase 部分已知缺陷(createKnownDefect shots + defectSta
 
     it('[A16] defectStages 組態錯誤於開瀏覽器前拋出: 無 stages / 含 stages 外之鍵 / 非陣列 / 含空字串', async function() {
         for (let [over, re] of [
-            [{ stages: null }, /須與 stages 併用/],
-            [{ defectStages: ['E2E-018-9-zz'] }, /不在 stages 內之圖鍵 \[E2E-018-9-zz\]/],
-            [{ defectStages: 'E2E-018-4-d' }, /須為圖鍵字串陣列/],
-            [{ defectStages: [''] }, /須為圖鍵字串陣列/],
+            [{ stages: null }, 'runBaselineCase: invalid opt.defectStages: must be used together with opt.stages'],
+            [{ defectStages: ['E2E-018-9-zz'] }, 'runBaselineCase: invalid opt.defectStages: must be an array of keys listed in opt.stages'],
+            [{ defectStages: 'E2E-018-4-d' }, 'runBaselineCase: invalid opt.defectStages: must be an array of non-empty strings'],
+            [{ defectStages: [''] }, 'runBaselineCase: invalid opt.defectStages: must be an array of non-empty strings'],
         ]) {
             let launched = 0
             let a = mk([], {
@@ -530,7 +532,7 @@ describe('runBaselineCase 部分已知缺陷(createKnownDefect shots + defectSta
                     return fakeBrowser('b', [])
                 },
             })
-            await assert.rejects(runBaselineCase(a.opt), re)
+            await assert.rejects(runBaselineCase(a.opt), { message: re })
             assert.strict.equal(launched, 0)
         }
     })
@@ -822,7 +824,7 @@ describe('runBaselineCase 部分已知缺陷(createKnownDefect shots + defectSta
                 throw createKnownDefect('x', { shots: { 'E2E-018-1-a': 'not-a-buffer' } })
             },
         })
-        await assert.rejects(runBaselineCase(bad.opt), /不是 Buffer/)
+        await assert.rejects(runBaselineCase(bad.opt), { message: 'normalizeShots: invalid result: must contain only Buffers' })
         assert.strict.equal(bad.writes.length, 0)
     })
 })

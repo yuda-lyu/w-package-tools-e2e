@@ -4,6 +4,7 @@ import maskRegions from './maskRegions.mjs'
 import composeBox from './composeBox.mjs'
 import waitStyleSheets from './waitStyleSheets.mjs'
 import waitScrollIdle from './waitScrollIdle.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //被蓋住檢查之上緣探測點: 目標上緣往下之像素數(水平取中點)
@@ -146,7 +147,7 @@ async function captureStableWithBox(page, target, opt = {}) {
 
     //量框前先等樣式表載入(與 captureStable 同一組選項, 照常透傳給 capture; 本處不拋錯)
     if (captureOpts.waitStyles !== false) {
-        let fnStyles = typeof captureOpts.waitStylesFn === 'function' ? captureOpts.waitStylesFn : waitStyleSheets
+        let fnStyles = isfun(captureOpts.waitStylesFn) ? captureOpts.waitStylesFn : waitStyleSheets
         let st = await fnStyles(page, { timeout: pickMs(captureOpts.styleTimeoutMs, 30000) })
         let np = (st && Array.isArray(st.pending)) ? st.pending.length : 0
         let nf = (st && Array.isArray(st.failed)) ? st.failed.length : 0
@@ -155,8 +156,8 @@ async function captureStableWithBox(page, target, opt = {}) {
             console.warn(`[style-not-ready] captureStableWithBox 量框前樣式表未就緒(仍載入中 ${np} 個、載入失敗 ${nf} 個), 框可能依未套用樣式表之版面`)
         }
     }
-    let isLoc = (x) => x && typeof x === 'object' && typeof x.boundingBox === 'function'
-    let isMeasure = (x) => x && typeof x === 'object' && !isLoc(x) && typeof x.measure === 'function'
+    let isLoc = (x) => x && typeof x === 'object' && isfun(x.boundingBox)
+    let isMeasure = (x) => x && typeof x === 'object' && !isLoc(x) && isfun(x.measure)
     //數值矩形: 四個鍵皆為有限數字(數字或其十進位數字字串; NaN、Infinity、十六進位字串不是); 使用時以 toRect 轉為數字(檢測之值即使用之值, K4)
     let isNumRect = (x) => ['x', 'y', 'width', 'height'].every((k) => isenum(x[k]))
     let isRect = (x) => x && typeof x === 'object' && !isLoc(x) && !isMeasure(x) && isNumRect(x)
@@ -172,7 +173,7 @@ async function captureStableWithBox(page, target, opt = {}) {
         if (first) {
             //先等進行中之捲動結束: scrollIntoViewIfNeeded(CDP 瞬間捲動)會截斷進行中之平滑捲動(排程第 504 項)
             if (doWaitScrollIdle !== false) {
-                let fnIdle = typeof waitScrollIdleFn === 'function' ? waitScrollIdleFn : waitScrollIdle //非預期之輸入視為未給(K3)
+                let fnIdle = isfun(waitScrollIdleFn) ? waitScrollIdleFn : waitScrollIdle //非預期之輸入視為未給(K3)
                 let si = await fnIdle(page, { timeout: scrollIdleTimeoutMs })
                 if (si && si.idle === false) {
                     console.warn(`[box-scroll-busy] 等捲動結束逾時(${scrollIdleTimeoutMs}ms, 期間 scroll 事件 ${si.scrolls} 次), 照常捲入與量框`)

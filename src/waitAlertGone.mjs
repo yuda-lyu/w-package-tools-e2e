@@ -23,7 +23,7 @@
 async function waitAlertGone(page, opt = {}) {
     let { sel = '[id^="alt-"]', timeout = 30000 } = opt
     if (typeof sel !== 'string' || sel.trim() === '') {
-        throw new Error('waitAlertGone: sel 須為非空之選擇器字串')
+        throw new Error('waitAlertGone: invalid opt.sel: must be a non-empty selector string')
     }
     try {
         await page.waitForFunction((s) => document.querySelectorAll(s).length === 0, sel, { timeout, polling: 100 })

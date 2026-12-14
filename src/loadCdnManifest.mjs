@@ -49,7 +49,7 @@ function loadCdnManifest(input) {
     let m = input
     if (typeof input === 'string') {
         if (input === '') {
-            throw mkErr('loadCdnManifest: 清單路徑須為非空字串')
+            throw mkErr('loadCdnManifest: invalid input: must be a non-empty manifest file path')
         }
         try {
             //讀檔失敗之錯誤碼(ENOENT 等)與解析失敗(無 code)由 chkFsResult 區分, 下方依 code 或 'PARSE' 回報; 檔首 BOM 由 fsReadJson 移除後解析
@@ -60,25 +60,25 @@ function loadCdnManifest(input) {
         }
     }
     if (!m || typeof m !== 'object' || Array.isArray(m)) {
-        throw mkErr('loadCdnManifest: 清單須為物件或清單檔路徑')
+        throw mkErr('loadCdnManifest: invalid input: must be a manifest object or a manifest file path')
     }
     if (m.schema !== 1) {
-        throw mkErr('loadCdnManifest: 清單格式不符(schema 須為 1)')
+        throw mkErr('loadCdnManifest: invalid input.schema: must be 1')
     }
     let roots = {}
     if (m.roots !== undefined && m.roots !== null) {
         if (typeof m.roots !== 'object' || Array.isArray(m.roots)) {
-            throw mkErr('loadCdnManifest: roots 須為物件')
+            throw mkErr('loadCdnManifest: invalid input.roots: must be an object')
         }
         for (let [k, v] of Object.entries(m.roots)) {
             if (!isUrl(v)) {
-                throw mkErr(`loadCdnManifest: roots 之項目不合法(鍵 ${maskDiagText(k)})`)
+                throw mkErr('loadCdnManifest: invalid input.roots: must be an object of http(s) urls')
             }
             roots[k] = v
         }
     }
     if (!m.files || typeof m.files !== 'object' || Array.isArray(m.files)) {
-        throw mkErr('loadCdnManifest: files 須為物件(網址 → { sha256, size })')
+        throw mkErr('loadCdnManifest: invalid input.files: must be an object of url to { sha256, size }')
     }
     let files = {}
     for (let [u, e] of Object.entries(m.files)) {
@@ -88,7 +88,7 @@ function loadCdnManifest(input) {
             ok = typeof e.type === 'string' && RE_TYPE.test(e.type) && e.type.trim() !== ''
         }
         if (!ok) {
-            throw mkErr(`loadCdnManifest: files 之項目不合法(網址須為 http(s)、sha256 須為 64 碼十六進位、size 須為非負整數、type 須為 1 至 200 字之可見 ASCII): ${maskDiagText(u)}`, { url: maskDiagText(u) })
+            throw mkErr('loadCdnManifest: invalid input.files: must be an object of http(s) url to { sha256 of 64 hex digits, size of a non-negative integer, optional type of 1 to 200 printable ASCII characters }', { url: maskDiagText(u) })
         }
         files[u] = { sha256: e.sha256.toLowerCase(), size: e.size }
         if (hasType) {

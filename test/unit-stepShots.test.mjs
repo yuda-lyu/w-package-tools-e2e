@@ -68,10 +68,10 @@ describe('stepShots', function() {
 
     it('必填: before 省略(undefined)、after 省略、capture / act 非函數即拋錯; 操作拋錯時不拍後圖', async function() {
         let { log, capture } = mkLog()
-        await assert.rejects(() => stepShots('page', { capture, act: async () => {}, after: '#x' }), /before 不可省略/)
-        await assert.rejects(() => stepShots('page', { capture, before: '#b', act: async () => {} }), /after 為必填/)
-        await assert.rejects(() => stepShots('page', { before: '#b', act: async () => {}, after: '#x' }), /capture 須為函數/)
-        await assert.rejects(() => stepShots('page', { capture, before: '#b', after: '#x' }), /act 須為函數/)
+        await assert.rejects(() => stepShots('page', { capture, act: async () => {}, after: '#x' }), { message: 'stepShots: invalid opt.before: must be a target or null' })
+        await assert.rejects(() => stepShots('page', { capture, before: '#b', act: async () => {} }), { message: 'stepShots: invalid opt.after: must be a target or a function returning a target' })
+        await assert.rejects(() => stepShots('page', { before: '#b', act: async () => {}, after: '#x' }), { message: 'stepShots: invalid opt.capture: must be a function' })
+        await assert.rejects(() => stepShots('page', { capture, before: '#b', after: '#x' }), { message: 'stepShots: invalid opt.act: must be a function' })
         log.length = 0
         await assert.rejects(() => stepShots('page', {
             capture,

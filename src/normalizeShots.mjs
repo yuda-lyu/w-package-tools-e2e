@@ -30,7 +30,7 @@ function normalizeShots(result, name) {
         out = result.map((x, i) => {
             let key = x && (x.name !== undefined ? x.name : x.key)
             if (!key) {
-                throw new Error(`normalizeShots: ${name} 第 ${i} 張缺 name/key`)
+                throw new Error(`normalizeShots: invalid result[${i}]: must have a non-empty name or key`)
             }
             return { key: String(key), buf: x.buf }
         })
@@ -42,15 +42,15 @@ function normalizeShots(result, name) {
         out = Object.entries(result).map(([key, buf]) => ({ key, buf }))
     }
     else {
-        throw new Error(`normalizeShots: ${name} 之回傳型別不支援 (${typeof result})`)
+        throw new Error('normalizeShots: invalid result: must be a Buffer, an object or an array')
     }
     let keys = new Set()
     for (let s of out) {
         if (!Buffer.isBuffer(s.buf)) {
-            throw new Error(`normalizeShots: ${name} 之 ${s.key} 不是 Buffer`)
+            throw new Error('normalizeShots: invalid result: must contain only Buffers')
         }
         if (keys.has(s.key)) {
-            throw new Error(`normalizeShots: ${name} 之圖鍵重複 ${s.key}`)
+            throw new Error('normalizeShots: invalid result: must contain unique keys')
         }
         keys.add(s.key)
     }

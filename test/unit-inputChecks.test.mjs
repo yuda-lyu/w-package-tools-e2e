@@ -160,17 +160,18 @@ describe('unit-inputChecks', function() {
                 }
                 return null
             }
+            let M_BASE = 'resolveE2ePort: invalid basePort: must be an integer from 1 to 65535'
             let m1 = msgOf(() => resolveE2ePort(8080, { env: { E2E_PORT_OFFSET: '12ab' } }))
-            assert.ok(/E2E_PORT_OFFSET 須為非負整數/.test(m1), m1)
+            assert.strictEqual(m1, 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be a non-negative integer')
             assert.ok(!/12ab/.test(m1), `不得回顯位移之值: ${m1}`)
             let m2 = msgOf(() => resolveE2ePort('S3NT1N3L', { env: { E2E_PORT_OFFSET: '1' } }))
-            assert.ok(/基準埠須為/.test(m2), m2)
+            assert.strictEqual(m2, M_BASE)
             assert.ok(!/S3NT1N3L/.test(m2), `不得回顯基準埠: ${m2}`)
             let m3 = msgOf(() => resolveE2ePort(65500, { env: { E2E_PORT_OFFSET: '137' } }))
-            assert.ok(/超過 65535/.test(m3), m3)
+            assert.strictEqual(m3, 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be an offset that keeps the port at most 65535')
             assert.ok(!/65500|137|65637/.test(m3), `不得回顯基準埠、位移與算得之埠: ${m3}`)
             for (let bad of [0, -1, 65536, 1.5, 'x', '', null, undefined, NaN, Infinity, true, false, [8080], {}, '0x50', '1e400', 10n]) {
-                assert.throws(() => resolveE2ePort(bad, { env: { E2E_PORT_OFFSET: '1' } }), /基準埠須為/, typeof bad === 'bigint' ? String(bad) : JSON.stringify(bad))
+                assert.throws(() => resolveE2ePort(bad, { env: { E2E_PORT_OFFSET: '1' } }), { message: M_BASE }, typeof bad === 'bigint' ? String(bad) : JSON.stringify(bad))
             }
             assert.strictEqual(resolveE2ePort(' 8080 ', { env: { E2E_PORT_OFFSET: '1' } }), 8081, '數字字串去頭尾空白後轉換, 回傳數值')
             assert.strictEqual(resolveE2ePort('65535', { env: { E2E_PORT_OFFSET: '0' } }), '65535', '位移為 0 時原樣回傳(不驗證、不轉型, 與未支援位移前一致)')
@@ -190,19 +191,21 @@ describe('unit-inputChecks', function() {
         it('[IC06] runShardedE2e.ports: 元素須為 1 至 65535 之整數或其十進位字串(轉換一次); 陣列、布林、十六進位字串、小數無效; 訊息不回顯輸入值', async function() {
             let root = mkRoot()
             let run = (ports) => runShardedE2e({ root, ports, plan: true, availMemGb: 64, log: () => {} })
+            let M_PORTS = 'runShardedE2e: invalid opt.ports: must be an array of integers from 1 to 65535'
             for (let bad of [[0], [-1], [65536], [1.5], ['x'], [''], [null], [NaN], [Infinity], [true], [[8080]], [{}], ['0x50'], ['1e400'], [10n]]) {
-                await assert.rejects(run(bad), /ports 含不合法之埠/, typeof bad[0] === 'bigint' ? String(bad[0]) : JSON.stringify(bad))
+                await assert.rejects(run(bad), { message: M_PORTS }, typeof bad[0] === 'bigint' ? String(bad[0]) : JSON.stringify(bad))
             }
             let err = await run([71234, 'S3NT1N3L']).then(() => null, (e) => e)
-            assert.ok(err && /ports 含不合法之埠/.test(err.message), String(err && err.message))
+            assert.ok(err && err.message === M_PORTS, String(err && err.message))
             assert.ok(!/71234|S3NT1N3L/.test(err.message), `不得回顯輸入值: ${err.message}`)
             let r = await run(['8080', ' 8180 ', 8080])
             assert.strictEqual(r.planned, true, '數字字串與重複之埠可通過')
         })
 
         it('[IC07] reserveE2ePorts.basePorts: 數字字串視為埠(去頭尾空白), 十六進位字串、陣列、布林無效; 訊息不回顯輸入值', function() {
+            let M_BASEPORTS = 'reserveE2ePorts: invalid basePorts: must be an array of integers from 1 to 65535'
             for (let bad of [['0x50'], [[8080]], [true], [{}], ['1e400'], [10n]]) {
-                assert.throws(() => reserveE2ePorts(bad, { env: {} }), /basePorts 含不合法之埠/, typeof bad[0] === 'bigint' ? String(bad[0]) : JSON.stringify(bad))
+                assert.throws(() => reserveE2ePorts(bad, { env: {} }), { message: M_BASEPORTS }, typeof bad[0] === 'bigint' ? String(bad[0]) : JSON.stringify(bad))
             }
             let err = null
             try {
@@ -211,7 +214,7 @@ describe('unit-inputChecks', function() {
             catch (e) {
                 err = e
             }
-            assert.ok(err && /basePorts 含不合法之埠/.test(err.message), String(err && err.message))
+            assert.ok(err && err.message === M_BASEPORTS, String(err && err.message))
             assert.ok(!/71234|S3NT1N3L/.test(err.message), `不得回顯輸入值: ${err.message}`)
         })
 
@@ -229,7 +232,7 @@ describe('unit-inputChecks', function() {
         let flagged = async (over) => {
             let logs = []
             await runShardedE2e({ root, ports: [], plan: true, debug: true, availMemGb: 64, log: (s) => logs.push(String(s)), ...over })
-            return logs.filter((l) => /選項非預期/.test(l))
+            return logs.filter((l) => /^\[shard\] invalid opt\./.test(l))
         }
         let timerKeys = [['groupTimeoutMs', 14400000], ['progressMs', 300000], ['treeSampleMs', 10000]]
         let show = (v) => (typeof v === 'object' ? JSON.stringify(v) : String(v))
@@ -240,7 +243,7 @@ describe('unit-inputChecks', function() {
                 for (let bad of bads) {
                     let fl = await flagged({ [key]: bad })
                     assert.strictEqual(fl.length, 1, `${key}=${show(bad)} 應被記為非預期: ${JSON.stringify(fl)}`)
-                    assert.strictEqual(fl[0], `[shard] 選項非預期: ${key} 須為 1 至 2147483647 之整數, 改用預設 ${def}`, '固定詞彙(含期望之種類描述, 不含輸入值)')
+                    assert.strictEqual(fl[0], `[shard] invalid opt.${key}: must be an integer from 1 to 2147483647, using default ${def}`, '固定詞彙(V19 格式: 含期望之種類描述與預設, 不含輸入值)')
                 }
                 for (let good of [1, TIMER_MAX, 250000, '200', ' 200 ']) {
                     assert.deepStrictEqual(await flagged({ [key]: good }), [], `${key}=${show(good)} 為有效值`)
@@ -251,16 +254,16 @@ describe('unit-inputChecks', function() {
         it('[IC09] portWaitMs 同計時毫秒(1 至 2147483647); portStep 為 1 至 65535 之整數; portTries 為正整數; memPerInstanceGb 為正數: 其餘視為未給(取預設並於 debug 記錄)', async function() {
             //[鍵, 預設, 無效值, 有效值, 期望之種類描述]; portTries 之 4294967296 為正整數(count)之上界(含)以外
             let cases = [
-                ['portWaitMs', 1800000, [0, -1, 1.5, TIMER_MAX + 1, 3e9, '0x10', 'abc', true], [1, TIMER_MAX, '500'], '須為 1 至 2147483647 之整數'],
-                ['portStep', 100, [0, -1, 1.5, 65536, 70000, 1e21, '0x10', 'abc', true], [1, 65535, '100'], '須為 1 至 65535 之整數'],
-                ['portTries', 20, [0, -1, 1.5, NaN, Infinity, 4294967296, '0x10', 'abc', true], [1, 5, '5'], '須為正整數'],
-                ['memPerInstanceGb', 1.5, [0, -1, NaN, Infinity, '0x10', 'abc', true], [0.5, 2, '2'], '須為正數'],
+                ['portWaitMs', 1800000, [0, -1, 1.5, TIMER_MAX + 1, 3e9, '0x10', 'abc', true], [1, TIMER_MAX, '500'], 'an integer from 1 to 2147483647'],
+                ['portStep', 100, [0, -1, 1.5, 65536, 70000, 1e21, '0x10', 'abc', true], [1, 65535, '100'], 'an integer from 1 to 65535'],
+                ['portTries', 20, [0, -1, 1.5, NaN, Infinity, 4294967296, '0x10', 'abc', true], [1, 5, '5'], 'a positive integer'],
+                ['memPerInstanceGb', 1.5, [0, -1, NaN, Infinity, '0x10', 'abc', true], [0.5, 2, '2'], 'a positive number'],
             ]
             for (let [key, def, bads, goods, desc] of cases) {
                 for (let bad of bads) {
                     let fl = await flagged({ [key]: bad })
                     assert.strictEqual(fl.length, 1, `${key}=${show(bad)} 應被記為非預期: ${JSON.stringify(fl)}`)
-                    assert.strictEqual(fl[0], `[shard] 選項非預期: ${key} ${desc}, 改用預設 ${def}`, '固定詞彙(含期望之種類描述, 不含輸入值)')
+                    assert.strictEqual(fl[0], `[shard] invalid opt.${key}: must be ${desc}, using default ${def}`, '固定詞彙(V19 格式: 含期望之種類描述與預設, 不含輸入值)')
                 }
                 for (let good of goods) {
                     assert.deepStrictEqual(await flagged({ [key]: good }), [], `${key}=${show(good)} 為有效值`)
@@ -268,9 +271,24 @@ describe('unit-inputChecks', function() {
             }
         })
 
+        it('[IC09c] mochaArgs 須為字串陣列、exclude 須為陣列: 其餘視為未給(取預設並於 debug 記錄, 不含輸入值); null 與未給不記錄', async function() {
+            for (let bad of ['x', 5, true, {}, [1], ['--timeout', 5], [null]]) {
+                assert.deepStrictEqual(await flagged({ mochaArgs: bad }), ['[shard] invalid opt.mochaArgs: must be an array of strings, using default ["--timeout","180000"]'], `mochaArgs=${show(bad)}`)
+            }
+            for (let good of [undefined, null, [], ['--timeout', '5']]) {
+                assert.deepStrictEqual(await flagged({ mochaArgs: good }), [], `mochaArgs=${show(good)} 不記錄`)
+            }
+            for (let bad of ['x', 5, true, {}]) {
+                assert.deepStrictEqual(await flagged({ exclude: bad }), ['[shard] invalid opt.exclude: must be an array, using default []'], `exclude=${show(bad)}`)
+            }
+            for (let good of [undefined, null, [], ['docs']]) {
+                assert.deepStrictEqual(await flagged({ exclude: good }), [], `exclude=${show(good)} 不記錄`)
+            }
+        })
+
         it('[IC09b] exclude 之無效元素: 訊息不回顯輸入值(K9)', async function() {
             let err = await runShardedE2e({ root, ports: [], plan: true, availMemGb: 64, exclude: ['/S3NT1N3L/abs'], log: () => {} }).then(() => null, (e) => e)
-            assert.ok(err && /exclude 須為專案根內之相對路徑/.test(err.message), String(err && err.message))
+            assert.ok(err && err.message === 'runShardedE2e: invalid opt.exclude: must be an array of relative paths inside the project root', String(err && err.message))
             assert.ok(!/S3NT1N3L/.test(err.message), `不得回顯輸入值: ${err.message}`)
         })
 
@@ -572,7 +590,7 @@ describe('unit-inputChecks', function() {
                 console.error = orig
             }
             assert.strictEqual(lines.length, 1, JSON.stringify(lines))
-            assert.strictEqual(lines[0], 'createCdnLocal.routeLaunch: 掛路由失敗(code E_CDN_ARG): createCdnLocal: routeBrowser 之參數須為 Playwright 之 browser、context 或 page', '原因(經遮蔽)印到 stderr')
+            assert.strictEqual(lines[0], 'createCdnLocal.routeLaunch: 掛路由失敗(code E_CDN_ARG): createCdnLocal: invalid target: must be a Playwright browser, context or page', '原因(經遮蔽)印到 stderr')
         })
 
     })
@@ -715,7 +733,7 @@ describe('unit-inputChecks', function() {
         it('[IC18] exclude 為決定「不殺誰」之保護清單: 給了而非陣列、或含非 PID 之元素, 於查詢與下殺前即拋固定訊息(不回顯值), 不得靜默改用預設而殺到要保護之行程; 未給(undefined、null)取預設[process.pid]; 數字與十進位字串之 PID 皆生效', function() {
             for (let bad of ['321', 321, {}, [true], [1.5], [-1], [[1]], ['0x10'], ['abc'], [null], [TIMER_MAX * 2]]) {
                 let calls = []
-                assert.throws(() => killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: bad }), (e) => e.message === 'killPortListeners: opt.exclude 須為 PID(整數)之陣列', `exclude=${JSON.stringify(bad)}`)
+                assert.throws(() => killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: bad }), (e) => e.message === 'killPortListeners: invalid opt.exclude: must be an array of integer PIDs', `exclude=${JSON.stringify(bad)}`)
                 assert.strictEqual(calls.length, 0, `exclude=${JSON.stringify(bad)} 不得起任何子指令`)
             }
             for (let ex of [['321'], [321], [' 321 ']]) {
@@ -974,13 +992,13 @@ describe('unit-inputChecks', function() {
             assert.strictEqual(seen[0].alpha, 50, 'alpha \'50\' 轉為數字')
             assert.deepStrictEqual(seen[0].bg, [1, 2, 3], 'bg 轉為數字')
             for (let bad of [{ ...R, x: NaN }, { ...R, width: Infinity }, { ...R, y: '0x10' }, { ...R, height: true }, { ...R, x: '' }]) {
-                await assert.rejects(canvasInkRects(mkCanvasPage().page, [bad]), /rects 須為/, JSON.stringify(bad))
+                await assert.rejects(canvasInkRects(mkCanvasPage().page, [bad]), { message: 'canvasInkRects: invalid rects: must be an array of rectangles with numeric x, y, width and height' }, JSON.stringify(bad))
             }
             for (let bad of [NaN, Infinity, '0x10', true, null, -1, 256, 'abc', '']) {
-                await assert.rejects(canvasInkRects(mkCanvasPage().page, [R], { alpha: bad }), /alpha 須為/, `alpha=${String(bad)}`)
+                await assert.rejects(canvasInkRects(mkCanvasPage().page, [R], { alpha: bad }), { message: 'canvasInkRects: invalid opt.alpha: must be a number from 0 to 255' }, `alpha=${String(bad)}`)
             }
             for (let bad of [[NaN, 0, 0], [0, Infinity, 0], ['0x10', 1, 2], [true, 1, 2], [1, 2], 'abc', 5]) {
-                await assert.rejects(canvasInkRects(mkCanvasPage().page, [R], { bg: bad }), /bg 須為/, `bg=${JSON.stringify(bad)}`)
+                await assert.rejects(canvasInkRects(mkCanvasPage().page, [R], { bg: bad }), { message: 'canvasInkRects: invalid opt.bg: must be null or an array of 3 numbers' }, `bg=${JSON.stringify(bad)}`)
             }
             await canvasInkRects(page, [R], null) //opt 為 null 視為未給, 不拋 TypeError
         })
@@ -996,13 +1014,13 @@ describe('unit-inputChecks', function() {
             assert.deepStrictEqual(inkRect(R, '6'), inkRect(R, 6), 'pad 簡寫之數字字串')
             assert.deepStrictEqual(inkRect(R, { pad: '6' }), inkRect(R, { pad: 6 }), 'opt.pad 之數字字串')
             for (let bad of [{ x: NaN, y: 0, width: 1, height: 1 }, { x: 0, y: 0, width: Infinity, height: 1 }, { x: '0x10', y: 0, width: 1, height: 1 }, null, 5]) {
-                assert.throws(() => inkRect(bad), /inkRect: rect 須為/, JSON.stringify(bad))
+                assert.throws(() => inkRect(bad), { message: 'inkRect: invalid rect: must be a rectangle with numeric x, y, width and height' }, JSON.stringify(bad))
             }
             for (let bad of [Infinity, NaN, -1, true, '0x10']) {
-                assert.throws(() => inkRect(R, { pad: bad }), /inkRect: pad 須為非負數/, `opt.pad=${String(bad)}`)
+                assert.throws(() => inkRect(R, { pad: bad }), { message: 'inkRect: invalid pad: must be a non-negative number' }, `opt.pad=${String(bad)}`)
             }
-            assert.throws(() => inkRect(R, Infinity), /pad 須為非負數/, '簡寫 Infinity')
-            assert.throws(() => inkRect(R, NaN), /pad 須為非負數/, '簡寫 NaN')
+            assert.throws(() => inkRect(R, Infinity), { message: 'inkRect: invalid pad: must be a non-negative number' }, '簡寫 Infinity')
+            assert.throws(() => inkRect(R, NaN), { message: 'inkRect: invalid pad: must be a non-negative number' }, '簡寫 NaN')
         })
 
         it('[IC26] itemsUnionBox.inkPad: 有限非負數或數字字串(轉為數字後交給頁面); Infinity、NaN、負數、十六進位字串、布林拋原訊息', async function() {
@@ -1017,7 +1035,7 @@ describe('unit-inputChecks', function() {
                 assert.strictEqual(seen[seen.length - 1], exp, `inkPad=${String(v)}`)
             }
             for (let bad of [Infinity, NaN, -1, '0x10', true, 'abc', null]) {
-                assert.throws(() => itemsUnionBox(loc, { inkPad: bad }), /itemsUnionBox: inkPad 須為非負數/, `inkPad=${String(bad)}`)
+                assert.throws(() => itemsUnionBox(loc, { inkPad: bad }), { message: 'itemsUnionBox: invalid opt.inkPad: must be a non-negative number' }, `inkPad=${String(bad)}`)
             }
         })
 
@@ -1109,7 +1127,7 @@ describe('unit-inputChecks', function() {
             //BOM 不放寬檢核: 內容不合法者照樣拋錯
             let fpBomBad = path.join(fd, 'bomBad.json')
             fs.writeFileSync(fpBomBad, '\u{FEFF}' + JSON.stringify({ schema: 2, files: {} }), 'utf8')
-            assert.throws(() => loadCdnManifest(fpBomBad), /schema 須為 1/)
+            assert.throws(() => loadCdnManifest(fpBomBad), { message: 'loadCdnManifest: invalid input.schema: must be 1' })
         })
 
         it('[IC32] createDirLock.judge: owner.json 檔首有 BOM 仍能解析其 pid 與 token(持有者已不存在即判殘留, 不因 BOM 被當成「寫到一半」而只依時間判定)', function() {
@@ -1243,11 +1261,11 @@ describe('unit-inputChecks', function() {
                 }
                 return null
             }
-            assert.strictEqual(msgOf(() => resolveE2ePort(54001, { env: { 'BAD NAME!': 'abc' }, offsetEnv: 'BAD NAME!' })), 'offsetEnv 須為非負整數', '非識別字之變數名不寫入訊息')
-            assert.strictEqual(msgOf(() => resolveE2ePort(54001, { env: { MY_OFF: 'abc' }, offsetEnv: 'MY_OFF' })), 'MY_OFF 須為非負整數', '識別字之變數名寫入訊息')
-            assert.strictEqual(msgOf(() => resolveE2ePort(65500, { env: { E2E_PORT_OFFSET: '137' } })), 'resolveE2ePort: 基準埠加 E2E_PORT_OFFSET 後超過 65535')
-            assert.strictEqual(msgOf(() => resolveE2ePort(65500, { env: { MY_OFF: '137' }, offsetEnv: 'MY_OFF' })), 'resolveE2ePort: 基準埠加 MY_OFF 後超過 65535')
-            assert.strictEqual(msgOf(() => resolveE2ePort(65500, { env: { 'BAD NAME!': '137' }, offsetEnv: 'BAD NAME!' })), 'resolveE2ePort: 基準埠加 offsetEnv 後超過 65535', '非識別字之變數名以 offsetEnv 代稱')
+            assert.strictEqual(msgOf(() => resolveE2ePort(54001, { env: { 'BAD NAME!': 'abc' }, offsetEnv: 'BAD NAME!' })), 'resolveE2ePort: invalid offsetEnv: must be a non-negative integer', '非識別字之變數名不寫入訊息')
+            assert.strictEqual(msgOf(() => resolveE2ePort(54001, { env: { MY_OFF: 'abc' }, offsetEnv: 'MY_OFF' })), 'resolveE2ePort: invalid MY_OFF: must be a non-negative integer', '識別字之變數名寫入訊息')
+            assert.strictEqual(msgOf(() => resolveE2ePort(65500, { env: { E2E_PORT_OFFSET: '137' } })), 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be an offset that keeps the port at most 65535')
+            assert.strictEqual(msgOf(() => resolveE2ePort(65500, { env: { MY_OFF: '137' }, offsetEnv: 'MY_OFF' })), 'resolveE2ePort: invalid MY_OFF: must be an offset that keeps the port at most 65535')
+            assert.strictEqual(msgOf(() => resolveE2ePort(65500, { env: { 'BAD NAME!': '137' }, offsetEnv: 'BAD NAME!' })), 'resolveE2ePort: invalid offsetEnv: must be an offset that keeps the port at most 65535', '非識別字之變數名以 offsetEnv 代稱')
         })
 
         it('[IC35] getOptReader 之警告詞彙(opt.debug 為 true): pidExists.kill、resolveE2ePort.env 與 offsetEnv 無效時, 以固定詞彙警告(含 tag、鍵、期望之種類、預設值描述; 不含輸入值)', function() {

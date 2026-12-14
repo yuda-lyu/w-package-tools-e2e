@@ -35,7 +35,7 @@ let dryRun = false
 let need = (i) => {
     let v = argv[i]
     if (v === undefined || String(v).startsWith('--')) {
-        console.error(`${argv[i - 1]} 缺少值\n${usage}`)
+        console.error(`invalid ${argv[i - 1]}: must be followed by a value\n${usage}`)
         process.exit(2)
     }
     return v
@@ -54,7 +54,7 @@ for (let i = 0; i < argv.length; i++) {
     else if (a === '--max-diff') {
         let v = need(++i)
         if (!/^\d+$/.test(v)) {
-            console.error(`--max-diff 須為非負整數，實得「${v}」\n${usage}`)
+            console.error(`invalid --max-diff: must be a non-negative integer\n${usage}`)
             process.exit(2)
         }
         maxDiffPixels = Number(v)
@@ -72,7 +72,7 @@ for (let i = 0; i < argv.length; i++) {
         dryRun = true
     }
     else {
-        console.error(`不明參數「${a}」\n${usage}`)
+        console.error(`invalid argument: must be one of --pending, --since, --root, --max-diff, --crops, --json, --accept, --dry-run\n${usage}`)
         process.exit(2)
     }
 }

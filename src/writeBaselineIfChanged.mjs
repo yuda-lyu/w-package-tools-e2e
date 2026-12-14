@@ -3,6 +3,7 @@ import path from 'path'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -34,13 +35,13 @@ export function resolveKeepSame(opt = {}) {
         else {
             let s = String(raw).trim()
             if (!/^\d+$/.test(s)) {
-                throw new Error(`E2E_BASELINE_KEEP_MAXDIFF 須為非負整數，實得「${raw}」`)
+                throw new Error('invalid E2E_BASELINE_KEEP_MAXDIFF: must be a non-negative integer')
             }
             keepMaxDiff = Number(s)
         }
     }
     if (!Number.isInteger(keepMaxDiff) || keepMaxDiff < 0) {
-        throw new Error(`keepMaxDiff 須為非負整數，實得「${keepMaxDiff}」`)
+        throw new Error('invalid opt.keepMaxDiff: must be a non-negative integer')
     }
     return { keepSame, keepMaxDiff }
 }
@@ -106,9 +107,9 @@ async function writeBaselineIfChanged(buf, baselinePath, opt = {}) {
         return { written: false, reason: 'transient', numDiff: null }
     }
     let baseBuf = fs.readFileSync(baselinePath)
-    let cmpBuf = typeof toCompare === 'function' ? await toCompare(buf, baselinePath) : buf
+    let cmpBuf = isfun(toCompare) ? await toCompare(buf, baselinePath) : buf
     if (!Buffer.isBuffer(cmpBuf)) {
-        throw new Error('writeBaselineIfChanged: toCompare 須回傳 PNG 之 Buffer')
+        throw new Error('writeBaselineIfChanged: invalid opt.toCompare: must be a function returning a Buffer of a PNG')
     }
     let a = PNG.sync.read(cmpBuf)
     let b = PNG.sync.read(baseBuf)

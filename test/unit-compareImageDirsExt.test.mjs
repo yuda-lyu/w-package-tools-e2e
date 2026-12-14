@@ -20,6 +20,7 @@ let root = path.resolve('./test/_tmp/compareImageDirsExt')
 let dirA = path.join(root, 'A')
 let dirB = path.join(root, 'B')
 let dirS = path.join(root, 'S')
+let MSG_SBS_SAME = 'compareImageDirs: invalid opt.sideBySideDir: must be a directory different from dirA and dirB' //V19: 與來源夾同一夾(含別名)
 
 
 //逐像素相異之底圖(各像素各通道之值由位置決定, 搬位置或通道即不同), patch 為 [x, y, [r, g, b, a]] 陣列
@@ -125,7 +126,7 @@ describe('compareImageDirs 擴充: maxChannelDelta、onlyInA、sideBySideDir', f
         let nested = path.join(dirS, 'sub', 'deeper')
         let r = spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify([dirA, dirB, dirS, nested, plain])], { encoding: 'utf8', timeout: 20000, windowsHide: true })
         assert.strictEqual(r.status, 0, `status=${r.status} signal=${r.signal} error=${r.error && r.error.code} stderr=${String(r.stderr).slice(0, 300)}`)
-        assert.deepStrictEqual(JSON.parse(r.stdout.trim()), [path.join(dirS, 'd.png'), path.join(nested, 'd.png'), 'compareImageDirs: invalid opt.sideBySideDir: path or its nearest existing parent is not a directory'])
+        assert.deepStrictEqual(JSON.parse(r.stdout.trim()), [path.join(dirS, 'd.png'), path.join(nested, 'd.png'), 'compareImageDirs: invalid opt.sideBySideDir: must be a path whose nearest existing parent is a directory'])
     })
 
     it('[CI01] maxChannelDelta: 相異像素之 RGBA 四通道差之最大值(取各通道、各像素之最大); 相同者 0; missingInB、sizeMismatch 為 null', function() {
@@ -341,14 +342,14 @@ describe('compareImageDirs 擴充: maxChannelDelta、onlyInA、sideBySideDir', f
         assert.notStrictEqual(raw, path.normalize(raw), '前提: 送入者為未正規化之字串')
         let same = [dirA, dirA + path.sep, path.relative(process.cwd(), dirB), raw, `${dirA}${path.sep}.`]
         for (let v of same) {
-            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: v }), /must differ from dirA and dirB/, v)
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: v }), { message: MSG_SBS_SAME }, v)
         }
         assert.ok(fs.readFileSync(path.join(dirA, 'd.png')).equals(bytesA), '來源 A 未被覆寫')
         assert.ok(fs.readFileSync(path.join(dirB, 'd.png')).equals(bytesB), '來源 B 未被覆寫')
         //自身為既有檔案、或最近之既有上層為檔案: 以固定詞彙先拒(不待首次寫入才以系統訊息失敗; 無差異檔時亦拒)
         let fileAsDir = path.join(root, 'plain-file')
         fs.writeFileSync(fileAsDir, 'x')
-        let notDir = /invalid opt\.sideBySideDir: path or its nearest existing parent is not a directory$/
+        let notDir = { message: 'compareImageDirs: invalid opt.sideBySideDir: must be a path whose nearest existing parent is a directory' }
         for (let v of [fileAsDir, path.join(fileAsDir, 'sub', 'deeper')]) {
             assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: v }), notDir, v)
             assert.throws(() => compareImageDirs(dirA, dirA, { sideBySideDir: v }), notDir, `${v}(無差異檔)`)
@@ -370,11 +371,11 @@ describe('compareImageDirs 擴充: maxChannelDelta、onlyInA、sideBySideDir', f
         let link = path.join(root, 'alias-of-A')
         fs.symlinkSync(dirA, link, 'junction') //Windows 為 junction(免系統管理員權限), 其他平台為目錄符號連結
         try {
-            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: link }), /must differ from dirA and dirB/, '連結別名')
-            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: `${link}${path.sep}.` }), /must differ from dirA and dirB/, '連結別名(帶 ., 未經 path.join 正規化)')
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: link }), { message: MSG_SBS_SAME }, '連結別名')
+            assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: `${link}${path.sep}.` }), { message: MSG_SBS_SAME }, '連結別名(帶 ., 未經 path.join 正規化)')
             if (process.platform === 'win32') {
-                assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: dirA.toUpperCase() }), /must differ from dirA and dirB/, '大小寫不同')
-                assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: dirB.toLowerCase() }), /must differ from dirA and dirB/, '大小寫不同(B)')
+                assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: dirA.toUpperCase() }), { message: MSG_SBS_SAME }, '大小寫不同')
+                assert.throws(() => compareImageDirs(dirA, dirB, { sideBySideDir: dirB.toLowerCase() }), { message: MSG_SBS_SAME }, '大小寫不同(B)')
             }
             assert.deepStrictEqual(listFiles(dirA), ['d.png'], '拒絕先於寫入: 來源夾內未多出檔')
             assert.ok(fs.readFileSync(path.join(dirA, 'd.png')).equals(bytesA), '來源 A 未被覆寫')
@@ -438,7 +439,7 @@ describe('compareImageDirs 擴充: maxChannelDelta、onlyInA、sideBySideDir', f
     })
 
     //[CI14] 原為「來源夾不存在時 sideBySideDir 與之大小寫同一性」; 來源夾不存在已一律拋錯(見 [CI16]), 該前提不再可達, 改釘「來源夾之檢查先於 sideBySideDir 之同一性比對」之順序
-    it('[CI14] 來源夾之檢查先於 sideBySideDir 之同一性比對: 來源夾不存在時報 dirA 或 dirB 之訊息, 不是 must differ(不論 sideBySideDir 與之是否同名或僅大小寫相異)', function() {
+    it('[CI14] 來源夾之檢查先於 sideBySideDir 之同一性比對: 來源夾不存在時報 dirA 或 dirB 之訊息, 不是 sideBySideDir 之同一性訊息(不論 sideBySideDir 與之是否同名或僅大小寫相異)', function() {
         let a = path.join(root, 'CaseA')
         let alias = path.join(root, 'casea')
         write(dirA, 'x.png', enc(mkPng(3, 3)))
@@ -569,7 +570,7 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
         assert.ok(!fs.existsSync(dirS), '無效 opt 不得寫任何檔(含類別實例與繼承鍵所帶之 sideBySideDir)')
     })
 
-    it('[CI18] opt.threshold、opt.maxDiffPixels(dspec K3): 給了而無效(超出範圍、非數字、字串型數字、NaN、Infinity 等)取預設且不拋錯; 有效值(含邊界 0、1 與 maxDiffPixels 之 Infinity)照用', function() {
+    it('[CI18] opt.threshold、opt.maxDiffPixels(dspec K3): 給了而無效(超出範圍、非數字、非十進位寫法之字串、NaN、Infinity 等)取預設且不拋錯; 有效值(含邊界 0、1 與 maxDiffPixels 之 Infinity)照用; 十進位數字字串之有效情形見 [CI23]', function() {
         let g = [100, 100, 100]
         //thr.png: 一個大差異點(黑對灰, 預設 0.1 即計入)與一個小差異點(R +30, 僅 threshold 小於約 0.07 才計入)
         write(dirA, 'thr.png', enc(solid(12, 12, g, [[3, 3, [0, 0, 0]], [8, 8, [130, 100, 100]]])))
@@ -586,7 +587,8 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
         assert.strictEqual(at({ threshold: 0.05 }, 'thr.png').numDiff, 2, '前提: 較小之有效 threshold 多計小差異點')
         assert.strictEqual(at({ threshold: 0 }, 'thr.png').numDiff, 2, 'threshold 0 為有效值')
         assert.strictEqual(at({ threshold: 1 }, 'thr.png').numDiff, 0, 'threshold 1 為有效值')
-        for (let v of [-1, -1e-9, 1.0000001, 2, Infinity, -Infinity, NaN, '0.05', '', true, [], {}, () => 0.05]) {
+        //字串型數字之有效情形(去頭尾空白之十進位寫法)見 [CI23]; 此處只列無效之字串(非十進位寫法、超出範圍、溢位)
+        for (let v of [-1, -1e-9, 1.0000001, 2, Infinity, -Infinity, NaN, '', ' ', 'abc', '0x10', '0b1', 'Infinity', '-0.05', '1.0000001', '2', '1e400', '0.05abc', '0,05', true, [], {}, () => 0.05]) {
             assert.strictEqual(at({ threshold: v }, 'thr.png').numDiff, 1, `threshold ${lab(v)} 無效, 取預設`)
         }
         //maxDiffPixels
@@ -594,10 +596,13 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
         assert.strictEqual(at(undefined, 'mx.png').withinTolerance, true, '前提: 預設 100 內')
         assert.strictEqual(at(undefined, 'big.png').numDiff, 400, '前提')
         assert.strictEqual(at(undefined, 'big.png').withinTolerance, false, '前提: 超出預設 100')
-        for (let v of [-1, -1e-9, -Infinity, NaN, '2', '', true, [], {}, () => 0]) {
+        for (let v of [-1, -1e-9, -Infinity, NaN, '', ' ', 'abc', '0x10', 'Infinity', '-Infinity', '-1', '1e400', '2abc', '2,5', true, [], {}, () => 0]) {
             assert.strictEqual(at({ maxDiffPixels: v }, 'mx.png').withinTolerance, true, `maxDiffPixels ${lab(v)} 無效, 取預設 100`)
         }
-        assert.strictEqual(at({ maxDiffPixels: '400' }, 'big.png').withinTolerance, false, '字串型數字無效(不轉換), 取預設 100')
+        //大圖(numDiff 400 > 預設 100)以無效之字串給大容差: 仍取預設 100 而超出(不得誤當有效值或 Infinity 而放行)
+        for (let v of ['Infinity', '0x1000', 'abc', '1e400']) {
+            assert.strictEqual(at({ maxDiffPixels: v }, 'big.png').withinTolerance, false, `maxDiffPixels ${lab(v)} 無效, 取預設 100(大圖超出)`)
+        }
         assert.strictEqual(at({ maxDiffPixels: 0 }, 'mx.png').withinTolerance, false, '0 為有效值')
         assert.strictEqual(at({ maxDiffPixels: 2.5 }, 'mx.png').withinTolerance, false, '非整數為有效值')
         assert.strictEqual(at({ maxDiffPixels: 3 }, 'mx.png').withinTolerance, true)
@@ -614,7 +619,7 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
         assert.strictEqual(at(undefined, 'e101.png').numDiff, 101, '前提: 恰 101 個不同像素')
         assert.strictEqual(at({ maxDiffPixels: 100 }, 'e100.png').withinTolerance, true, '前提: 明給 100, 恰 100 個在容差內')
         assert.strictEqual(at({ maxDiffPixels: 100 }, 'e101.png').withinTolerance, false, '前提: 明給 100, 101 個超出')
-        for (let v of [undefined, NaN, -1, '100']) {
+        for (let v of [undefined, NaN, -1, 'abc']) {
             let opt = v === undefined ? undefined : { maxDiffPixels: v }
             assert.strictEqual(at(opt, 'e100.png').withinTolerance, true, `maxDiffPixels ${lab(v)}(預設 100): 恰 100 個在容差內`)
             assert.strictEqual(at(opt, 'e101.png').withinTolerance, false, `maxDiffPixels ${lab(v)}(預設 100): 101 個超出`)
@@ -776,6 +781,80 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
         let r2 = compareImageDirs(dirA, dirB, { sideBySideDir: dirS })
         assert.ok(!fs.existsSync(dirS), '只在一側者不寫並排圖')
         assert.deepStrictEqual(r2.files.find((f) => f.file === 'Sbs.png').sideBySide, null)
+    })
+
+    it('[CI23] opt.threshold、opt.maxDiffPixels 收十進位數字字串(去頭尾空白, 同 wsemi isenum; dspec K3、K4: 檢測之值即使用之值): 結果與同值之數字相同; 無效之字串仍取預設且不拋錯; 有效之字串不警告、無效者警告不含值', function() {
+        let g = [100, 100, 100]
+        //與 [CI18] 同樣之夾具: thr.png(大差異點 + 僅 threshold 小於約 0.07 才計入之小差異點)、mx.png(numDiff 3)、big.png(numDiff 400)
+        write(dirA, 'thr.png', enc(solid(12, 12, g, [[3, 3, [0, 0, 0]], [8, 8, [130, 100, 100]]])))
+        write(dirB, 'thr.png', enc(solid(12, 12, g)))
+        write(dirA, 'mx.png', enc(solid(12, 12, g, [[1, 1, [0, 0, 0]], [5, 5, [0, 0, 0]], [9, 9, [0, 0, 0]]])))
+        write(dirB, 'mx.png', enc(solid(12, 12, g)))
+        write(dirA, 'big.png', enc(solid(20, 20, [0, 0, 0])))
+        write(dirB, 'big.png', enc(solid(20, 20, [255, 255, 255])))
+        let at = (opt, f) => compareImageDirs(dirA, dirB, opt).files.find((x) => x.file === f)
+        let thr = (v) => at({ threshold: v }, 'thr.png').numDiff
+        let within = (v, f) => at({ maxDiffPixels: v }, f).withinTolerance
+        //前提: 有效之數字使結果與預設不同(否則「字串被取為預設」與「字串被轉為該值」分不出)
+        assert.deepStrictEqual([thr(undefined), thr(0.05), thr(0), thr(1)], [1, 2, 2, 0], '前提: threshold 0.05、0 多計小差異點, 1 全不計, 預設 0.1 只計大差異點')
+        assert.deepStrictEqual([within(undefined, 'mx.png'), within(2, 'mx.png'), within(undefined, 'big.png'), within(400, 'big.png')], [true, false, false, true], '前提: maxDiffPixels 2 使 mx 超出, 400 使 big 在內, 預設 100 則相反')
+        //threshold: 各種十進位寫法(去頭尾空白、正負號、小數點省略整數或小數、科學記號、前導與尾隨之零)與同值之數字同結果
+        for (let [s, n] of [['0.05', 0.05], [' 0.05 ', 0.05], ['\t0.05\n', 0.05], ['+0.05', 0.05], ['.05', 0.05], ['5e-2', 0.05], ['0.0500', 0.05], ['0', 0], ['-0', 0], ['0.', 0], ['1', 1], [' 1 ', 1], ['1.0', 1], ['1e0', 1], ['+1', 1]]) {
+            assert.strictEqual(thr(s), thr(n), `threshold ${lab(s)} 應同數字 ${n}`)
+        }
+        //maxDiffPixels: 同上; mx.png(numDiff 3)與 big.png(numDiff 400)各取界線兩側
+        for (let [s, n] of [['2', 2], [' 2 ', 2], ['2.5', 2.5], ['3', 3], ['+3', 3], ['3.0', 3], ['3e0', 3], ['0', 0], ['-0', 0], ['0.', 0], ['.5', 0.5]]) {
+            assert.strictEqual(within(s, 'mx.png'), within(n, 'mx.png'), `maxDiffPixels ${lab(s)} 應同數字 ${n}(mx.png)`)
+        }
+        for (let [s, n] of [['399', 399], ['400', 400], [' 400 ', 400], ['4e2', 400], ['0400', 400], ['+400.0', 400], ['401', 401]]) {
+            assert.strictEqual(within(s, 'big.png'), within(n, 'big.png'), `maxDiffPixels ${lab(s)} 應同數字 ${n}(big.png)`)
+        }
+        assert.deepStrictEqual(['2', '3', '399', '400'].map((s) => within(s, s === '2' || s === '3' ? 'mx.png' : 'big.png')), [false, true, false, true], '界線: 2<3、399<400 兩側')
+        //數字型之 Infinity 為 maxDiffPixels 之有效值(既有行為); 字串 'Infinity'、包裝物件、超出範圍之 threshold 字串仍無效(取預設)
+        assert.strictEqual(within(Infinity, 'big.png'), true, '數字型 Infinity 有效')
+        // eslint-disable-next-line no-new-wrappers
+        for (let v of ['Infinity', '+Infinity', 'infinity', '1e400', '0x1000', new Number(400), new String('400'), ['400'], { valueOf: () => 400 }]) {
+            assert.strictEqual(within(v, 'big.png'), false, `maxDiffPixels ${lab(v)} 無效, 取預設 100(big.png 超出)`)
+        }
+        for (let v of ['-1', '-0.5', ' -1 ']) {
+            assert.strictEqual(within(v, 'mx.png'), true, `maxDiffPixels ${lab(v)} 為負值, 無效, 取預設 100`)
+        }
+        // eslint-disable-next-line no-new-wrappers
+        for (let v of ['0.0500x', '5e', 'e2', '0.05.1', '0.05 0.06', new Number(0.05), new String('0.05')]) {
+            assert.strictEqual(thr(v), 1, `threshold ${lab(v)} 無效, 取預設`)
+        }
+        //整體結果: 字串與數字給法之回傳逐欄全等
+        assert.deepStrictEqual(compareImageDirs(dirA, dirB, { threshold: ' 0.05 ', maxDiffPixels: '2.5' }), compareImageDirs(dirA, dirB, { threshold: 0.05, maxDiffPixels: 2.5 }))
+        assert.notDeepStrictEqual(compareImageDirs(dirA, dirB, { threshold: '0.05', maxDiffPixels: '2' }), compareImageDirs(dirA, dirB), '前提: 與預設之結果不同')
+        //檢測之值即使用之值: 存取器只讀一次(轉為數值後用同一個值)
+        let reads = { threshold: 0, maxDiffPixels: 0 }
+        let opt = {
+            get threshold() {
+                reads.threshold++
+                return '0.05'
+            },
+            get maxDiffPixels() {
+                reads.maxDiffPixels++
+                return '2'
+            },
+        }
+        let r = compareImageDirs(dirA, dirB, opt)
+        assert.deepStrictEqual(reads, { threshold: 1, maxDiffPixels: 1 }, '各鍵之存取器只讀一次')
+        assert.deepStrictEqual(r, compareImageDirs(dirA, dirB, { threshold: 0.05, maxDiffPixels: 2 }), '以讀到之字串轉為數值使用')
+        //debug: 有效之字串不警告; 無效之字串各一則警告, 不含傳入之值
+        getOptReader.resetWarned()
+        let ok = []
+        compareImageDirs(dirA, dirB, { threshold: ' 0.05 ', maxDiffPixels: '2', debug: true, funLog: (m) => ok.push(m) })
+        assert.deepStrictEqual(ok, [], '有效之字串不警告')
+        getOptReader.resetWarned()
+        let bad = []
+        compareImageDirs(dirA, dirB, { threshold: '0x10', maxDiffPixels: 'abc123', debug: true, funLog: (m) => bad.push(m) })
+        let tag = '[w-package-tools-e2e compareImageDirs]'
+        assert.deepStrictEqual(bad.slice().sort(), [
+            `${tag} invalid opt.maxDiffPixels: must be a non-negative number, using default 100`,
+            `${tag} invalid opt.threshold: must be a number from 0 to 1, using default 0.1`,
+        ])
+        assert.ok(bad.every((m) => !m.includes('0x10') && !m.includes('abc123')), '警告不含傳入之值')
     })
 
 })

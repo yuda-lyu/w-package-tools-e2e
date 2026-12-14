@@ -23,7 +23,7 @@ import collectDomText from './collectDomText.mjs'
 async function assertTextSpec(page, spec, opt = {}) {
     let { label = '' } = opt
     if (!spec || (spec.mode !== 'text' && spec.mode !== 'absentText')) {
-        throw new Error(`assertTextSpec: spec.mode 須為 text 或 absentText${label ? ` (${label})` : ''}`)
+        throw new Error('assertTextSpec: invalid spec.mode: must be one of text, absentText')
     }
     let has = await pageHasText(page, spec.value)
     if (spec.mode === 'text' && !has) {

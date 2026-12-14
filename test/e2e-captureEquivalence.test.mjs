@@ -677,7 +677,7 @@ describe('量測型目標: gridContentBox、itemsUnionBox(無伺服器)', functi
         assert.strict.deepStrictEqual([all.x, all.y, all.x + all.width], [30, 10, 650], '未給 within: 整頁查找、夾在視窗內(far 在視窗外不計)')
         assert.strict.equal(await itemsUnionBox('.none', { within: '#tree' }).measure(page), null)
         assert.strict.equal(await itemsUnionBox('.it', { within: '#nope' }).measure(page), null)
-        assert.throws(() => itemsUnionBox(''), /itemsUnionBox: itemSel 須為非空/)
+        assert.throws(() => itemsUnionBox(''), { message: 'itemsUnionBox: invalid itemSel: must be a non-empty selector string, an array of selector strings or a Locator' })
     })
 
     it('itemsUnionBox fit: 無邊界之整列文字改量墨跡、flex 列改量可見子元素聯集(外擴 4); 有邊框之晶片仍量元素本身(含內距與邊框)', async function() {
@@ -734,7 +734,7 @@ describe('量測型目標: gridContentBox、itemsUnionBox(無伺服器)', functi
         assert.strict.deepStrictEqual([t0.x, t0.width], [raw.t.x, raw.t.w], 'inkPad:0 即原墨跡')
         let noFit = await itemsUnionBox('#s').measure(page)
         assert.strict.deepStrictEqual([noFit.x, noFit.width], [raw.s.x, raw.s.w], '未給 fit: 不外擴')
-        assert.throws(() => itemsUnionBox('#t', { fit: true, inkPad: -1 }), /inkPad 須為非負數/)
+        assert.throws(() => itemsUnionBox('#t', { fit: true, inkPad: -1 }), { message: 'itemsUnionBox: invalid opt.inkPad: must be a non-negative number' })
         //底色與背後相同(白頁上之白卡)不算可見邊界 → 量內容並外擴墨跡; 灰頁上之白卡 → 元素本身
         await page.setContent(`<div style="position:absolute;left:100px;top:100px;width:500px;font:16px sans-serif">
             <div id="w1" style="background:#fff">Event Statistics</div>
@@ -930,7 +930,7 @@ describe('量測型目標: gridContentBox、itemsUnionBox(無伺服器)', functi
         //逾時: 拋錯含仍在之浮窗數
         await page.setContent(`<div id="alt-x1">a</div><div id="alt-x2">b</div>`)
         await assert.rejects(waitAlertGone(page, { timeout: 300 }), /300ms 內提示浮窗未消失\(仍有 2 個/)
-        await assert.rejects(waitAlertGone(page, { sel: '' }), /sel 須為非空之選擇器字串/)
+        await assert.rejects(waitAlertGone(page, { sel: '' }), { message: 'waitAlertGone: invalid opt.sel: must be a non-empty selector string' })
     })
 
     it('captureStableWithBox 捲入: 目標比可視區大且已部分入鏡 → 預設仍捲入並告警 [box-scroll]; scrollTall:false 與 itemsUnionBox(loc,{scroll:null}) 皆不捲動(框可見部分)', async function() {
@@ -1007,9 +1007,9 @@ describe('量測型目標: gridContentBox、itemsUnionBox(無伺服器)', functi
         let box = inkRect(a, { neighbors: [b] })
         assert.strict.equal(box.x + box.width + 3.5, 50 + 76, '收斂到墨跡: 框線中心在墨跡間隙正中')
         //參數檢查
-        await assert.rejects(canvasInkRects(page, [{ x: 1 }]), /rects 須為/)
-        await assert.rejects(canvasInkRects(page, [loose1], { alpha: 300 }), /alpha 須為/)
-        await assert.rejects(canvasInkRects(page, [loose1], { bg: [1, 2] }), /bg 須為/)
+        await assert.rejects(canvasInkRects(page, [{ x: 1 }]), { message: 'canvasInkRects: invalid rects: must be an array of rectangles with numeric x, y, width and height' })
+        await assert.rejects(canvasInkRects(page, [loose1], { alpha: 300 }), { message: 'canvasInkRects: invalid opt.alpha: must be a number from 0 to 255' })
+        await assert.rejects(canvasInkRects(page, [loose1], { bg: [1, 2] }), { message: 'canvasInkRects: invalid opt.bg: must be null or an array of 3 numbers' })
         await assert.rejects(canvasInkRects(page, [loose1], { canvas: '#nope' }), /找不到指定之 canvas/)
     })
 
@@ -1021,7 +1021,7 @@ describe('量測型目標: gridContentBox、itemsUnionBox(無伺服器)', functi
         let bySel = await itemsUnionBox('#msg', { fit: true }).measure(page)
         let byLoc = await itemsUnionBox(page.getByText('Connecting...').first(), { fit: true }).measure(page)
         assert.strict.deepStrictEqual(byLoc, bySel, 'Locator 與選擇器量得相同')
-        assert.throws(() => itemsUnionBox({}), /itemSel 須為非空之選擇器字串、其陣列或 Locator/)
+        assert.throws(() => itemsUnionBox({}), { message: 'itemsUnionBox: invalid itemSel: must be a non-empty selector string, an array of selector strings or a Locator' })
         let m = itemsUnionBox(page.getByText('Connecting...').first(), { fit: true })
         assert.ok(m.scroll && typeof m.scroll.evaluateAll === 'function', '未給 within: 捲該 Locator')
         let buf = await captureStableWithBox(page, m, fast)

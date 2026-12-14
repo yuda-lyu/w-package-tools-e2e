@@ -3,6 +3,7 @@ import path from 'path'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
 import listDirLinks, { isLinkPath } from './listDirLinks.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //目錄列舉所得之項目是否為不得往下走、不得搬動之連結: lstat 認得者, 或 Dirent 判為連結而 lstat 回報為資料夾者(掛載點型目錄連結)
@@ -205,13 +206,16 @@ function moveFilesNoOverwrite(from, to) {
  */
 function removeE2eInstance(opt = {}) {
     let { instRoot, workDir, pendingMoves = [], targets = [], rmDir, log } = opt
-    if (typeof instRoot !== 'string' || instRoot === '' || typeof workDir !== 'string' || workDir === '') {
-        throw new Error('removeE2eInstance: instRoot 與 workDir 為必填字串')
+    if (typeof instRoot !== 'string' || instRoot === '') {
+        throw new Error('removeE2eInstance: invalid opt.instRoot: must be a non-empty string')
     }
-    if (typeof log !== 'function') {
+    if (typeof workDir !== 'string' || workDir === '') {
+        throw new Error('removeE2eInstance: invalid opt.workDir: must be a non-empty string')
+    }
+    if (!isfun(log)) {
         log = console.log
     }
-    if (typeof rmDir !== 'function') {
+    if (!isfun(rmDir)) {
         //預設遞迴刪除(占用類錯誤有上限重試, 失敗拋錯由下方 step 'rm' 攔下; 標的須為實體資料夾或不存在, 其內連結只移除連結本身)
         //retries 取 33: 其總等待 25*33*34=28050ms, 對齊改版前 fs.rmSync(maxRetries 10、retryDelay 500)之線性退避總等待 27500ms
         rmDir = (dir) => {

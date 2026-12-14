@@ -27,7 +27,7 @@ function rowBoxSel(rowIndex, opt = {}) {
     }
     return order.map((k) => {
         if (!cont[k]) {
-            throw new Error(`rowBoxSel: order 元素須為 pinned-left 或 center，實得「${k}」`)
+            throw new Error('rowBoxSel: invalid opt.order: must be an array of pinned-left or center')
         }
         return `${p}${cont[k]} .ag-row[row-index="${rowIndex}"]`
     })

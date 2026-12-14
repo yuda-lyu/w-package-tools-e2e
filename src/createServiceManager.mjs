@@ -8,6 +8,7 @@ import resolveE2ePort from './resolveE2ePort.mjs'
 import isChildAlive from './isChildAlive.mjs'
 import { getActiveE2ePortReservation } from './reserveE2ePorts.mjs'
 import { describePortOwners, judgePortOwner } from './reapShardProcesses.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //就緒後核對與 restart 查監聽者: 查詢失敗或對方片刻後就離開(他人之 portfinder 試綁定、舊實例結束中)時先重試
@@ -114,23 +115,23 @@ function createServiceManager(opt = {}) {
         verifyOwner = null,
     } = opt
     //非預期之輸入視為未給, 改用預設(輸入參數之檢測機制 K3)
-    exec = typeof exec === 'function' ? exec : undefined
-    verifyOwner = typeof verifyOwner === 'function' ? verifyOwner : null
+    exec = isfun(exec) ? exec : undefined
+    verifyOwner = isfun(verifyOwner) ? verifyOwner : null
     //計時毫秒: 數字或其十進位數字字串(轉換一次, K4), 不超過 2147483647(超過者交給計時器會被改為 1 毫秒而空轉); 超界、非數字者視為未給
     pollMs = pickTimer(pollMs, 500, 1)
     portReleasePollMs = pickTimer(portReleasePollMs, 200, 1)
     ownerRetryMs = pickTimer(ownerRetryMs, 1000, 0)
     //等待上限毫秒(與現在時刻相減比較, 非計時器): 非負數字或其十進位數字字串
     portReleaseTimeoutMs = isenum(portReleaseTimeoutMs, { min: 0 }) ? Number(portReleaseTimeoutMs) : 5000
-    sleep = typeof sleep === 'function' ? sleep : defaultSleep
+    sleep = isfun(sleep) ? sleep : defaultSleep
     let trace = getTrace(opt)
     let resOf = () => reservation || getActiveE2ePortReservation()
     let ownersOf = (port) => describePortOwners(port, { exec })
     if (!Array.isArray(services) || services.length === 0) {
-        throw new Error('createServiceManager: services 為必填陣列')
+        throw new Error('createServiceManager: invalid opt.services: must be a non-empty array')
     }
     if (!['once', 'sticky'].includes(failureMode)) {
-        throw new Error(`createServiceManager: failureMode 須為 once 或 sticky，實得「${failureMode}」`)
+        throw new Error('createServiceManager: invalid opt.failureMode: must be one of once, sticky')
     }
     //埠位移: port 改為實際埠(未位移時原值); url 依實際埠組成(給字串者只在位移時改埠)
     let svcs = services.map((s) => {
@@ -138,7 +139,7 @@ function createServiceManager(opt = {}) {
         let url = `http://${host}:${port}/`
         if (Object.prototype.hasOwnProperty.call(s, 'url')) {
             url = s.url
-            if (typeof url === 'function') {
+            if (isfun(url)) {
                 url = url(port)
             }
             else if (port !== s.port && typeof url === 'string') {
@@ -146,7 +147,7 @@ function createServiceManager(opt = {}) {
                 //協定預設埠(http 80、https 443)於 URL 物件為空字串
                 let uPort = u.port || (u.protocol === 'http:' ? '80' : (u.protocol === 'https:' ? '443' : ''))
                 if (Number(uPort) !== Number(s.port) || uPort === '') {
-                    throw new Error(`createServiceManager: 服務 ${s.name} 之 url 埠(${u.port || '協定預設'})不等於 port ${s.port}，E2E_PORT_OFFSET 下無法位移; 請改給 url 函數 (port)=>網址`)
+                    throw new Error('createServiceManager: invalid opt.services: must be an array of services whose url is a function or has the same port as the service port')
                 }
                 u.port = String(port)
                 url = u.toString()
@@ -160,14 +161,14 @@ function createServiceManager(opt = {}) {
     })
     let names = new Set()
     for (let s of svcs) {
-        if (!s.name || !s.port || typeof s.spawn !== 'function') {
-            throw new Error('createServiceManager: 每個服務須有 name、port、spawn')
+        if (!s.name || !s.port || !isfun(s.spawn)) {
+            throw new Error('createServiceManager: invalid opt.services: must be an array of services each with name, port and spawn')
         }
-        if (s.beforeSpawn !== undefined && s.beforeSpawn !== null && typeof s.beforeSpawn !== 'function') {
-            throw new Error(`createServiceManager: 服務 ${s.name} 之 beforeSpawn 須為函數`)
+        if (s.beforeSpawn !== undefined && s.beforeSpawn !== null && !isfun(s.beforeSpawn)) {
+            throw new Error('createServiceManager: invalid opt.services: must be an array of services whose beforeSpawn is a function when given')
         }
         if (names.has(s.name)) {
-            throw new Error(`createServiceManager: 服務名稱重複 ${s.name}`)
+            throw new Error('createServiceManager: invalid opt.services: must be an array of services with unique names')
         }
         names.add(s.name)
     }
@@ -179,7 +180,7 @@ function createServiceManager(opt = {}) {
     let byName = (name) => {
         let s = svcs.find((x) => x.name === name)
         if (!s) {
-            throw new Error(`createServiceManager: 無此服務 ${name}`)
+            throw new Error('createServiceManager: invalid name: must be the name of a declared service')
         }
         return s
     }
@@ -291,7 +292,7 @@ function createServiceManager(opt = {}) {
         if (res && st.proc) {
             let pid = st.proc.pid
             let p = res.noteOwn(st.proc)
-            if (p && typeof p.then === 'function') {
+            if (p && isfun(p.then)) {
                 //回調內之任何拋錯與 rejection 一律吞掉(只是告知, 不得影響服務就緒或產生 unhandled rejection)
                 p.then((r) => {
                     if (trace) {
@@ -389,7 +390,7 @@ function createServiceManager(opt = {}) {
             }
             st.pm = null
         }
-        if (typeof onCleanup === 'function') {
+        if (isfun(onCleanup)) {
             onCleanup()
         }
     }

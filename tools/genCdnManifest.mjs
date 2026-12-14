@@ -27,7 +27,7 @@ for (let i = 0; i < args.length; i++) {
     }
     else if (['--roots', '--out', '--note', '--concurrency', '--url'].includes(a)) {
         if (!needVal(i)) {
-            bad(`${a} 缺值`)
+            bad(`invalid ${a}: must be followed by a value`)
             parsed = false
             break
         }
@@ -40,29 +40,29 @@ for (let i = 0; i < args.length; i++) {
         }
     }
     else {
-        bad(`未知之參數 ${a}`)
+        bad('invalid argument: must be one of --roots, --out, --note, --concurrency, --url, --check')
         parsed = false
         break
     }
 }
 
 if (parsed && !opt.out) {
-    bad('須給 --out <manifest.json>')
+    bad('invalid --out: must be a manifest json path')
     parsed = false
 }
 if (parsed && !opt.roots && opt.urls.length === 0) {
-    bad('須給 --roots <檔> 或至少一個 --url <網址>')
+    bad('invalid --roots: must be given unless at least one --url is given')
     parsed = false
 }
 if (parsed && opt.roots && opt.urls.length > 0) {
-    bad('--roots 與 --url 擇一')
+    bad('invalid --url: must be omitted when --roots is given')
     parsed = false
 }
 let conc
 if (parsed && opt.concurrency !== undefined) {
     conc = Number(opt.concurrency)
     if (!Number.isSafeInteger(conc) || conc < 1 || conc > 16) {
-        bad('--concurrency 須為 1 至 16 之整數')
+        bad('invalid --concurrency: must be an integer from 1 to 16')
         parsed = false
     }
 }

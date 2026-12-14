@@ -1,5 +1,6 @@
 import delay from 'wsemi/src/delay.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 const MAX_TIMER_MS = 2147483647
@@ -50,16 +51,16 @@ const MAX_TIMER_MS = 2147483647
 async function pollUntil(label, fn, opt = {}) {
     let { timeout = 30000, interval = 200, attemptTimeout = null } = opt
     if (typeof label !== 'string' || label === '') {
-        throw new Error('pollUntil: label 須為非空字串')
+        throw new Error('pollUntil: invalid label: must be a non-empty string')
     }
-    if (typeof fn !== 'function') {
-        throw new Error('pollUntil: fn 須為函數')
+    if (!isfun(fn)) {
+        throw new Error('pollUntil: invalid fn: must be a function')
     }
     if (!(typeof timeout === 'number' && timeout > 0)) {
-        throw new Error('pollUntil: timeout 須為正數')
+        throw new Error('pollUntil: invalid opt.timeout: must be a positive number')
     }
     if (!(typeof interval === 'number' && interval > 0)) {
-        throw new Error('pollUntil: interval 須為正數')
+        throw new Error('pollUntil: invalid opt.interval: must be a positive number')
     }
     //選用之 attemptTimeout: 非正數之非預期輸入視為未給(依輸入參數檢測規格 K3; 既有之 timeout／interval 拋錯維持不變)
     if (!(typeof attemptTimeout === 'number' && attemptTimeout > 0)) {

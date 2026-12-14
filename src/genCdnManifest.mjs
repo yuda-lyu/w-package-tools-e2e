@@ -6,6 +6,7 @@ import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import pmMap from 'wsemi/src/pmMap.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
 import { cdnNativeFetch, cdnMimeOf } from './createCdnLocal.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 let RE_URL = /^https?:\/\/[^\s#]+$/
@@ -91,14 +92,14 @@ async function genCdnManifest(opt) {
         roots = Object.fromEntries(roots.map((u) => [u, u]))
     }
     if (!roots || typeof roots !== 'object' || Object.keys(roots).length === 0) {
-        throw mkErr('genCdnManifest: opt.roots 須為非空之物件(鍵 → 網址)或網址陣列')
+        throw mkErr('genCdnManifest: invalid opt.roots: must be a non-empty object of key to url, or an array of urls')
     }
-    for (let [k, u] of Object.entries(roots)) {
+    for (let u of Object.values(roots)) {
         if (typeof u !== 'string' || !RE_URL.test(u)) {
-            throw mkErr(`genCdnManifest: opt.roots 之網址須為 http(s) 且不含空白與 #(鍵 ${maskDiagText(k)})`)
+            throw mkErr('genCdnManifest: invalid opt.roots: must contain only http(s) urls without whitespace or #')
         }
     }
-    let fetchFn = typeof o.fetch === 'function' ? o.fetch : cdnNativeFetch()
+    let fetchFn = isfun(o.fetch) ? o.fetch : cdnNativeFetch()
     if (!fetchFn) {
         throw mkErr('genCdnManifest: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)')
     }

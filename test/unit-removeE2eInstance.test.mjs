@@ -237,8 +237,9 @@ describe('removeE2eInstance', function() {
         ]) {
             assert.throws(() => removeE2eInstance({ instRoot, workDir, targets: [], log: () => {}, rmDir: () => assert.fail('不得刪除') }), (err) => err.step === 'guard')
         }
-        assert.throws(() => removeE2eInstance({}), /instRoot 與 workDir 為必填/)
-        assert.throws(() => removeE2eInstance({ instRoot: 1, workDir: c.work }), /instRoot 與 workDir 為必填/)
+        assert.throws(() => removeE2eInstance({}), { message: 'removeE2eInstance: invalid opt.instRoot: must be a non-empty string' })
+        assert.throws(() => removeE2eInstance({ instRoot: 1, workDir: c.work }), { message: 'removeE2eInstance: invalid opt.instRoot: must be a non-empty string' })
+        assert.throws(() => removeE2eInstance({ instRoot: c.work }), { message: 'removeE2eInstance: invalid opt.workDir: must be a non-empty string' })
         assert.strict.equal(c.intact(), true)
         assert.strict.equal(fs.existsSync(c.dst), true)
         cleanupCase(c)
@@ -308,8 +309,8 @@ describe('listDirLinks', function() {
 
     it('[S-L4] 枚舉失敗拋錯, 不視為沒有連結; 參數錯誤拋錯', function() {
         assert.throws(() => listDirLinks(path.join(fd, 'none')), /ENOENT/)
-        assert.throws(() => listDirLinks(''), /root 須為非空字串/)
-        assert.throws(() => listDirLinks(1), /root 須為非空字串/)
+        assert.throws(() => listDirLinks(''), { message: 'listDirLinks: invalid root: must be a non-empty string' })
+        assert.throws(() => listDirLinks(1), { message: 'listDirLinks: invalid root: must be a non-empty string' })
     })
 
 })

@@ -33,12 +33,12 @@ function inkRect(rect, opt = INK_PAD) {
     let isRect = (r) => !!r && typeof r === 'object' && ['x', 'y', 'width', 'height'].every((k) => isenum(r[k]))
     let toRect = (r) => ({ x: Number(r.x), y: Number(r.y), width: Number(r.width), height: Number(r.height) })
     if (!isRect(rect)) {
-        throw new Error('inkRect: rect 須為 {x,y,width,height} 之數值矩形')
+        throw new Error('inkRect: invalid rect: must be a rectangle with numeric x, y, width and height')
     }
     rect = toRect(rect)
     let { pad = INK_PAD, neighbors = [] } = (typeof opt === 'number' || isenum(opt)) ? { pad: opt } : (opt || {})
     if (!isenum(pad, { min: 0 })) {
-        throw new Error('inkRect: pad 須為非負數')
+        throw new Error('inkRect: invalid pad: must be a non-negative number')
     }
     pad = Number(pad)
     let left = rect.x - pad

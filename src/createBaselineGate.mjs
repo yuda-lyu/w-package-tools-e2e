@@ -5,6 +5,7 @@ import { PNG } from 'pngjs'
 import sep from 'wsemi/src/sep.mjs'
 import findOrphanBaselines from './findOrphanBaselines.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //讀取命令列旗標之值: 旗標存在時須有值且值不得為另一個旗標(防 `--names --langs cht` 把 --langs 吃成名單)
@@ -15,11 +16,11 @@ function readFlag(argv, flag) {
     }
     let v = argv[i + 1]
     if (v === undefined || String(v).startsWith('--')) {
-        throw new Error(`${flag} 缺少值 (其後須接以逗號分隔之清單)`)
+        throw new Error(`invalid ${flag}: must be followed by a comma-separated list`)
     }
     let items = sep(String(v), ',')
     if (items.length === 0) {
-        throw new Error(`${flag} 之值為空`)
+        throw new Error(`invalid ${flag}: must be a non-empty comma-separated list`)
     }
     return items
 }
@@ -90,21 +91,21 @@ function createBaselineGate(opt = {}) {
         maxDiffPixels = 100,
         log = console.log,
     } = opt
-    let pathOf = typeof opt.pathOf === 'function' ? opt.pathOf : null
+    let pathOf = isfun(opt.pathOf) ? opt.pathOf : null
     if (!Array.isArray(langs) || langs.length === 0) {
-        throw new Error('createBaselineGate: langs 為必填陣列')
+        throw new Error('createBaselineGate: invalid opt.langs: must be a non-empty array')
     }
     if (!Array.isArray(cases) || cases.length === 0) {
-        throw new Error('createBaselineGate: cases 為必填陣列')
+        throw new Error('createBaselineGate: invalid opt.cases: must be a non-empty array')
     }
     let decls = cases.map((c) => (typeof c === 'string' ? { name: c } : { ...c }))
     let seen = new Set()
     for (let c of decls) {
         if (!c.name) {
-            throw new Error('createBaselineGate: 案例宣告缺 name')
+            throw new Error('createBaselineGate: invalid opt.cases: must be an array of case names or objects with a non-empty name')
         }
         if (seen.has(c.name)) {
-            throw new Error(`createBaselineGate: 案例鍵重複 ${c.name}`)
+            throw new Error('createBaselineGate: invalid opt.cases: must be an array of unique case names')
         }
         seen.add(c.name)
     }
@@ -120,7 +121,7 @@ function createBaselineGate(opt = {}) {
     if (langItems) {
         for (let l of langItems) {
             if (!langs.includes(l)) {
-                throw new Error(`--langs 之「${l}」不是已宣告語系 (${langs.join(', ')})`)
+                throw new Error(`invalid --langs: must be a comma-separated list of ${langs.join(', ')}`)
             }
         }
     }
@@ -130,7 +131,7 @@ function createBaselineGate(opt = {}) {
     let wm = readFlag(argv, '--write-mode')
     let writeMode = wm ? wm[0] : 'all'
     if (!['all', 'missing', 'changed'].includes(writeMode)) {
-        throw new Error(`--write-mode 須為 all、missing 或 changed，實得「${writeMode}」`)
+        throw new Error('invalid --write-mode: must be one of all, missing, changed')
     }
 
     let outDir = env[outDirEnv] ? String(env[outDirEnv]) : null
@@ -175,7 +176,7 @@ function createBaselineGate(opt = {}) {
                 }
             }
             if (scope && !selLangs.includes(scope[0])) {
-                throw new Error(`--names 之「${t}」限定語系 ${scope[0]}，與 --langs 衝突`)
+                throw new Error('invalid --names: must only name languages selected by --langs')
             }
             let tLangs = scope || selLangs
             let hit = false
@@ -186,10 +187,10 @@ function createBaselineGate(opt = {}) {
                 let exactAll = cs.filter((c) => (c.stages || []).includes(rest))
                 let exactStage = exactAll.filter((c) => !c.compareOnly)
                 if (exactStage.length > 1) {
-                    throw new Error(`--names 之「${t}」同時是多個案例之階段圖鍵: ${exactStage.map((c) => c.name).join(', ')}`)
+                    throw new Error('invalid --names: must be a stage key owned by exactly one case')
                 }
                 if (exactStage.length === 0 && exactAll.length > 0) {
-                    throw new Error(`--names 之「${t}」屬只比對之案例 ${exactAll.map((c) => c.name).join(', ')}，不產圖`)
+                    throw new Error('invalid --names: must not select compare-only cases (they produce no images)')
                 }
                 if (exactStage.length === 1) {
                     let c = exactStage[0]
@@ -203,7 +204,7 @@ function createBaselineGate(opt = {}) {
                 if (byCase.length > 0) {
                     let co = byCase.filter((c) => c.compareOnly)
                     if (co.length > 0) {
-                        throw new Error(`--names 之「${t}」命中只比對之案例 ${co.map((c) => c.name).join(', ')}，不產圖(共用他案標準圖)`)
+                        throw new Error('invalid --names: must not select compare-only cases (they produce no images)')
                     }
                     for (let c of byCase) {
                         let s = pick(lang, c)
@@ -224,7 +225,7 @@ function createBaselineGate(opt = {}) {
                 }
                 let byStagePrefix = prefixAll.filter(([c]) => !c.compareOnly)
                 if (byStagePrefix.length === 0 && prefixAll.length > 0) {
-                    throw new Error(`--names 之「${t}」屬只比對之案例 ${[...new Set(prefixAll.map(([c]) => c.name))].join(', ')}，不產圖`)
+                    throw new Error('invalid --names: must not select compare-only cases (they produce no images)')
                 }
                 if (byStagePrefix.length > 0) {
                     for (let [c, st] of byStagePrefix) {
@@ -240,7 +241,7 @@ function createBaselineGate(opt = {}) {
                 if (byId.length > 0) {
                     for (let c of byId) {
                         if (c.compareOnly) {
-                            throw new Error(`--names 之「${t}」屬只比對之案例 ${c.name}，不產圖`)
+                            throw new Error('invalid --names: must not select compare-only cases (they produce no images)')
                         }
                         let s = pick(lang, c)
                         s.filters.push({ fn: (k) => boundary(k, rest), ti })
@@ -250,7 +251,7 @@ function createBaselineGate(opt = {}) {
                 }
             }
             if (!hit) {
-                throw new Error(`--names 之「${t}」不符合任何案例或階段圖鍵；可用之鍵:\n${available()}`)
+                throw new Error(`invalid --names: must be a declared case name or stage key; available keys:\n${available()}`)
             }
         })
     }
@@ -327,7 +328,7 @@ function createBaselineGate(opt = {}) {
     function noteKnownDefect(lang, caseName, o = {}) {
         let { keys = null, message = '', ref = '' } = o
         if (keys !== null && (!Array.isArray(keys) || keys.some((k) => typeof k !== 'string' || k === ''))) {
-            throw new Error('createBaselineGate: noteKnownDefect 之 keys 須省略、null(整案)或圖鍵字串陣列')
+            throw new Error('createBaselineGate: invalid opt.keys: must be omitted, null or an array of non-empty strings')
         }
         known.push({ lang, name: caseName, keys: Array.isArray(keys) ? keys.slice() : null, message, ref })
         if (!filtered) {
@@ -376,7 +377,7 @@ function createBaselineGate(opt = {}) {
 
     //由 runBaselineCase 告知標準圖路徑函數(建立篩選器時未給 pathOf 者)
     function usePathOf(fn) {
-        if (!pathOf && typeof fn === 'function') {
+        if (!pathOf && isfun(fn)) {
             pathOf = fn
         }
     }
@@ -394,7 +395,7 @@ function createBaselineGate(opt = {}) {
     function finalize() {
         let problems = []
         let summary = known.map((k) => ({ ...k, keys: k.keys === null ? null : k.keys.slice() }))
-        if (summary.length > 0 && typeof log === 'function') {
+        if (summary.length > 0 && isfun(log)) {
             for (let k of summary) {
                 log(`[baseline-gate] 已知缺陷未產: ${k.lang}-${k.name}${k.keys ? ` → ${k.keys.length > 0 ? k.keys.join(', ') : '(部分缺陷; 未列缺陷步圖鍵)'}` : ' (整案)'}${k.ref ? ` (${k.ref})` : ''}`)
             }

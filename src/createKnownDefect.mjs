@@ -33,7 +33,7 @@ function createKnownDefect(message, opt = {}) {
     err.ref = ref
     if (shots !== undefined && shots !== null) {
         if (typeof shots !== 'object') {
-            throw new Error(`createKnownDefect: shots 須為 Buffer、物件或陣列(格式同 run 之回傳)，實得 ${typeof shots}`)
+            throw new Error('createKnownDefect: invalid opt.shots: must be a Buffer, an object or an array')
         }
         err.shots = shots
     }

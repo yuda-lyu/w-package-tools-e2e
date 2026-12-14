@@ -1,6 +1,7 @@
 import isenum from 'wsemi/src/isenum.mjs'
 import { INK_PAD } from './inkRect.mjs'
 import { BOX_PAD, BOX_STROKE } from './composeBox.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 /**
@@ -64,16 +65,16 @@ function itemsUnionBox(itemSel, opt = {}) {
     let { within = '', scroll, fit = false, inkPad = INK_PAD, graphics = true, graphicAreas = null } = opt
     let areaSels = graphicAreas === null || graphicAreas === undefined || graphicAreas === false ? [] : (Array.isArray(graphicAreas) ? graphicAreas : [graphicAreas])
     if (!areaSels.every((s) => typeof s === 'string' && s.trim() !== '')) {
-        throw new Error('itemsUnionBox: graphicAreas 須為非空選擇器字串或其陣列')
+        throw new Error('itemsUnionBox: invalid opt.graphicAreas: must be a non-empty selector string or an array of non-empty selector strings')
     }
-    let isLoc = !!itemSel && typeof itemSel === 'object' && !Array.isArray(itemSel) && typeof itemSel.evaluateAll === 'function'
+    let isLoc = !!itemSel && typeof itemSel === 'object' && !Array.isArray(itemSel) && isfun(itemSel.evaluateAll)
     let sel = isLoc ? '' : (Array.isArray(itemSel) ? itemSel.join(', ') : itemSel)
     if (!isLoc && (typeof sel !== 'string' || sel.trim() === '')) {
-        throw new Error('itemsUnionBox: itemSel 須為非空之選擇器字串、其陣列或 Locator')
+        throw new Error('itemsUnionBox: invalid itemSel: must be a non-empty selector string, an array of selector strings or a Locator')
     }
     //inkPad 為有限之非負數(數字或其十進位數字字串; NaN、Infinity 不是), 轉換一次後使用(K4)
     if (!isenum(inkPad, { min: 0 })) {
-        throw new Error('itemsUnionBox: inkPad 須為非負數')
+        throw new Error('itemsUnionBox: invalid opt.inkPad: must be a non-negative number')
     }
     inkPad = Number(inkPad)
     if (scroll === undefined) {

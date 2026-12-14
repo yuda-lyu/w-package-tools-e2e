@@ -62,6 +62,7 @@ import sleepSync from './sleepSync.mjs'
 import isChildAlive from './isChildAlive.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 import reapShardProcesses, { describePortOwners, keyOf, listProcessTable, parseProcessTable, processTableCommand, sampleShardKnown } from './reapShardProcesses.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 let OFFSET_ENV = 'E2E_PORT_OFFSET'
@@ -109,13 +110,13 @@ function offsetOf(env, base) {
 
 function checkBases(basePorts) {
     if (!Array.isArray(basePorts)) {
-        throw new Error('reserveE2ePorts: basePorts 須為基準埠陣列')
+        throw new Error('reserveE2ePorts: invalid basePorts: must be an array')
     }
     //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉換一次, K4); 訊息為固定詞彙, 不回顯輸入值(K9)
     //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素, 不被 every 略過)
     let list = Array.from(basePorts)
     if (!list.every((p) => iseint(p, { use: 'port' }))) {
-        throw new Error('reserveE2ePorts: basePorts 含不合法之埠(須為 1 至 65535 之整數)')
+        throw new Error('reserveE2ePorts: invalid basePorts: must be an array of integers from 1 to 65535')
     }
     return [...new Set(list.map(Number))]
 }
@@ -307,10 +308,10 @@ export function createE2ePortClaimer(opt = {}) {
     let token = opt.token || randomUUID()
     let root = path.resolve(opt.root || process.cwd())
     let regDir = regDirOf(opt, env)
-    let log = typeof opt.log === 'function' ? opt.log : console.log
-    let probe = typeof opt.probe === 'function' ? opt.probe : probeDef
-    let exec = typeof opt.exec === 'function' ? opt.exec : undefined
-    let exists = typeof opt.exists === 'function' ? opt.exists : pidExists
+    let log = isfun(opt.log) ? opt.log : console.log
+    let probe = isfun(opt.probe) ? opt.probe : probeDef
+    let exec = isfun(opt.exec) ? opt.exec : undefined
+    let exists = isfun(opt.exists) ? opt.exists : pidExists
     let ownTokens = [token, ...(Array.isArray(opt.ownTokens) ? opt.ownTokens : [])]
     let held = new Set()
     let tableCache
@@ -526,14 +527,14 @@ function queryTableOnce(s, cb) {
     }
     timer = setTimeout(() => finish(null, true), s.noteTimeoutMs)
     //不阻擋本行程結束
-    if (timer &amp;&amp; typeof timer.unref === 'function') {
+    if (timer &amp;&amp; isfun(timer.unref)) {
         timer.unref()
     }
     try {
         //第二參數告知單次查詢之上限, 使預設實作於逾時時真的終止查詢(不留下多個並行查詢); 注入者可忽略
         let r = s.tableAsync((table) => finish(table, false), { timeoutMs: s.noteTimeoutMs })
         //async 函數之 reject 視為該次查詢失敗(不等到逾時), 並攔下其 rejection
-        if (r &amp;&amp; typeof r.then === 'function') {
+        if (r &amp;&amp; isfun(r.then)) {
             r.then(undefined, () => finish(null, false))
         }
     }
@@ -624,7 +625,7 @@ function makeHandle(s) {
             if (fail !== null &amp;&amp; fail !== 'sample-error' &amp;&amp; n &lt; s.noteTries) {
                 let t = setTimeout(() => attempt(batch, n + 1), s.noteRetryMs)
                 //不阻擋本行程結束
-                if (t &amp;&amp; typeof t.unref === 'function') {
+                if (t &amp;&amp; isfun(t.unref)) {
                     t.unref()
                 }
                 return
@@ -764,18 +765,18 @@ function reserveE2ePorts(basePorts, opt = {}) {
     }
     let bases = checkBases(basePorts)
     let env = opt.env || process.env
-    let log = typeof opt.log === 'function' ? opt.log : console.log
+    let log = isfun(opt.log) ? opt.log : console.log
     let trace = getTrace(opt)
     let portStep = pickInt(opt.portStep, 100, { use: 'port' })
     let maxTries = pickInt(opt.maxTries, 20, COUNT_SPEC)
     let waitTimeoutMs = pickInt(opt.waitTimeoutMs, 1800000, SAFE_SPEC)
     let waitPollMs = pickInt(opt.waitPollMs, 1000, TIMER_SPEC)
-    let sleepFn = typeof opt.sleepFn === 'function' ? opt.sleepFn : sleepSync
+    let sleepFn = isfun(opt.sleepFn) ? opt.sleepFn : sleepSync
     //avoid: 只收合格之埠(整數或其十進位數字字串), 其餘元素略過(原 map(Number) 會把 '0x50'、true、[80]、'' 轉成可誤避開之數字)
     let avoid = new Set(Array.isArray(opt.avoid) ? Array.from(opt.avoid).filter((p) => iseint(p, { use: 'port' })).map(Number) : [])
     let baseOnly = opt.baseOnly === true
     let applyEnv = opt.applyEnv !== false
-    let exec = typeof opt.exec === 'function' ? opt.exec : undefined
+    let exec = isfun(opt.exec) ? opt.exec : undefined
 
     //E2E_PORT_OFFSET 之合法性同 resolveE2ePort(不合法即拋錯)
     let rawOffset = env[OFFSET_ENV]
@@ -802,7 +803,7 @@ function reserveE2ePorts(basePorts, opt = {}) {
         token: claimer.token,
         regDir: claimer.regDir,
         ownTokens: [claimer.token, ...(hold ? [hold] : [])],
-        tableAsync: typeof opt.tableAsync === 'function' ? opt.tableAsync : tableAsync,
+        tableAsync: isfun(opt.tableAsync) ? opt.tableAsync : tableAsync,
         trace,
         noteTries: pickInt(opt.noteTries, NOTE_TRIES, COUNT_SPEC),
         //noteRetryMs/noteTimeoutMs 超過計時器上限者夾在上限(既有行為, [NO13b]), 不改為預設; 數字字串亦收(K4)
@@ -1095,7 +1096,7 @@ export default reserveE2ePorts
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 18:11:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 00:19:21 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

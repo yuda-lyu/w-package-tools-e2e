@@ -1,3 +1,5 @@
+import isfun from 'wsemi/src/isfun.mjs'
+
 /**
  * 【w-component-vue】截圖前偵測提示框殘留(captureStable之beforeShots掛鉤)：captureStable已將游標移至(0,0)並初始等待後，仍顯示之hover型提示框(w-component-vue WTooltip mode='tooltip')必為殘留，
  * 即mouseleave未送達其觸發區，拋錯使該案失敗(殘留畫面不得凍結為標準圖)。點開型浮層(mode='popup'：WPopup、下拉清單)為刻意開啟，不在此列；
@@ -27,7 +29,7 @@
  */
 async function probeStuckTooltip(page, opt = {}) {
     let rootSel = opt.rootSel || ''
-    let createError = typeof opt.createError === 'function' ? opt.createError : (texts) => new Error(`游標已移開，提示框「${texts.join('」「')}」仍顯示(提示框殘留：mouseleave未送達觸發區)`)
+    let createError = isfun(opt.createError) ? opt.createError : (texts) => new Error(`游標已移開，提示框「${texts.join('」「')}」仍顯示(提示框殘留：mouseleave未送達觸發區)`)
     let texts = await page.evaluate((rootSel) => {
         let out = []
         let walk = (vm) => {

@@ -6,6 +6,7 @@ import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import pidExists from './pidExists.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 
 
 //建鎖失敗之暫時性占用錯誤(Windows 上刪除或建立進行中)
@@ -73,13 +74,13 @@ let readOwner = (fp) => {
 function createDirLock(opt) {
     let lockDir = opt && opt.lockDir
     if (typeof lockDir !== 'string' || lockDir === '') {
-        throw new Error('createDirLock: opt.lockDir 須為非空字串')
+        throw new Error('createDirLock: invalid opt.lockDir: must be a non-empty string')
     }
     //staleMs: 大於 0 且不超過 2147483647 之數字或其十進位數字字串(轉換一次, K4); 其餘視為未給(K3)
     //  上限同計時器: 心跳間隔由它推得, 超界值屬非預期輸入(亦非有意義之「永不殘留」設定, 該情形由持有者行程存活判定保障)
     let staleMs = isenum(opt.staleMs, { gt: 0, max: 2147483647 }) ? Number(opt.staleMs) : 150000
-    let isAlive = typeof opt.isAlive === 'function' ? opt.isAlive : (pid) => pidExists(pid)
-    let now = typeof opt.now === 'function' ? opt.now : Date.now
+    let isAlive = isfun(opt.isAlive) ? opt.isAlive : (pid) => pidExists(pid)
+    let now = isfun(opt.now) ? opt.now : Date.now
     let ownerFp = path.join(lockDir, 'owner.json')
     let token = ''
     let beat = null

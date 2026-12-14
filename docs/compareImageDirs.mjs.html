@@ -81,7 +81,7 @@ import pixelmatchOpt from './pixelmatchOpt.mjs'
  *   落差：呼叫端少給、給錯或尚未產生資料夾時不報錯，得出「全部相同」之空結果而無從察覺(兩側皆不存在或皆空時與真正之零差異無從區分之假綠)。
  *   改後：dirA、dirB須為非空路徑字串且為既有之可讀資料夾，否則拋錯，訊息為固定詞彙、含參數名、不回顯值與路徑：'compareImageDirs: invalid dirA: must be a non-empty path string'(非字串、空白、含NUL)、'compareImageDirs: invalid dirA: must be an existing readable directory'(不存在、不是資料夾、無法讀取)，dirB同；先檢dirA再檢dirB，先於opt與任何寫入；既有而為空之資料夾仍合法(得0筆)。
  *   opt為undefined、null視為未給，其餘須為一般物件(原型為Object.prototype或null)，否則(原始值、陣列、函數、Map、類別實例、已撤銷之Proxy)拋'compareImageDirs: invalid opt: must be a readable object'；只讀opt之自有屬性(不讀繼承之鍵)。pattern、threshold、maxDiffPixels、drift給了而無效時取預設、不拋錯(讀取拋錯之存取器亦視為未給取預設；opt.debug恰為true時，以opt.funLog或console.warn輸出不含值之警告)；sideBySideDir為寫入目標，給了而無效仍拋錯(同前)，其存取器讀取拋錯亦拋同一固定訊息(不視為未給：無從得知使用端是否要寫圖，靜默不寫即為假綠)。
- *   各鍵之有效值：pattern須為RegExp(以去除g、y旗標之副本比對，不再因lastIndex之狀態使交替之檔漏列，使用端之正規式不被改動)；threshold須為0至1之數字；maxDiffPixels須為不小於0之數字(可為Infinity，字串型數字如'50'不再被轉換、視為無效而取預設)；drift須為物件之陣列，其files(若有)須為RegExp，省略(undefined、null)則適用全部檔，給了而非RegExp(含''、0、false、NaN等假值)即整份drift無效而取預設[]。
+ *   各鍵之有效值：pattern須為RegExp(以去除g、y旗標之副本比對，不再因lastIndex之狀態使交替之檔漏列，使用端之正規式不被改動)；threshold須為0至1之數字(2026-12-14起亦收十進位數字字串，見該日之追加)；maxDiffPixels須為不小於0之數字(可為Infinity；2026-12-14起亦收十進位數字字串，見該日之追加)；drift須為物件之陣列，其files(若有)須為RegExp，省略(undefined、null)則適用全部檔，給了而非RegExp(含''、0、false、NaN等假值)即整份drift無效而取預設[]。
  *   使用端須配合：傳入之兩個路徑須為既有資料夾——原先倚賴「不存在即空」者(例如以空結果代表尚無舊圖)改為先自行判斷存在，不存在即不呼叫；opt須為一般物件(不傳、undefined、null皆可)，不再傳類別實例或帶原型鏈之物件；原先傳字串型數字、超出範圍之threshold或maxDiffPixels者，結果改為預設(100、0.1)，須改傳有效數字。
  * ②sizeMismatch之各檔新增sizeA、sizeB：{ width, height }(各為dirA、dirB之圖之寬、高，單位為像素)，其餘各檔(位元組相同者未解碼、缺檔者無從取得)為null；既有欄位不變。
  * ③檔名配對：兩側皆以列舉所得之檔名逐字配對(區分大小寫，不論作業系統之檔案系統是否區分)，只在一側列舉到者即只在該側，同一檔不會既被比對、又被列為只在一側。
@@ -90,12 +90,18 @@ import pixelmatchOpt from './pixelmatchOpt.mjs'
  *   使用端須配合：需要「大小寫不同視為同一檔」者，須先自行統一兩側之檔名大小寫再呼叫。
  *   另：dirB內名稱符合pattern而與dirA同名之壞掉符號連結(列得到、讀不到)，改前existsSync跟隨連結得false而記為missingInB，改後已列入配對而於讀取時以系統之ENOENT中斷(罕見；使用端須先自行處理壞掉之連結)。
  *
+ * 追加(2026-12-14，threshold、maxDiffPixels收十進位數字字串；為放寬，原有效輸入之行為不變)：
+ *   改前：threshold、maxDiffPixels給字串型數字(如'0.2'、'50')視為無效而取預設(2026-12-13之①所定)。
+ *   落差：以環境變數、命令列或設定檔取得之容差本為字串，使用端須先自行轉為數字；漏轉時靜默取預設，容差不如所設而無從察覺。
+ *   改後：兩鍵之有效值同跨套件之「有效數字」(wsemi isenum)：有限之數字，或去頭尾空白後為十進位寫法(可帶正負號、小數點、科學記號)之字串，且落在上述範圍內；檢測之值即使用之值(轉為數值一次、-0為0)。'0x10'、''、純空白、'abc'、'Infinity'、'1e400'、布林、陣列、包裝物件、超出範圍者仍為無效，取預設、不拋錯，opt.debug恰為true時才警告(不含值)，與原有之無效處置相同。數字型之Infinity仍為maxDiffPixels之有效值；字串'Infinity'為無效。
+ *   使用端須配合：無，原有效之輸入結果不變；原以字串型數字傳入而得預設者，改為依所傳之值比對。
+ *
  * @param {String} dirA 輸入受檢目錄字串(例如產製輸出之暫存目錄)，須為既有之可讀資料夾
  * @param {String} dirB 輸入對照目錄字串(例如現行標準圖目錄)，須為既有之可讀資料夾
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件，未給(undefined、null)視為{}，預設{}
  * @param {RegExp} [opt.pattern=/\.png$/i] 輸入納入之檔名樣式，無效取預設，預設/\.png$/i
- * @param {Number} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(0至1)，無效取預設，預設0.1
- * @param {Number} [opt.maxDiffPixels=100] 輸入容許之真不同像素數(不小於0，可為Infinity)，無效取預設，預設100
+ * @param {Number|String} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(0至1之數字或十進位數字字串)，無效取預設，預設0.1
+ * @param {Number|String} [opt.maxDiffPixels=100] 輸入容許之真不同像素數(不小於0之數字或十進位數字字串，數字型可為Infinity)，無效取預設，預設100
  * @param {Array} [opt.drift=[]] 輸入登錄漂移點陣列[{x,y,maxDelta,files}]，x,y為像素座標、maxDelta為各通道差上限、files為適用檔名之RegExp(省略則全部)，無效取預設，預設[]
  * @param {String} [opt.sideBySideDir] 輸入並排圖(左A、中B、右為差異遮罩)之輸出目錄字串，未給(undefined、null)則不寫任何檔；給了須為非空路徑字串且不得與dirA、dirB同一目錄，否則拋錯
  * @param {Boolean} [opt.debug=false] 輸入是否輸出無效之鍵之警告，須恰為true才生效(警告不含傳入之值)，預設false
@@ -146,8 +152,10 @@ function compareImageDirs(dirA, dirB, opt) {
     }
     let patternOpt = ro('pattern', /\.png$/i, (v) => v instanceof RegExp, 'a RegExp', '/\\.png$/i')
     let pattern = new RegExp(patternOpt.source, patternOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之副本(有狀態之 lastIndex 會使交替之檔漏列), 不改動使用端之正規式
-    let threshold = ro('threshold', pixelmatchOpt.threshold, (v) => typeof v === 'number' &amp;&amp; v >= 0 &amp;&amp; v &lt;= 1, 'a number from 0 to 1', String(pixelmatchOpt.threshold))
-    let maxDiffPixels = ro('maxDiffPixels', 100, (v) => typeof v === 'number' &amp;&amp; v >= 0, 'a non-negative number', '100')
+    //threshold、maxDiffPixels: 有效數字或十進位數字字串(去頭尾空白, 與 wsemi isenum 同一規則; 檢測之值即使用之值, ro.num 一次轉為數值), 無效取預設(K3)
+    let threshold = ro.num('threshold', pixelmatchOpt.threshold, { min: 0, max: 1 }, 'a number from 0 to 1')
+    //數字型之 Infinity 為有效(不限制像素數; 既有行為), 但 isenum 只收有限數, 故先以 ro.read 判; 字串 'Infinity' 與其餘無限值仍為無效
+    let maxDiffPixels = ro.read('maxDiffPixels') === Infinity ? Infinity : ro.num('maxDiffPixels', 100, { min: 0 }, 'a non-negative number')
     let drift = ro('drift', [], (v) => Array.isArray(v) &amp;&amp; v.every((p) => p !== null &amp;&amp; typeof p === 'object' &amp;&amp; (p.files === undefined || p.files === null || p.files instanceof RegExp)), 'an array of objects', '[]')
 
     //並排圖輸出目錄(寫入目標路徑: 給了而無效即拋錯, 固定詞彙不回顯值, 先於讀取來源檔與任何寫入; 驗證只查路徑中繼資料)
@@ -160,7 +168,7 @@ function compareImageDirs(dirA, dirB, opt) {
             up = path.dirname(up)
         }
         if (fs.existsSync(up) &amp;&amp; !fs.statSync(up).isDirectory()) {
-            throw new Error('compareImageDirs: invalid opt.sideBySideDir: path or its nearest existing parent is not a directory')
+            throw new Error('compareImageDirs: invalid opt.sideBySideDir: must be a path whose nearest existing parent is a directory')
         }
         let canon = (p) => {
             let q = path.resolve(p)
@@ -171,7 +179,7 @@ function compareImageDirs(dirA, dirB, opt) {
         }
         let cs = canon(sbsRoot)
         if ([dirA, dirB].some((d) => canon(d) === cs)) {
-            throw new Error('compareImageDirs: invalid opt.sideBySideDir: must differ from dirA and dirB')
+            throw new Error('compareImageDirs: invalid opt.sideBySideDir: must be a directory different from dirA and dirB')
         }
     }
 
@@ -300,7 +308,7 @@ export default compareImageDirs
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 18:11:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 00:19:21 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

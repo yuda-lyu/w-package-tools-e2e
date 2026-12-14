@@ -26,7 +26,7 @@ function sinceStamp(since) {
     }
     let t = since instanceof Date ? since.getTime() : (typeof since === 'number' ? since : Date.parse(since))
     if (!Number.isFinite(t)) {
-        throw new Error(`reviewPendingShots: since 無法解析為時間「${since}」`)
+        throw new Error('reviewPendingShots: invalid opt.since: must be a Date, a number of milliseconds or a date string')
     }
     return new Date(t).toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 23)
 }

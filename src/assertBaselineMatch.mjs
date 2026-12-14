@@ -42,7 +42,7 @@ import pixelmatchOpt from './pixelmatchOpt.mjs'
 function assertBaselineMatch(buf, baselinePath, label = '', opt = {}) {
     let { maxDiffPixels = 100, threshold = pixelmatchOpt.threshold, pendingDir = './testPending', headroomRatio = 0.5, warn = console.warn, collect } = opt
     if (opt.regen !== undefined) {
-        throw new Error('assertBaselineMatch: opt.regen 已移除(2026-09-28), 標準圖寫檔請經 runBaselineCase')
+        throw new Error('assertBaselineMatch: invalid opt.regen: removed, use runBaselineCase')
     }
 
     //收集模式: 決定使用之收集器(null 代表照常拋錯); 明示之收集器須即目前脈絡之作用中收集器(其這一次 run 內), 免無人彙整或歸錯案例

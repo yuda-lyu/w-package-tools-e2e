@@ -28,8 +28,11 @@ import JSON5 from 'json5'
  */
 function createTempSettings(opt = {}) {
     let { basePath, tmpDir, forbiddenKeys = [], prefix = 'settings-e2e' } = opt
-    if (!basePath || !tmpDir) {
-        throw new Error('createTempSettings: basePath 與 tmpDir 為必填')
+    if (!basePath) {
+        throw new Error('createTempSettings: invalid opt.basePath: must be a non-empty string')
+    }
+    if (!tmpDir) {
+        throw new Error('createTempSettings: invalid opt.tmpDir: must be a non-empty string')
     }
     let seq = 0
     let files = []
@@ -37,7 +40,7 @@ function createTempSettings(opt = {}) {
     function genTempSettings(overrides = {}) {
         for (let k of forbiddenKeys) {
             if (k in overrides) {
-                throw new Error(`genTempSettings 不可覆寫 ${k}`)
+                throw new Error('genTempSettings: invalid overrides: must be an object without the forbidden keys')
             }
         }
         let base = JSON5.parse(fs.readFileSync(basePath, 'utf8'))

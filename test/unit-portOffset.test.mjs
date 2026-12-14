@@ -74,11 +74,11 @@ describe('埠位移(E2E_PORT_OFFSET)', function() {
         assert.strict.equal(resolveE2ePort('11007', { env: { E2E_PORT_OFFSET: ' 100 ' } }), 11107)
         assert.strict.equal(resolveE2ePort(8080, { env: { PO: '5' }, offsetEnv: 'PO' }), 8085)
         for (let bad of ['-1', '1.5', 'abc', '1e2', '+3']) {
-            assert.throws(() => resolveE2ePort(8080, { env: { E2E_PORT_OFFSET: bad } }), /E2E_PORT_OFFSET 須為非負整數/)
+            assert.throws(() => resolveE2ePort(8080, { env: { E2E_PORT_OFFSET: bad } }), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be a non-negative integer' })
         }
-        assert.throws(() => resolveE2ePort(0, { env: { E2E_PORT_OFFSET: '1' } }), /基準埠須為/)
-        assert.throws(() => resolveE2ePort('x', { env: { E2E_PORT_OFFSET: '1' } }), /基準埠須為/)
-        assert.throws(() => resolveE2ePort(65500, { env: { E2E_PORT_OFFSET: '100' } }), /超過 65535/)
+        assert.throws(() => resolveE2ePort(0, { env: { E2E_PORT_OFFSET: '1' } }), { message: 'resolveE2ePort: invalid basePort: must be an integer from 1 to 65535' })
+        assert.throws(() => resolveE2ePort('x', { env: { E2E_PORT_OFFSET: '1' } }), { message: 'resolveE2ePort: invalid basePort: must be an integer from 1 to 65535' })
+        assert.throws(() => resolveE2ePort(65500, { env: { E2E_PORT_OFFSET: '100' } }), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be an offset that keeps the port at most 65535' })
         //預設讀 process.env
         let saved = process.env.E2E_PORT_OFFSET
         process.env.E2E_PORT_OFFSET = '3'
@@ -155,18 +155,19 @@ describe('埠位移(E2E_PORT_OFFSET)', function() {
         assert.strict.equal(await probeUrl(off, { url: (port) => `http://127.0.0.1:${port}/api/ping` }), 'http://127.0.0.1:11107/api/ping')
         assert.strict.equal(await probeUrl({}, { url: (port) => `http://127.0.0.1:${port}/api/ping` }), 'http://127.0.0.1:11007/api/ping')
         assert.strict.equal(await probeUrl(off, {}, { host: 'localhost' }), 'http://localhost:11107/')
-        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 11007, url: 'http://127.0.0.1:9999/', spawn: () => {} }], env: off }), /url 埠\(9999\)不等於 port 11007/)
+        let M_URL_PORT = { message: 'createServiceManager: invalid opt.services: must be an array of services whose url is a function or has the same port as the service port' } //V19: 不回顯埠值
+        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 11007, url: 'http://127.0.0.1:9999/', spawn: () => {} }], env: off }), M_URL_PORT)
         //協定預設埠(外審 F20): http 80、https 443 明寫或省略皆視為該埠
         assert.strict.equal(await probeUrl(off, { port: 80, url: 'http://127.0.0.1:80/health' }), 'http://127.0.0.1:180/health')
         assert.strict.equal(await probeUrl(off, { port: 80, url: 'http://127.0.0.1/health' }), 'http://127.0.0.1:180/health')
         assert.strict.equal(await probeUrl(off, { port: 443, url: 'https://127.0.0.1/x' }), 'https://127.0.0.1:543/x')
         assert.strict.equal(await probeUrl(off, { port: 443, url: 'https://127.0.0.1:443/x' }), 'https://127.0.0.1:543/x')
         //非 http(s) 而省略埠者無從推定, 位移時拋錯
-        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 11007, url: 'ws://127.0.0.1/', spawn: () => {} }], env: off }), /url 埠\(協定預設\)不等於 port 11007/)
-        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 443, url: 'http://127.0.0.1/', spawn: () => {} }], env: off }), /url 埠\(協定預設\)不等於 port 443/)
-        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 11007, spawn: () => {} }], env: { E2E_PORT_OFFSET: 'x' } }), /E2E_PORT_OFFSET 須為非負整數/)
+        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 11007, url: 'ws://127.0.0.1/', spawn: () => {} }], env: off }), M_URL_PORT)
+        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 443, url: 'http://127.0.0.1/', spawn: () => {} }], env: off }), M_URL_PORT)
+        assert.throws(() => createServiceManager({ services: [{ name: 'b', port: 11007, spawn: () => {} }], env: { E2E_PORT_OFFSET: 'x' } }), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be a non-negative integer' })
         //缺 port 之檢查訊息不因位移而改變
-        assert.throws(() => createServiceManager({ services: [{ name: 'b', spawn: () => {} }], env: off }), /每個服務須有 name、port、spawn/)
+        assert.throws(() => createServiceManager({ services: [{ name: 'b', spawn: () => {} }], env: off }), { message: 'createServiceManager: invalid opt.services: must be an array of services each with name, port and spawn' })
     })
 
     it('[P06] 預設不變之物件形狀(外審 F8): spawn／beforeSpawn 參數物件與管理器回傳物件之可列舉鍵與鍵序同 1.0.10, port／portOf 為不可列舉屬性仍可取用', async function() {
