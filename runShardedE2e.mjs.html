@@ -50,6 +50,12 @@ import os from 'os'
 import path from 'path'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import delay from 'wsemi/src/delay.mjs'
+import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
 import nowms2strp from 'wsemi/src/nowms2strp.mjs'
 import planE2eShards from './planE2eShards.mjs'
@@ -80,33 +86,35 @@ let HOLD_ENV = 'E2E_PORT_HOLD'
 let TREE_SAMPLE_MS = 10000
 
 
-let sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let min2 = (ms) => Math.round(ms / 600) / 100
 let isObj = (v) => !!v &amp;&amp; typeof v === 'object' &amp;&amp; !Array.isArray(v)
 
+//計時毫秒之範圍(輸入參數之檢測機制 K3: 超過 2147483647 者 setTimeout/setInterval 會改以 1ms 觸發, 逾時計時器立即殺掉各組、進度與取樣空轉, 故視為未給取預設)
+let TIMER_SPEC = { use: 'timer', min: 1 }
+let TIMER_DESC = '須為 1 至 2147483647 之整數'
 
-//正整數(含數字字串)取值, 非預期值改用預設並記錄(K3)
-function pickPosInt(v, def, key, probs) {
+
+//整數取值(數字字串去頭尾空白後轉換一次, K4), 非預期值(含超出 spec 範圍者)改用預設並記錄(K3, 訊息為固定詞彙不含輸入值, K9)
+//  spec 為 iseint 之範圍設定(use、min、max), desc 為其種類描述
+function pickInt(v, def, key, probs, spec, desc) {
     if (v === undefined || v === null) {
         return def
     }
-    let n = typeof v === 'string' &amp;&amp; v.trim() !== '' ? Number(v) : v
-    if (typeof n === 'number' &amp;&amp; Number.isInteger(n) &amp;&amp; n > 0) {
-        return n
+    if (iseint(v, spec)) {
+        return Number(v)
     }
-    probs.push(`${key} 須為正整數, 改用預設 ${def}`)
+    probs.push(`${key} ${desc}, 改用預設 ${def}`)
     return def
 }
 
 
-//正數(含數字字串)取值, 非預期值改用預設並記錄(K3)
+//正數(數字字串去頭尾空白後轉換一次, K4)取值, 非預期值改用預設並記錄(K3, K9)
 function pickPos(v, def, key, probs) {
     if (v === undefined || v === null) {
         return def
     }
-    let n = typeof v === 'string' &amp;&amp; v.trim() !== '' ? Number(v) : v
-    if (typeof n === 'number' &amp;&amp; Number.isFinite(n) &amp;&amp; n > 0) {
-        return n
+    if (isenum(v, { gt: 0 })) {
+        return Number(v)
     }
     probs.push(`${key} 須為正數, 改用預設 ${def}`)
     return def
@@ -120,7 +128,7 @@ function readShardConfig(fp) {
     }
     let cfg
     try {
-        cfg = JSON.parse(fs.readFileSync(fp, 'utf8'))
+        cfg = chkFsResult(fsReadJson(fp), 'failed to read config json')
     }
     catch (err) {
         throw new Error(`runShardedE2e: 設定檔 ${fp} 無法解析(${err.message})`)
@@ -141,12 +149,13 @@ function checkPorts(ports) {
     if (!Array.isArray(ports)) {
         throw new Error('runShardedE2e: ports 須為基準埠陣列')
     }
-    let list = ports.map(Number)
-    let bad = list.filter((p) => !Number.isInteger(p) || p &lt; 1 || p > 65535)
-    if (bad.length > 0) {
-        throw new Error(`runShardedE2e: ports 含不合法之埠: ${bad.join(', ')}`)
+    //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉換一次, K4); 訊息為固定詞彙, 不回顯輸入值(K9)
+    //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素, 不被 every 略過)
+    let list = Array.from(ports)
+    if (!list.every((p) => iseint(p, { use: 'port' }))) {
+        throw new Error('runShardedE2e: ports 含不合法之埠(須為 1 至 65535 之整數)')
     }
-    return [...new Set(list)]
+    return [...new Set(list.map(Number))]
 }
 
 
@@ -203,7 +212,7 @@ function acquireLock(workDir, info, ctx = {}) {
     }
     let read = () => {
         try {
-            return JSON.parse(fs.readFileSync(fp, 'utf8'))
+            return chkFsResult(fsReadJson(fp), 'failed to read json')
         }
         catch (err) {
             return null
@@ -262,7 +271,7 @@ function normExclude(list) {
     return list.map((v) => {
         let s = String(v).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
         if (s === '' || s === '.' || path.isAbsolute(s) || s.split('/').includes('..')) {
-            throw new Error(`runShardedE2e: exclude 須為專案根內之相對路徑, 實得「${v}」`)
+            throw new Error('runShardedE2e: exclude 須為專案根內之相對路徑') //固定詞彙, 不回顯輸入值(K9)
         }
         return s
     })
@@ -280,29 +289,14 @@ function makeExcluded(list) {
 }
 
 
-//複製專案樹(只用 OS 複製, 不讀檔案內容; .env 亦然); 遇連結即拋錯(複製前已檢查, 此處防中途出現)
+//複製專案樹(只用 OS 複製, 不讀檔案內容; .env 亦然): 交 wsemi fsCopyFolder(同步版以 copyFileSync 複製); 被排除者不查不走入, 來源任一層含連結即於寫入前拒收(複製前另有 listDirLinks 列出細節, 此處為防線),
+//  目標位於來源內者(workDir 在專案樹內)只在其所在之子樹被排除時放行; 目標須為尚不存在或空之資料夾(不覆寫既有檔, 同原 COPYFILE_EXCL 之意)
 async function copyTree(root, dst, isExcluded) {
-    let walk = async (dir, dstDir) => {
-        await fs.promises.mkdir(dstDir, { recursive: true })
-        for (let ent of await fs.promises.readdir(dir, { withFileTypes: true })) {
-            let p = path.join(dir, ent.name)
-            let rel = path.relative(root, p).replace(/\\/g, '/')
-            if (isExcluded(rel)) {
-                continue
-            }
-            let q = path.join(dstDir, ent.name)
-            if (ent.isSymbolicLink()) {
-                throw new Error(`runShardedE2e: 複製途中遇到連結: ${p}`)
-            }
-            if (ent.isDirectory()) {
-                await walk(p, q)
-            }
-            else if (ent.isFile()) {
-                await fs.promises.copyFile(p, q, fs.constants.COPYFILE_EXCL)
-            }
-        }
+    if (fs.existsSync(dst) &amp;&amp; fs.readdirSync(dst).length > 0) {
+        throw new Error('runShardedE2e: 實例目錄已存在且非空, 不覆寫')
     }
-    await walk(root, dst)
+    let r = fsCopyFolder(root, dst, { funSkip: (rel) => isExcluded(rel) })
+    chkFsResult(r, 'runShardedE2e: 複製專案樹失敗(來源含連結、目標與來源重疊, 或檔案複製錯誤)')
 }
 
 
@@ -367,7 +361,7 @@ function printPlan(plan, table, portStep, log) {
  * @param {Object} opt 輸入設定物件
  * @param {String} opt.root 輸入專案根目錄字串
  * @param {String} [opt.configPath='test/tools/e2eShard.json'] 輸入設定檔路徑字串，相對路徑以root解析，檔案可不存在
- * @param {Array} [opt.ports] 輸入基準埠陣列，覆寫設定檔；實跑時必須給(設定檔或此處)，專案確實無服務者明寫[]
+ * @param {Array} [opt.ports] 輸入基準埠陣列(元素為1至65535之整數或其十進位數字字串)，覆寫設定檔；實跑時必須給(設定檔或此處)，專案確實無服務者明寫[]；含不合法之埠拋固定詞彙之錯誤、不回顯輸入值
  * @param {Number} [opt.instances=5] 輸入實例數，覆寫設定檔，預設5
  * @param {Array} [opt.officialOnly=[]] 輸入只能跑在位移0之檔名陣列(畫面或期望值含主機、埠者)，覆寫設定檔，預設[]
  * @param {Array} [opt.together=[]] 輸入必須同組之檔名陣列之陣列，覆寫設定檔，預設[]
@@ -421,14 +415,14 @@ async function runShardedE2e(opt = {}) {
     let ports = pick('ports')
     let portsGiven = ports !== undefined &amp;&amp; ports !== null
     ports = portsGiven ? checkPorts(ports) : []
-    let portStep = pickPosInt(pick('portStep'), 100, 'portStep', probs)
+    let portStep = pickInt(pick('portStep'), 100, 'portStep', probs, { use: 'port' }, '須為 1 至 65535 之整數')
     let memPerInstanceGb = pickPos(opt.memPerInstanceGb, 1.5, 'memPerInstanceGb', probs)
     let testDir = typeof opt.testDir === 'string' &amp;&amp; opt.testDir ? opt.testDir : 'test'
-    let groupTimeoutMs = pickPosInt(opt.groupTimeoutMs, 14400000, 'groupTimeoutMs', probs)
-    let progressMs = pickPosInt(opt.progressMs, 300000, 'progressMs', probs)
-    let treeSampleMs = pickPosInt(opt.treeSampleMs, TREE_SAMPLE_MS, 'treeSampleMs', probs)
-    let portTries = pickPosInt(pick('portTries'), 20, 'portTries', probs)
-    let portWaitMs = pickPosInt(pick('portWaitMs'), 1800000, 'portWaitMs', probs)
+    let groupTimeoutMs = pickInt(opt.groupTimeoutMs, 14400000, 'groupTimeoutMs', probs, TIMER_SPEC, TIMER_DESC)
+    let progressMs = pickInt(opt.progressMs, 300000, 'progressMs', probs, TIMER_SPEC, TIMER_DESC)
+    let treeSampleMs = pickInt(opt.treeSampleMs, TREE_SAMPLE_MS, 'treeSampleMs', probs, TIMER_SPEC, TIMER_DESC)
+    let portTries = pickInt(pick('portTries'), 20, 'portTries', probs, { use: 'count', min: 1 }, '須為正整數')
+    let portWaitMs = pickInt(pick('portWaitMs'), 1800000, 'portWaitMs', probs, TIMER_SPEC, TIMER_DESC)
     let mochaArgs = opt.mochaArgs
     if (!Array.isArray(mochaArgs) || mochaArgs.some((v) => typeof v !== 'string')) {
         if (mochaArgs !== undefined &amp;&amp; mochaArgs !== null) {
@@ -449,7 +443,7 @@ async function runShardedE2e(opt = {}) {
     }
 
     //工作目錄不得為專案根或其上層(刪除範圍), 也不得落在連結目標內
-    if (path.relative(workDir, root) === '' || isPathInside(workDir, root)) {
+    if (isPathInside(workDir, root, { includeSelf: true })) {
         throw new Error(`runShardedE2e: workDir 不可為專案根或其上層: ${workDir}`)
     }
     if (makeExcluded(['node_modules', 'test/pics', '.git'])(path.relative(root, workDir).replace(/\\/g, '/'))) {
@@ -635,7 +629,7 @@ async function runShardedE2e(opt = {}) {
                         tLog = Date.now()
                         log(`[shard] 第 0 組含 officialOnly, 只能用基準埠, 被占用時等待(上限 ${min2(portWaitMs)} 分): ${groupBlocked.map((b) => `埠 ${b.port} ${b.owners}`).join(' | ')}`)
                     }
-                    await sleep(1000)
+                    await delay(1000)
                 }
             }
             else {
@@ -832,7 +826,7 @@ async function runShardedE2e(opt = {}) {
             plan.groups.forEach(runGroup)
             let readStat = (p) => {
                 try {
-                    return JSON.parse(fs.readFileSync(p, 'utf8'))
+                    return chkFsResult(fsReadJson(p), 'failed to read stat json')
                 }
                 catch (err) {
                     return null
@@ -981,7 +975,7 @@ async function runShardedE2e(opt = {}) {
         let rec = r.rec
         let s = null
         try {
-            s = JSON.parse(fs.readFileSync(rec.resultPath, 'utf8'))
+            s = chkFsResult(fsReadJson(rec.resultPath), 'failed to read result json')
         }
         catch (err) {}
         if (s) {
@@ -1113,7 +1107,7 @@ export default runShardedE2e
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:33:53 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 18:11:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
