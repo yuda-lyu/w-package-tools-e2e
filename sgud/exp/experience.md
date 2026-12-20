@@ -297,6 +297,14 @@
 - 證據檔名(`assertBaselineMatch`、`createBaselineCollector`、`reviewPendingShots` 之 since)、日誌與行程紀錄為 **UTC** ISO(原生 `toISOString`), 刻意不改: wsemi 之 `now*` 皆為本機時間, 改用即改變時區語意, 且 since 比較與使用端已留存之證據檔名依賴 UTC.
 - 驗本機時間語意之作法: node 子行程以 `env.TZ` 指定時區並斷言 `getTimezoneOffset`(Git Bash 之 `TZ=區/城` 不傳給原生程式); 假時鐘用 `Date` 子類只固定無參數之建構(dayjs 取「現在」亦經此), 期望值手算.
 
+## 注意事項: `itemsUnionBox` 之可見邊界判定(2026-12-20; 規則見 `sgud/rule/rulebook_boundary.md`)
+
+- **瀏覽器預設樣式**(headless shell 實測): 文字類 `input`、`select`、`textarea`、按鈕類 `input`、`button` 皆有邊框與底色;`checkbox`／`radio`／`range` 計算後為無框、透明底但仍畫出, 只看樣式會誤判為無邊界;`file`、`image` 型 `input` 亦透明無框.
+- **無框欄位之可見範圍不取內容盒**: `appearance:auto` 之無框 `select` 其下拉箭頭畫在右內距, 取內容盒會切掉;只有以值為標籤之按鈕類 `input` 取內容盒.
+- **表單控制項之值與占位字不是 DOM 節點**: 只靠子節點與文字行框量「可見內容」會使無框欄位整個消失;自「依標籤一律有邊界」之清單移出任一標籤時, 連同內容量測與浮層命中測試(`legacyContentAt`)一起查.
+- **測浮層命中測試之夾具**: 鄰項若在浮層往上 4 層內之緊鄰兄弟, 由兄弟規則先找到而測不到命中測試, 須把浮層外包 4 層;鄰項位置超出框線掃描範圍(浮層邊外約 10px)亦測不到.`textarea` 預設兩列高, 直向相鄰之夾具會觸發鄰項夾制(用 `rows="1"`).
+- **變異**: `--bail` 並把專測檔排在最前, 92 個變異約 6 分鐘(擊殺者多於 2 秒內結束);偽元素圖示之寬高界線(0／1px)須專案才殺得到.
+
 ## 注意事項: 套件維護與驗證(2026-09-29, 移入)
 
 - `test/e2e-captureEquivalence.test.mjs` 含 w-web-sso／w-web-perm 當時實作之凍結複本(逐位元等價之對照組)與框幾何專測, 屬行為契約, 勿因「看起來重複」刪除; 凍結區段以 `eslint-disable` 保持逐字.

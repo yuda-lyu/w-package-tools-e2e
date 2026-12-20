@@ -59,9 +59,12 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 項目：選擇器字串、其陣列(以逗號併為一個選擇器)，或Playwright Locator(例：getByText 取得之訊息文字)；選擇器與Locator皆經同一個頁內量測函式。
  * 可見項目＝命中項目、寬高大於0、非display:none/visibility:hidden/opacity:0，且與範圍容器(within；未給則為視窗)有交集者；
  * 聯集再夾在範圍容器內(容器可捲動時，捲出可視範圍之項目不計入)。一個都量不到時回傳null(captureStableWithBox因此拋錯)。
- * fit：依「元素自身有無可見邊界」決定量法——有(底色異於其背後底色、至少三邊之邊框、陰影、背景圖，或圖片/表單等替換元素；晶片、按鈕、
- * 灰頁上之白卡、底色列)量元素本身；無(透明容器、白頁上之白底區塊、整行文字、開關與其標籤、勾選列、無內距之欄位與表單欄)
- * 改量其可見內容(有可見邊界之子元素框與文字行框之聯集；透明子元素之內距不計)，且一律外擴 inkPad。
+ * fit：依「元素自身有無可見邊界」決定量法——有(底色異於其背後底色、至少三邊之邊框、陰影、背景圖，或圖片類替換元素與原生繪製之控制項；
+ * 晶片、按鈕、灰頁上之白卡、底色列)量元素本身；無(透明容器、白頁上之白底區塊、整行文字、開關與其標籤、勾選列、無內距之欄位與表單欄、
+ * 連結樣式之按鈕、無框之輸入欄) 改量其可見內容(有可見邊界之子元素框與文字行框之聯集；透明子元素之內距不計)，且一律外擴 inkPad。
+ * 按鈕、輸入欄、下拉、多行欄與一般元素同以計算後樣式判定(2026-12-20，Gitea issue #368：同一外觀不因標籤而框法不同)。不看樣式即有邊界者
+ * 僅限 img、svg、canvas、video、input type=image，與瀏覽器原生繪製之勾選框、單選鈕、滑桿、色盤(appearance:none 者依樣式)。
+ * 表單控制項之值與選項文字不是 DOM 節點，無邊界者仍算可見內容：input button/submit/reset 取內容盒(同 button 之取文字)，其餘取元素框。
  * 用於「一行字卻框整列寬」(技能 §7.2 提示訊息/狀態文字→訊息本體)、「一列晶片卻框整列寬」與「無邊界之元件緊貼文字」。
  * inkPad(2026-09-28)：紅框幾何為目標 ±6 且 5px 描邊內縮，無可見邊界之目標緊貼墨跡時框內僅剩約 1px、紅框壓字
  * (SSO login E2E-006、stainfor E2E-002、tokens 權限勾選列與編輯模式開關、連線狀態文字殷鑑)；外擴 4px 後框內留白約 5px，與自帶內距之按鈕相當。
@@ -86,7 +89,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  *   取正中會使框縮到只剩文字)，框內緣不越過文字，放不下 5px 描邊時退回間隙正中；圖形夾制使框夾到沒有尺寸時只撤銷圖形之夾制(HTML 規則之結果保留)。
  *   寬與高皆不大於 480x120 之小 svg/canvas(圖示、迷你圖)②已以整個元素框為內容，不重複判定。
  *   不自動判定者(已知限制)：img、video、WebGL(未保留繪圖緩衝區者讀得空白)與跨域污染之 canvas、含旋轉/翻轉變換之 canvas、object-position 非置中之 object-fit canvas、
- *   svg 之 use/image/marker、shadow DOM、iframe 內之圖表，以 graphicAreas 宣告整區視為內容。graphics:false 逐位元重現 1.0.9 之行為。
+ *   svg 之 use/image/marker、shadow DOM、iframe 內之圖表，以 graphicAreas 宣告整區視為內容。graphics:false 停用本項圖形判定(上述可見邊界之判定不受影響)。
  *   會動使用端標準圖：fixed 浮層之框線帶內有圖形墨跡者框線改退入，使用端須重產受影響之圖並逐張審。
  *
  * @param {String|Array|Object} itemSel 輸入項目之選擇器字串、其陣列，或Playwright Locator
@@ -95,7 +98,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {String|Object} [opt.scroll] 輸入先捲入視窗之選擇器字串或Locator，預設同within；within亦未給時，項目為Locator者捲該Locator，否則不捲動
  * @param {Boolean} [opt.fit=false] 輸入無可見邊界之項目是否改量其內容範圍並外擴文字墨跡布林值，預設false
  * @param {Number} [opt.inkPad=4] 輸入fit下文字墨跡之外擴像素，預設4
- * @param {Boolean} [opt.graphics=true] 輸入fit下浮層四周是否判定svg圖形與可讀2d canvas像素為框外內容布林值，預設true；false逐位元重現1.0.9
+ * @param {Boolean} [opt.graphics=true] 輸入fit下浮層四周是否判定svg圖形與可讀2d canvas像素為框外內容布林值，預設true；false停用該判定
  * @param {String|Array} [opt.graphicAreas=null] 輸入整區視為框外內容之選擇器字串或其陣列(img、video、WebGL或跨域污染之canvas、地圖、熱圖等無從自動判定者)，預設null；空字串或非字串項拋錯
  * @returns {Object} 回傳量測型目標物件{label,scroll,measure}
  * @example
@@ -137,7 +140,8 @@ function itemsUnionBox(itemSel, opt = {}) {
             let measureEls = (els, { within, fit, inkPad, edge, strokeHalf, debug, graphics, areaSels }) => {
                 let dbg = []
                 let uni = (a, b) => (!a ? b : !b ? a : { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) })
-                //元素自身有可見邊界(底色異於其背後底色、邊框、陰影、背景圖，或圖片/表單等替換元素)：其邊界即視覺邊界
+                //元素自身有可見邊界(底色異於其背後底色、邊框、陰影、背景圖，或圖片類替換元素與原生繪製之控制項)：其邊界即視覺邊界。
+                //按鈕、輸入欄、下拉、多行欄與一般元素同以計算後樣式判定(同一外觀同一框法, Gitea issue #368; 瀏覽器預設樣式者有底色或邊框)
                 let rgbaOf = (c) => {
                     let m = String(c || '').match(/rgba?\(([^)]+)\)/)
                     if (!m) {
@@ -155,8 +159,37 @@ function itemsUnionBox(itemSel, opt = {}) {
                     }
                     return [255, 255, 255, 1]
                 }
+                //不看樣式即有邊界者(像素本身即可見範圍)：圖片類替換元素、input type=image，及瀏覽器原生繪製之勾選框、單選鈕、滑桿、色盤
+                //(樣式上無框無底仍畫出；appearance:none 者由作者自繪，依樣式判定)
+                let isSelfDrawn = (e) => {
+                    let tag = e.tagName.toUpperCase()
+                    if (tag !== 'INPUT') {
+                        return ['IMG', 'SVG', 'CANVAS', 'VIDEO'].includes(tag)
+                    }
+                    return e.type === 'image' || (['checkbox', 'radio', 'range', 'color'].includes(e.type) &amp;&amp; window.getComputedStyle(e).appearance !== 'none')
+                }
+                //表單控制項之值、占位字與選項文字不是 DOM 節點(取不到文字行框)，無可見邊界者仍是可見內容
+                let isFormControl = (e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName.toUpperCase())
+                //其可見範圍：以值為標籤之按鈕(input button/submit/reset)取內容盒(同 button 之取其文字)；其餘取元素框(下拉箭頭等原生裝飾畫在內距)
+                let controlRect = (e, r) => {
+                    if (!['button', 'submit', 'reset'].includes(e.type)) {
+                        return r
+                    }
+                    let cs = window.getComputedStyle(e)
+                    let px = (k) => parseFloat(cs[k])
+                    return {
+                        left: r.left + px('borderLeftWidth') + px('paddingLeft'),
+                        top: r.top + px('borderTopWidth') + px('paddingTop'),
+                        right: r.right - px('borderRightWidth') - px('paddingRight'),
+                        bottom: r.bottom - px('borderBottomWidth') - px('paddingBottom'),
+                    }
+                }
+                let hasPseudoContent = (e) => ['::before', '::after'].some((p) => {
+                    let c = window.getComputedStyle(e, p).content
+                    return !!c &amp;&amp; !['none', 'normal', '""', '\'\''].includes(c)
+                })
                 let hasBoundary = (e) => {
-                    if (['IMG', 'SVG', 'CANVAS', 'VIDEO', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA'].includes(e.tagName.toUpperCase())) {
+                    if (isSelfDrawn(e)) {
                         return true
                     }
                     let cs = window.getComputedStyle(e)
@@ -193,6 +226,10 @@ function itemsUnionBox(itemSel, opt = {}) {
                     if ((!contentOnly &amp;&amp; !structural &amp;&amp; hasBoundary(e)) || --budget &lt; 0) {
                         return (r.width > 0 &amp;&amp; r.height > 0) ? r : null
                     }
+                    if (!structural &amp;&amp; isFormControl(e)) {
+                        let q = controlRect(e, r)
+                        return (q.right > q.left &amp;&amp; q.bottom > q.top) ? q : null
+                    }
                     let acc = null
                     for (let n of e.childNodes) {
                         if (n.nodeType === 3) {
@@ -219,11 +256,7 @@ function itemsUnionBox(itemSel, opt = {}) {
                         }
                     }
                     if (!acc) {
-                        let pseudo = ['::before', '::after'].some((p) => {
-                            let c = window.getComputedStyle(e, p).content
-                            return !!c &amp;&amp; !['none', 'normal', '""', '\'\''].includes(c)
-                        })
-                        return (pseudo &amp;&amp; r.width > 0 &amp;&amp; r.height > 0) ? r : null
+                        return (hasPseudoContent(e) &amp;&amp; r.width > 0 &amp;&amp; r.height > 0) ? r : null
                     }
                     let cs = window.getComputedStyle(e)
                     if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
@@ -783,7 +816,7 @@ function itemsUnionBox(itemSel, opt = {}) {
                     }
                     return legacyContentAt(x, y, fx, document.elementsFromPoint(x, y))
                 }
-                //舊規則本體(1.0.9 之 contentAt，逐字不改；圖形規則不得改變其回傳)：自命中堆疊逐元素沿祖先找文字行框或有可見邊界之小元件，
+                //舊規則本體(1.0.9 之 contentAt；圖形規則不得改變其回傳)：自命中堆疊逐元素沿祖先找文字行框、有可見邊界之小元件、表單控制項或按鈕內之偽元素圖示，
                 //遇祖先寬 > 480 或高 > 120 之大容器即止(此即大型 svg/canvas 內圖形之盲區，由 graphicAt 補)
                 let legacyContentAt = (x, y, fx, stack) => {
                     let vw = window.innerWidth
@@ -801,7 +834,8 @@ function itemsUnionBox(itemSel, opt = {}) {
                             if (ar.width > 480 || ar.height > 120) {
                                 break
                             }
-                            if (hasBoundary(a)) {
+                            //表單控制項(值非 DOM 節點)與按鈕內之偽元素圖示(icon font)即使無框無底仍是可見內容
+                            if (hasBoundary(a) || isFormControl(a) || (a.closest('button') &amp;&amp; hasPseudoContent(a))) {
                                 return ar
                             }
                         }
@@ -1101,7 +1135,7 @@ function itemsUnionBox(itemSel, opt = {}) {
                     if (hasBoundary(e)) {
                         return clampByNeighbors(e, r) //元素自身有可見邊界(晶片、按鈕、卡片、底色列)：量元素本身
                     }
-                    //無可見邊界者(透明容器、整行文字、開關/勾選列等)：量其可見內容(有邊界之子元素框與文字行框之聯集)並一律外擴 inkPad——
+                    //無可見邊界者(透明容器、整行文字、開關/勾選列、無框之按鈕與欄位等)：量其可見內容(有邊界之子元素框與文字行框之聯集)並一律外擴 inkPad——
                     //勾選框、開關軌道、圖示、輸入框等子元素與文字同留白(原只外擴文字、子元素框不外擴，框線貼勾選框與開關軌道 0–1px：
                     //tokens 權限列、編輯模式開關殷鑑)；透明子元素之內距不計入(不可見)
                     let v = visExtent(e, true)
@@ -1188,7 +1222,7 @@ export default itemsUnionBox
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 20 2026 05:00:48 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 20 2026 13:09:56 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
