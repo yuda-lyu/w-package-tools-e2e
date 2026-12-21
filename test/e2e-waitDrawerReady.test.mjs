@@ -355,6 +355,7 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
         }
 
         let P = '[w-package-tools-e2e waitDrawerReady] '
+        let FN = 'w-package-tools-e2e waitDrawerReady' //funLog 資訊物件之 fn(wsemi getOptReader 之 tag)
         let M_SEL = `${P}invalid opt.selector: must be a non-empty string, using default '[state][changedrawerwidth]'`
         let M_SYN = `${P}invalid opt.selector: must be a valid CSS selector, using default '[state][changedrawerwidth]'`
         let M_TMO = `${P}invalid opt.timeout: must be a positive number up to 2147483647, using default 10000`
@@ -375,7 +376,7 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
 
         it('debug:true: 以console.warn說明哪個鍵因何改用預設(selector非字串、timeout非預期)', async function() {
             let warns = await capture({ debug: true, selector: 123, timeout: 'abc' })
-            assert.strict.deepStrictEqual(warns, [M_SEL, M_TMO]) //依opt鍵序: selector先於timeout
+            assert.strict.deepStrictEqual(warns, [M_SEL, M_TMO]) //依函數讀取序(非opt鍵序): selector先於timeout
         })
 
         it('debug:true: 無法解析之選擇器另有專屬訊息(valid CSS selector)', async function() {
@@ -393,8 +394,8 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
             let warns = await capture({ debug: true, selector: 123, timeout: -1, funLog: (m, info) => logs.push([m, info]) })
             assert.strict.deepStrictEqual(warns, [])
             assert.strict.deepStrictEqual(logs, [
-                [M_SEL, { fn: 'waitDrawerReady', reason: 'selector', key: 'selector' }],
-                [M_TMO, { fn: 'waitDrawerReady', reason: 'timeout', key: 'timeout' }],
+                [M_SEL, { fn: FN, reason: 'invalid', key: 'selector' }],
+                [M_TMO, { fn: FN, reason: 'invalid', key: 'timeout' }],
             ])
         })
 
@@ -449,17 +450,20 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
             assert.strict.deepStrictEqual(warns, [M_TMO])
         })
 
-        it('鍵之存取器拋錯: 視為該鍵無效而改用預設, 不拋錯; debug時說明無法讀取', async function() {
-            let opt = { debug: true }
+        it('鍵之存取器拋錯: 視為該鍵無效而改用預設, 不拋錯; debug時以reason:unreadable說明無法讀取', async function() {
+            //getOptReader 對讀取拋錯者與值無效者用同一固定訊息(說明該鍵須為何種值與所採預設), 以 funLog 資訊物件之 reason 區分
+            let logs = []
+            let opt = { debug: true, funLog: (m, info) => logs.push([m, info]) }
             let boom = () => {
                 throw new Error('getter boom')
             }
             Object.defineProperty(opt, 'timeout', { enumerable: true, get: boom })
             Object.defineProperty(opt, 'selector', { enumerable: true, get: boom })
             let warns = await capture(opt)
-            assert.strict.deepStrictEqual(warns, [
-                `${P}invalid opt.timeout: cannot be read, using default 10000`,
-                `${P}invalid opt.selector: cannot be read, using default '[state][changedrawerwidth]'`,
+            assert.strict.deepStrictEqual(warns, [])
+            assert.strict.deepStrictEqual(logs, [
+                [M_SEL, { fn: FN, reason: 'unreadable', key: 'selector' }],
+                [M_TMO, { fn: FN, reason: 'unreadable', key: 'timeout' }],
             ])
         })
     })

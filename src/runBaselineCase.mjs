@@ -5,7 +5,7 @@ import normalizeShots from './normalizeShots.mjs'
 import openCasePage from './openCasePage.mjs'
 import assertBaselineMatch from './assertBaselineMatch.mjs'
 import createBaselineCollector, { activeBaselineCollector, insideEnabledCollect, runOutsideCollector, runTaggedCall } from './createBaselineCollector.mjs'
-import writeBaselineIfChanged, { resolveKeepSame } from './writeBaselineIfChanged.mjs'
+import writeBaselineIfChanged, { resolveKeepSame, writeBaselineFile } from './writeBaselineIfChanged.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
@@ -62,7 +62,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Boolean} [opt.compareAll=false] 輸入比對端是否比完全部階段再彙總拋錯布林值，預設false(首張不符即拋)
  * @param {Function} [opt.onKnownDefect=null] 輸入比對端遇已知缺陷之處理函數，async(err)，預設null代表原樣拋出；部分已知缺陷時於前段全部比對通過後才呼叫
  * @param {Function} [opt.match=assertBaselineMatch] 輸入比對函數(buf,baselinePath,label)，預設assertBaselineMatch(有給maxDiffPixels或threshold時以之為容差)
- * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，預設建立上層目錄後fs.writeFileSync
+ * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，預設writeBaselineFile(以原子寫入，先寫同資料夾暫存檔再改名，上層資料夾不存在時建立，失敗以固定訊息拋錯)
  * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
  * @param {Boolean} [opt.collect] 輸入比對端是否用收集模式布林值，恰為布林才採用(非布林如字串'false'視為未給)，預設依環境變數E2E_COLLECT==='1'
  * @param {String} [opt.pendingDir='./testPending'] 輸入證據目錄字串(未自訂match時傳給預設比對；收集模式之案例清單與證據同處，皆無證據時落此)，預設'./testPending'
@@ -135,10 +135,7 @@ function runCase(opt) {
         allowEmpty = false,
         compareAll = false,
         onKnownDefect = null,
-        writeFile = (p, buf) => {
-            fs.mkdirSync(path.dirname(p), { recursive: true })
-            fs.writeFileSync(p, buf)
-        },
+        writeFile = writeBaselineFile,
         log = console.log,
         pendingDir = './testPending',
         transient = null,

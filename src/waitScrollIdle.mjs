@@ -1,5 +1,4 @@
-import iseint from 'wsemi/src/iseint.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 
 
 /**
@@ -14,10 +13,14 @@ import isenum from 'wsemi/src/isenum.mjs'
  * 頁面可見而影格晚到(高負載)時照常等，由硬逾時兜底(不懸置)。
  * 逾時(仍持續捲動，例如跑馬燈)回傳 idle:false，由呼叫端決定(captureStableWithBox 印告警後續行)。
  *
+ * opt須為一般物件，只讀其自有屬性且每鍵只讀一次；opt為undefined、null、非一般物件(陣列、函數、類別實例等)時整份視為未給，各鍵為undefined、null或給了而無效(含存取器拋錯)者亦視為未給、取預設，不拋錯(K3、V4)
+ *
  * @param {Page} page 輸入Playwright之Page
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.timeout=3000] 輸入等待上限毫秒數(0至2147483647之數字或十進位數字字串)，非預期之輸入視為未給，預設3000
- * @param {Number} [opt.quietFrames=3] 輸入連續無捲動之影格數(正整數或十進位數字字串)，非預期之輸入視為未給，預設3
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件，非一般物件視為未給，預設{}
+ * @param {Number} [opt.timeout=3000] 輸入等待上限毫秒數(0至2147483647之數字或十進位數字字串，轉換一次後使用)，非預期之輸入視為未給，預設3000
+ * @param {Number} [opt.quietFrames=3] 輸入連續無捲動之影格數(正整數或十進位數字字串，轉換一次後使用)，非預期之輸入視為未給，預設3
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳{idle,scrolls,frames,waitedMs}，idle為是否已靜止，scrolls為等待期間之scroll事件數，frames為經過之影格數
  * @example
  *
@@ -28,14 +31,12 @@ import isenum from 'wsemi/src/isenum.mjs'
  * //r.idle===true 時捲動已結束
  *
  */
-async function waitScrollIdle(page, opt = {}) {
-    if (opt === null || typeof opt !== 'object') {
-        opt = {}
-    }
-    let { timeout, quietFrames } = opt
-    //數值選項合格(數字或其十進位數字字串, 轉換一次後才交給頁面, K4)即使用, 其餘視為未給(K3); 逾時交給頁面內之 setTimeout, 上限 2147483647(超過會被計時器改為 1 毫秒)
-    timeout = isenum(timeout, { min: 0, max: 2147483647 }) ? Number(timeout) : 3000
-    quietFrames = iseint(quietFrames, { use: 'count', min: 1 }) ? Number(quietFrames) : 3
+async function waitScrollIdle(page, opt) {
+
+    //數值選項合格(數字或其十進位數字字串, rd.num、rd.int 轉換一次後才交給頁面, K4)即使用, 其餘視為未給(K3); 逾時交給頁面內之 setTimeout, 上限 2147483647(超過會被計時器改為 1 毫秒)
+    let rd = getOptReader('w-package-tools-e2e waitScrollIdle', opt, { keys: ['timeout', 'quietFrames'] })
+    let timeout = rd.num('timeout', 3000, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let quietFrames = rd.int('quietFrames', 3, { use: 'count', min: 1 }, 'a positive integer')
     return await page.evaluate(({ timeoutMs, quietN }) => new Promise((resolve) => {
         let t0 = performance.now()
         let quiet = 0

@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import isenum from 'wsemi/src/isenum.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
@@ -44,11 +44,13 @@ let readOwner = (fp) => {
  * 建鎖遇EPERM、EBUSY、EACCES(Windows刪除或建立進行中)而鎖資料夾仍在者視為占用(回傳false)；鎖資料夾不在而連續被拒100次者拋出原錯誤(中間遇鎖資料夾存在即重新計數)。
  * 建了鎖資料夾卻寫不出owner.json者不遺留無主之鎖(他行程須等殘留判定時長才能回收)，刪除後回傳false。
  *
- * @param {Object} opt 輸入設定物件
- * @param {String} opt.lockDir 輸入鎖資料夾路徑字串(其上層資料夾須已存在)
+ * @param {Object} opt 輸入設定物件，須為一般物件(原型為Object.prototype或null，只讀其自有屬性)；非一般物件(陣列、函數、類別實例等)視為未給，因必給之opt.lockDir缺而拋錯
+ * @param {String} opt.lockDir 輸入鎖資料夾路徑字串(其上層資料夾須已存在)，必給(建立與刪除之目標)，未給或非非空字串即拋錯(invalid opt.lockDir: must be a non-empty string)，存取器讀取拋錯者同
  * @param {Number} [opt.staleMs=150000] 輸入殘留判定時長毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，非預期之輸入(含超過上限者)視為未給，預設150000；心跳間隔為其1/3(10毫秒至2秒)，故持有者之心跳必在被判殘留前更新
- * @param {Function} [opt.isAlive] 輸入判斷pid是否存在之函數，格式為(pid)=>Boolean，預設pidExists
- * @param {Function} [opt.now=Date.now] 輸入取得現在時刻毫秒數之函數，預設Date.now
+ * @param {Function} [opt.isAlive] 輸入判斷pid是否存在之函數，格式為(pid)=>Boolean，預設pidExists；非函數視為未給
+ * @param {Function} [opt.now=Date.now] 輸入取得現在時刻毫秒數之函數，預設Date.now；非函數視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{tryLock,release,judge,reclaim,lockDir,ownerFp}；tryLock()回傳是否取得；release()無回傳；judge()回傳null(非殘留或鎖已消失)或{token}(判定當下之持有者token，無owner檔者為空字串)；reclaim(judged)回傳是否由本呼叫回收成功
  * @example
  *
@@ -72,15 +74,18 @@ let readOwner = (fp) => {
  *
  */
 function createDirLock(opt) {
-    let lockDir = opt && opt.lockDir
+    //opt: undefined、null 為未給, 非一般物件視為未給(V4); 各鍵只讀自有屬性、只讀一次(V11)
+    //  lockDir 為建立與刪除之目標(K3 例外): 必給, 未給(含 opt 非一般物件、存取器讀取拋錯)或非非空字串即拋錯; 其餘鍵給了而無效視為未給取預設(K3)
+    let rd = getOptReader('w-package-tools-e2e createDirLock', opt, { keys: ['lockDir', 'staleMs', 'isAlive', 'now'] })
+    let lockDir = rd.read('lockDir')
     if (typeof lockDir !== 'string' || lockDir === '') {
         throw new Error('createDirLock: invalid opt.lockDir: must be a non-empty string')
     }
     //staleMs: 大於 0 且不超過 2147483647 之數字或其十進位數字字串(轉換一次, K4); 其餘視為未給(K3)
     //  上限同計時器: 心跳間隔由它推得, 超界值屬非預期輸入(亦非有意義之「永不殘留」設定, 該情形由持有者行程存活判定保障)
-    let staleMs = isenum(opt.staleMs, { gt: 0, max: 2147483647 }) ? Number(opt.staleMs) : 150000
-    let isAlive = isfun(opt.isAlive) ? opt.isAlive : (pid) => pidExists(pid)
-    let now = isfun(opt.now) ? opt.now : Date.now
+    let staleMs = rd.num('staleMs', 150000, { gt: 0, max: 2147483647 }, 'a number greater than 0 and at most 2147483647')
+    let isAlive = rd('isAlive', null, isfun, 'a function', 'pidExists') || ((pid) => pidExists(pid))
+    let now = rd('now', Date.now, isfun, 'a function', 'Date.now')
     let ownerFp = path.join(lockDir, 'owner.json')
     let token = ''
     let beat = null

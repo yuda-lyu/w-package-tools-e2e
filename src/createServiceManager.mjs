@@ -1,6 +1,8 @@
 import delay from 'wsemi/src/delay.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import probeHttp from './probeHttp.mjs'
 import killOwnTree from './killOwnTree.mjs'
 import killPortListeners from './killPortListeners.mjs'
@@ -20,8 +22,8 @@ let TIMER_MAX = 2147483647
 //注入接縫 opt.sleep 之預設(測試以假之等待函數替換): wsemi delay(超過計時上限或非數字之毫秒數取 10 毫秒, 不被計時器改為 1 毫秒)
 let defaultSleep = (ms) => delay(ms)
 
-//計時毫秒選項: 數字(含十進位數字字串)且介於 min 與 2147483647 者轉為數字使用, 其餘取預設
-let pickTimer = (v, def, min) => (isenum(v, { min, max: TIMER_MAX }) ? Number(v) : def)
+//物件型值(非 null 且 typeof 為 object; env 之判定同 resolveE2ePort, reservation 為 reserveE2ePorts 回傳之物件)
+let isObj = (v) => v !== null && typeof v === 'object'
 
 
 //加不可列舉屬性(以 o.x 或解構取用; Object.keys、JSON、展開皆不含, 物件形狀同 1.0.10)
@@ -55,26 +57,31 @@ function withPort(o, port) {
  * url給字串者其埠(含協定預設埠80/443)須等於基準埠(位移時改為實際埠，不等即拋錯，免探測到他實例)，給函數(port)=>網址者以實際埠呼叫；portOf(name)回傳實際埠(不可列舉屬性)
  * 已導入reserveE2ePorts(本行程有保留)時另有：①埠於保留後被他人占用不沿用，拋錯寫明占用者；②restart要殺非自建之監聽者時，只殺身分已確認屬本實例者(reservation.killOwnListeners)，其餘拋錯寫明占用者；③服務於就緒前結束即拋錯，不等到逾時；④就緒逾時之訊息寫明該埠之占用者。就緒後把服務行程記入預約(noteOwn)，供下次開跑依身分清除殘留
  *
+ * 設定物件opt須為一般物件(原型為Object.prototype或null，只讀其自有屬性、每鍵只讀一次)；非一般物件(陣列、函數、類別實例等)視為未給，因必給之opt.services缺而拋錯。
+ * 各鍵給了而無效者視為未給、改用預設(不報錯；opt.debug為true時另輸出不含值之警告)，例外為services、failureMode、killTree、killListeners、reservation(決定失敗語意與下殺之執行者、範圍)：給了而無效(含存取器讀取拋錯)即拋錯，訊息為createServiceManager: invalid opt.<鍵>: must be <種類>。
+ *
  * @param {Object} opt 輸入設定物件
- * @param {Array} opt.services 輸入服務陣列，每個為{name,port,spawn({args,env,port})=>ChildProcess,readyTimeoutMs,url,startNote,beforeSpawn}，port為基準埠，readyTimeoutMs預設30000，url預設http://<host>:<實際埠>/(可為字串或函數(port)=>網址)，beforeSpawn可省略
- * @param {String} [opt.host='127.0.0.1'] 輸入主機字串，預設'127.0.0.1'
- * @param {Object} [opt.env=process.env] 輸入讀取埠位移(E2E_PORT_OFFSET)之環境變數物件，預設process.env；spawn之env仍為process.env
- * @param {Function} [opt.probe] 輸入就緒探測函數async(svc)=>Boolean，預設probeHttp(svc.url,{timeoutMs:1500})(任何HTTP回應即就緒)
+ * @param {Array} opt.services 輸入服務陣列，每個為{name,port,spawn({args,env,port})=>ChildProcess,readyTimeoutMs,url,startNote,beforeSpawn}，port為基準埠，readyTimeoutMs預設30000，url預設http://<host>:<實際埠>/(可為字串或函數(port)=>網址)，beforeSpawn可省略；必給且須為非空陣列
+ * @param {String} [opt.host='127.0.0.1'] 輸入主機字串，預設'127.0.0.1'；非非空字串視為未給
+ * @param {Object} [opt.env=process.env] 輸入讀取埠位移(E2E_PORT_OFFSET)之環境變數物件，預設process.env；spawn之env仍為process.env；非物件視為未給
+ * @param {Function} [opt.probe] 輸入就緒探測函數async(svc)=>Boolean，預設probeHttp(svc.url,{timeoutMs:1500})(任何HTTP回應即就緒)；非函數視為未給
  * @param {Number} [opt.pollMs=500] 輸入就緒輪詢間隔毫秒數(1至2147483647之數字或十進位數字字串)，超界或非預期之輸入視為未給，預設500
- * @param {String} [opt.failureMode='once'] 輸入啟動失敗後之語意字串，'once'或'sticky'，預設'once'
- * @param {Boolean} [opt.killForeignOnRestart=false] 輸入restart時可否殺非自建之port監聽者布林值，預設false
- * @param {Number} [opt.portReleaseTimeoutMs=5000] 輸入等待port釋放之上限毫秒數，預設5000
+ * @param {String} [opt.failureMode='once'] 輸入啟動失敗後之語意字串，'once'或'sticky'，預設'once'；給了而非此二值即拋錯
+ * @param {Boolean} [opt.killForeignOnRestart=false] 輸入restart時可否殺非自建之port監聽者布林值，預設false；非布林值視為未給(不殺)
+ * @param {Number} [opt.portReleaseTimeoutMs=5000] 輸入等待port釋放之上限毫秒數(0以上之數字或十進位數字字串)，預設5000；非預期之輸入視為未給
  * @param {Number} [opt.portReleasePollMs=200] 輸入等待port釋放之輪詢間隔毫秒數(1至2147483647)，超界或非預期之輸入視為未給，預設200
- * @param {Function} [opt.killTree=killOwnTree] 輸入同步殺自建行程樹函數(child)，預設killOwnTree
- * @param {Function} [opt.killListeners=killPortListeners] 輸入同步殺port監聽者函數(port)=>{pids,killed}，預設killPortListeners
- * @param {Function} [opt.sleep] 輸入等待函數async(ms)，預設setTimeout
- * @param {Object} [opt.reservation] 輸入reserveE2ePorts之回傳物件，預設本行程寫入環境變數之保留(沒有即視同未導入)
- * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，用於就緒核對與查占用者，預設為不經shell、隱藏視窗之spawnSync
+ * @param {Function} [opt.killTree=killOwnTree] 輸入同步殺自建行程樹函數(child)，預設killOwnTree；給了而非函數即拋錯
+ * @param {Function} [opt.killListeners=killPortListeners] 輸入同步殺port監聽者函數(port)=>{pids,killed}，預設killPortListeners；給了而非函數即拋錯
+ * @param {Function} [opt.sleep] 輸入等待函數async(ms)，預設setTimeout；非函數視為未給
+ * @param {Object} [opt.reservation] 輸入reserveE2ePorts之回傳物件，預設本行程寫入環境變數之保留(沒有即視同未導入)；給了而非物件即拋錯
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，用於就緒核對與查占用者，預設為不經shell、隱藏視窗之spawnSync；非函數視為未給
  * @param {Number} [opt.ownerRetryMs=1000] 輸入就緒核對與restart查監聽者之重試間隔毫秒數(0至2147483647)，超界或非預期之輸入視為未給，預設1000(共試3次)
- * @param {Function} [opt.verifyOwner] 輸入就緒核對函數async(svc,child)，確認不符時自行拋錯，預設為核對監聽者行程鏈；只用於單元測試之假行程，或確實無法以行程鏈判定之服務(須自行確認身分)
- * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，傳入凍結之事件物件{ type, ... }，type為'owner-check'(就緒核對一次；service、port、attempt、result、owners)、'restart-query'(restart查監聽者一次；service、port、attempt、ok)、'own-noted'(已導入reserveE2ePorts時，服務就緒後之noteOwn取樣完成，ok為該服務行程是否已記入預約檔；service、port、pid、ok、attempts、reason，reason同reservation.noteOwn之結果；不阻塞服務就緒，事件於其後非同步發出)，預設null
- * @param {Function} [opt.onCleanup=null] 輸入cleanup末尾之同步回呼(例如刪臨時設定檔)，預設null
- * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
+ * @param {Function} [opt.verifyOwner] 輸入就緒核對函數async(svc,child)，確認不符時自行拋錯，預設為核對監聽者行程鏈；只用於單元測試之假行程，或確實無法以行程鏈判定之服務(須自行確認身分)；非函數視為未給
+ * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，傳入凍結之事件物件{ type, ... }，type為'owner-check'(就緒核對一次；service、port、attempt、result、owners)、'restart-query'(restart查監聽者一次；service、port、attempt、ok)、'own-noted'(已導入reserveE2ePorts時，服務就緒後之noteOwn取樣完成，ok為該服務行程是否已記入預約檔；service、port、pid、ok、attempts、reason，reason同reservation.noteOwn之結果；不阻塞服務就緒，事件於其後非同步發出)，預設null；非函數視為未給
+ * @param {Function} [opt.onCleanup=null] 輸入cleanup末尾之同步回呼(例如刪臨時設定檔)，預設null；非函數視為未給
+ * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log；非函數視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{startServersOnce({only}),restart(name,{args,env,hookArg}),cleanup(),state(name),portOf(name)}
  * @example
  *
@@ -94,45 +101,47 @@ function withPort(o, port) {
  *
  */
 function createServiceManager(opt = {}) {
-    let {
-        services,
-        host = '127.0.0.1',
-        env = process.env,
-        probe = null,
-        pollMs = 500,
-        failureMode = 'once',
-        killForeignOnRestart = false,
-        portReleaseTimeoutMs = 5000,
-        portReleasePollMs = 200,
-        killTree = killOwnTree,
-        killListeners = killPortListeners,
-        sleep = defaultSleep,
-        onCleanup = null,
-        log = console.log,
-        reservation = null,
-        exec = undefined,
-        ownerRetryMs = 1000,
-        verifyOwner = null,
-    } = opt
-    //非預期之輸入視為未給, 改用預設(輸入參數之檢測機制 K3)
-    exec = isfun(exec) ? exec : undefined
-    verifyOwner = isfun(verifyOwner) ? verifyOwner : null
+    //opt: undefined、null 為未給, 非一般物件視為未給(V4); 各鍵只讀自有屬性、只讀一次(V11)
+    //  給了而無效之鍵視為未給, 改用預設(K3); 例外為 services(必給)、failureMode(決定失敗語意)、killTree、killListeners、reservation(決定下殺之執行者與範圍): 給了而無效即拋錯
+    let rd = getOptReader('w-package-tools-e2e createServiceManager', opt, {
+        keys: ['services', 'host', 'env', 'probe', 'pollMs', 'failureMode', 'killForeignOnRestart', 'portReleaseTimeoutMs', 'portReleasePollMs', 'killTree', 'killListeners', 'sleep', 'onCleanup', 'log', 'reservation', 'exec', 'ownerRetryMs', 'verifyOwner', 'onTrace'],
+    })
+    //K3 例外鍵之嚴格讀取: 給了而無效(含存取器讀取拋錯)拋 'createServiceManager: invalid opt.<鍵>: must be <種類>';
+    //  opt 給了而非一般物件(V4)者一律已由必給之 services 先拒(其後才呼叫本函數, 'invalid opt: must be a readable object' 不會出現)
+    let strict = (key, def, check, desc) => {
+        try {
+            return rd.strict(key, def, check, desc)
+        }
+        catch (err) {
+            throw new Error(`createServiceManager: ${err.message}`)
+        }
+    }
+    let services = rd.read('services')
+    let host = rd('host', '127.0.0.1', isestr, 'a non-empty string', '127.0.0.1')
+    let env = rd('env', process.env, isObj, 'an object', 'process.env')
+    let probe = rd('probe', null, isfun, 'a function', 'probeHttp')
     //計時毫秒: 數字或其十進位數字字串(轉換一次, K4), 不超過 2147483647(超過者交給計時器會被改為 1 毫秒而空轉); 超界、非數字者視為未給
-    pollMs = pickTimer(pollMs, 500, 1)
-    portReleasePollMs = pickTimer(portReleasePollMs, 200, 1)
-    ownerRetryMs = pickTimer(ownerRetryMs, 1000, 0)
+    let pollMs = rd.num('pollMs', 500, { min: 1, max: TIMER_MAX }, 'a number from 1 to 2147483647')
+    let portReleasePollMs = rd.num('portReleasePollMs', 200, { min: 1, max: TIMER_MAX }, 'a number from 1 to 2147483647')
+    let ownerRetryMs = rd.num('ownerRetryMs', 1000, { min: 0, max: TIMER_MAX }, 'a number from 0 to 2147483647')
     //等待上限毫秒(與現在時刻相減比較, 非計時器): 非負數字或其十進位數字字串
-    portReleaseTimeoutMs = isenum(portReleaseTimeoutMs, { min: 0 }) ? Number(portReleaseTimeoutMs) : 5000
-    sleep = isfun(sleep) ? sleep : defaultSleep
-    let trace = getTrace(opt)
-    let resOf = () => reservation || getActiveE2ePortReservation()
-    let ownersOf = (port) => describePortOwners(port, { exec })
+    let portReleaseTimeoutMs = rd.num('portReleaseTimeoutMs', 5000, { min: 0 }, 'a non-negative number')
+    let killForeignOnRestart = rd('killForeignOnRestart', false, isbol, 'a boolean', 'false')
+    let sleep = rd('sleep', defaultSleep, isfun, 'a function', 'the built-in sleep')
+    let onCleanup = rd('onCleanup', null, isfun, 'a function', 'null')
+    let log = rd('log', console.log, isfun, 'a function', 'console.log')
+    let exec = rd('exec', undefined, isfun, 'a function', 'the built-in spawnSync')
+    let verifyOwner = rd('verifyOwner', null, isfun, 'a function', 'the built-in owner check')
+    let trace = getTrace({ onTrace: rd('onTrace', null, isfun, 'a function', 'null') })
     if (!Array.isArray(services) || services.length === 0) {
         throw new Error('createServiceManager: invalid opt.services: must be a non-empty array')
     }
-    if (!['once', 'sticky'].includes(failureMode)) {
-        throw new Error('createServiceManager: invalid opt.failureMode: must be one of once, sticky')
-    }
+    let failureMode = strict('failureMode', 'once', (v) => v === 'once' || v === 'sticky', 'one of once, sticky')
+    let killTree = strict('killTree', killOwnTree, isfun, 'a function')
+    let killListeners = strict('killListeners', killPortListeners, isfun, 'a function')
+    let reservation = strict('reservation', null, isObj, 'an object')
+    let resOf = () => reservation || getActiveE2ePortReservation()
+    let ownersOf = (port) => describePortOwners(port, { exec })
     //埠位移: port 改為實際埠(未位移時原值); url 依實際埠組成(給字串者只在位移時改埠)
     let svcs = services.map((s) => {
         let port = s.port ? resolveE2ePort(s.port, { env }) : s.port

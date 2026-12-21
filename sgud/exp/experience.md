@@ -147,7 +147,7 @@
 - **fail-open 站點的真實暴露(2026-11-05 pe316 偶發)**: 第一次跑 demo 時(其他套件的負載試驗剛結束, 本次耗時 3 分 43 秒, 第二次同樣腳本 1 秒)出現「偵測子行程失敗, 照預約結果繼續」(位移 100 之偵測)與「占用者查詢失敗」——每個位移第一次偵測失敗之 fail-open 分支(`[PR20]`)在實務上走得到; 成因未查明(未重現; 推測為機器負載, 未證實). 見 `rulebook_port.md` §6.4.
 - **TIME_WAIT 不會造成綁定失敗(2026-11-05 pe312 查實, 原回報為推測)**: 服務綁 `127.0.0.1`／`0.0.0.0`／`::`／`::1`、客端 IPv4／IPv6、伺服端先關(本地埠留 TIME_WAIT, 5 條與 500 條×3 共 1500 條)、硬殺、半關閉、真實 vue-cli＋真實 Chromium、真實 w-flow-vue e2e 跑完緊接再跑(11 條 TIME_WAIT 下第二輪仍得基準埠), 四種位址皆立即可綁. 回報之「`::` 失敗而其餘可綁」正是有 socket 占著 `::` 之簽章; 當時「占用者查詢失敗」是 1.2 萬條連線下舊查法超過 5 秒逾時, 故看不出是誰. **教訓: 查詢失敗時之推測不要當成因寫進使用端文件**; 判讀綁定結果先對矩陣.
 - **`DefinePInvokeMethod` 預設把負回傳值轉為例外**(2026-11-05 pe312 測試抓到): 不設 `PreserveSig`, NTSTATUS 0xC0000004 直接拋例外, 放大重取永遠走不到, 靜默退回舊查法(結果正確只是慢, 只比對結果看不出來; 要斷言走的是哪條路徑, 故輸出帶 VIA 標記).
-- **Windows 取行程表各法實測(2026-11-05 pe312, 約 300 行程, 證據 `load-bench/`)**: 無負載 Get-CimInstance 433 ms、Add-Type＋Toolhelp 410 ms(少 40% 行程: 非提權 OpenProcess 開不了系統行程)、Add-Type＋NtQuerySystemInformation 416 ms、Reflection.Emit＋NtQuerySystemInformation 331 ms; CPU 2 倍超載 33.2 秒、—、33.6 秒、5.5 秒(csc 與 WMI 都慢); CPU 4 倍超載加 2000 條連線 16.9 秒、—、8.8 秒、6.7 秒(負載高不一定較慢, 排程影響大, 看量級不看單次). 起始時間毫秒、父 PID、映像名與舊法 0 差異(PID 0 之映像名要自補 `System Idle Process`).
+- **Windows 取行程表各法實測(2026-11-05 pe312, 約 300 行程, 證據 `load-bench/`)**: 無負載 Get-CimInstance 433 ms、Add-Type＋Toolhelp 410 ms(少 40% 行程: 非提權 OpenProcess 開不了系統行程)、Add-Type＋NtQuerySystemInformation 416 ms、Reflection.Emit＋NtQuerySystemInformation 331 ms; CPU 2 倍超載 33.2 秒、—、33.6 秒、5.5 秒(csc 與 WMI 都慢); CPU 4 倍超載加 2000 條連線 16.9 秒、—、8.8 秒、6.7 秒(負載高不一定較慢, 排程影響大, 看量級不看單次). 起始時間毫秒、父 PID、映像名與舊法 0 差異(PID 0 之映像名要自補 `System Idle Process`).**2026-12-21 第二輪(te1182)後自備查詢已移除, 改 wsemi `execProcessListSync`(同法 Reflection.Emit＋`NtQuerySystemInformation`, 退回 CIM); 本段實測保留作選法依據.**
 - **netstat 之 `127.0.0.1:P  127.0.0.1:0  LISTENING  0` 不是監聽者**(2026-11-05 pe312 實測, 證據 `ghost-listen.json`): 服務結束後常見, PID 0、遠端 `127.0.0.1:0`, 四種位址照樣可綁、查埠回 `[]`; 同機之狀態欄錯置, 不是占用.
 - **覆蓋使用端 `node_modules` 實跑時**(2026-11-05 pe312): 跑前記 `git status`, 跑後再比: w-web-perm 之非 e2e 測試會改寫受版控之 `db/wperm/*.mdb`(與本套件無關, 開跑前乾淨、跑後 8 檔異動); 以 `git cat-file blob` 取內容寫回並以 `git hash-object --no-filters` 回驗, 不用 restore/checkout. `git status` 空白才算還原完成; `node_modules` 則以雜湊清單回驗.
 - **`spawn` 之主控台程式帶一個 `conhost.exe` 子行程**(`windowsHide` 亦然): 依身分走樹時會以 `chain` 帶到; 寫測試不要斷言「只殺一個」.
@@ -292,6 +292,16 @@
 - **mutcheck 測試清單須含所有可能釘住該行之測試檔**: 首輪 e 組漏列 `api-shardE2e`,使其逐字釘住之 22 個訊息變異假存活;而存活者每個要跑完整基準(`api-shardE2e` 約 4.5 分),補案後重跑先以 `--ids` 切批:能快殺者(`unit-inputChecks`)與須慢測試者(`api-shardE2e`)分批,慢批以 `--bail` 於 `[S-I5]` 處即殺(每個約 8 秒)。`--test-cmd` 於 `test/` 含 `e2e-` 檔時被拒(規則 ⑤),只能用 `--test-files`;`--test-cmd` 內之 `|` 會被 cmd 殼層解讀(`-g "a|b"` 失敗),須改以包裝腳本。跑期間改動所選之測試檔或 `src/` 會判 INTEGRITY(離開碼 4):補案一律等整串跑完再改;被 `TaskStop` 強制停止時須以主控之 mutcheck 工具之 `--restore <out>` 依 journal 還原並回驗。
 - **既有行為之釘住**: mutation 之存活者若揭露「現行行為未必合宜」(`createBaselineGate` 之精確圖鍵優先於案例名),不改行為、不略過:以測試釘住現況並於測試標題與報告註明「待裁示」,使將來改動有據;該行為之取捨列入〈需你決定〉。
 - **工具備忘**: 全套測試經 `quiet-run --lock` 約 12 分鐘;等待時前景用 `node -e` 輪詢(前景 `sleep` 被擋),背景指令與 `Monitor` 才有完成通知;`Edit` 會剪去錨點尾端空白並解碼 `\uXXXX`,改完逐檔以字元級差異核對.
+
+## 注意事項: 非一般物件之 `opt` 與 K3 例外鍵(2026-12-21 te1182b; 規則見 `sgud/rule/rulebook_input.md` R-OR-1、R-OR-2)
+
+- **規格與派工書字面衝突時,以規格(dspec 條文)為準並把衝突寫進回饋**: te1182 依派工書「非一般物件之 opt 一律視為未給」實作,與 dspec V4(丙)「K3 例外鍵遇非一般物件 `opt` 須拒」相反,由獨立複審發現、主控於 te1182b 判定依規格.教訓:動工前先讀 dspec 條文原句,派工書轉述語意與條文不同處以條文為準,並在回報首段列出差異.
+- **K3 例外鍵直接以 `rd.strict*` 讀,不加 `rd.opt === 'object'` 守門**: `rd.strict*` 於 `rd.opt` 為 `'invalid'`(原型非 `Object.prototype`／`null` 者含類別實例、陣列、函數、`Map`、字串、數字)或 `'unreadable'`(已撤銷之 `Proxy`)時拋 `invalid opt: must be a readable object`,此即 V4 所要之行為;前綴沿用各函式既有慣例(`killPortListeners:`、`canvasInkRects:`、`inkRect:` 有,其餘無).`undefined`／`null` 為 `'absent'`,仍取預設.`rd.read` 對讀取拋錯之鍵回 `undefined`,故手寫 `rd.status`＋`rd.read` 之段(`killPortListeners` `exclude`)改為 `rd.strict('exclude', null, 檢測, 說明)`,檢測內以 `Array.isArray` 後複製一次再逐元素判,取用複製後之值(存取器陣列只讀一次).
+- **`resolveKeepSame` 之 `keepMaxDiff` 只在改寫啟用時才讀**: 未啟用(`E2E_BASELINE_KEEP_SAME` 未設)時非一般物件之 `opt` 不拋錯、不讀;拒絕之時點隨「是否讀」而定,測試須分「未啟用不拋」與「啟用才拒」兩種.
+- **驗「拒絕先於副作用」之測試,先跑拒絕案、再跑 `null`／`undefined` 之正例**: 正例本身會建出登錄目錄(建出 claimer、取 inherited 預約皆然),先跑則其後「資料夾不存在」之斷言假紅(`[OP15]`、`[OP18]` 首版踩到);拒絕案以快照(`readdirSync` 排序後比對)加 `existsSync` 證明無副作用,`dirOther`(敵意 opt 所帶之路徑)於全程不得存在.
+- **敵意 `opt` 之案不得對已撤銷之 `Proxy` 呼叫 `JSON.stringify`**: 案名以索引(`bads[${i}]`)或固定字串,否則斷言標籤本身拋錯,掩蓋真正之失敗.
+- **`outPath` 以 `rd.strictPath` 讀**: 給了須為非空字串且不含 NUL(`invalid opt.outPath: must be a non-empty string`／`must not contain a NUL character`);`null`、未給為 `baselinePath`;原子寫入之目標為連結時 wsemi 回 `invalid fp: must be a file or not exist`(不經連結寫入、亦不取代連結);README 曾誤寫「取代連結」,以 `node_modules/wsemi/src/_fsWriteAtomic.mjs` 之 `MSG_KIND` 為據更正.
+- **「改前 `src/` 配最終測試」之紅燈證明**: 於 `./tmp/te1182b/old/` 以改前 `src/`(備份於 `pre/`)、最終測試檔、`node_modules` 之 junction 組出副本,`quiet-run --cwd` 指向它跑;記下紅案(本輪 10 案:`[BW11]`、`[BW12]`、`[BW19]`、`[OB06]`、`[OB08]`、`[OB13]`、`[OP04]`、`[OP15]`、`[OP18]`、`[SD06]`);`[BD07]` 只是把 `outPath: 5` 換成有效路徑,新舊 `src/` 皆綠.跑完先 `rmdir` 拆 junction 並回驗原 `node_modules` 完好,再清 `tmp/`.
 
 ## 注意事項: 日期與時間字串(2026-12-04 rwpe; 主控第 846 項; 規則見 `sgud/rule/rulebook_shard.md` S-O5)
 

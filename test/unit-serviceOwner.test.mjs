@@ -6,6 +6,7 @@ import reserveE2ePorts, { getActiveE2ePortReservation } from '../src/reserveE2eP
 import { judgePortOwner, describePortOwners } from '../src/reapShardProcesses.mjs'
 import { PORT_QUERY_TIMEOUT_MS } from '../src/listenerPids.mjs'
 import { psOut, ok } from './tools/portPidsFake.mjs'
+import { isTableCall, procTableOk } from './tools/procTableFake.mjs'
 
 
 //就緒核對與 restart 查詢失敗之單元測試(規格〈e2e埠與多套件同跑〉E4、E5; 帳本 sgud/rule/rulebook_port.md R-15～R-20)。
@@ -17,24 +18,24 @@ let FAIL = { status: 1, stdout: '', error: new Error('查詢失敗(注入)') }
 
 
 //注入之執行函數: script 為每輪 judge 依序取用之 { listeners, table }, 用完沿用最後一筆; listeners 為 null 即查詢失敗
-function mkExec(script, calls = []) {
+//取行程表(wsemi 之 src 為 'powershell'(win32)或 'ps', 與查埠之 'powershell' 同名)以 isTableCall 辨識並標為 'table'; 占用者映像名由行程表列之 image 供應(describePortOwners 與 judge 同一種查詢)
+//platform 須與被測碼實際走之平台一致(judge 明傳 'win32', 其餘走 process.platform)
+function mkExec(script, calls = [], platform = process.platform) {
     let i = 0
     let cur = () => script[Math.min(i, script.length - 1)]
     return (prog, args, o) => {
-        calls.push({ src: o.src, timeout: o.timeout })
+        let src = isTableCall(prog, args, o) ? 'table' : o.src
+        calls.push({ src, timeout: o.timeout })
         let s = cur()
-        if (o.src === 'netstat') {
+        if (src === 'netstat') {
             return s.listeners ? ok(s.listeners.map((p) => `  TCP    127.0.0.1:${PORT}    0.0.0.0:0    LISTENING    ${p}\r\n`).join('')) : FAIL
         }
-        if (o.src === 'powershell') {
+        if (src === 'powershell') {
             return s.listeners ? ok(psOut(s.listeners.map((p) => [PORT, '127.0.0.1', 0, p]))) : FAIL
         }
-        if (o.src === 'table') {
+        if (src === 'table') {
             i++
-            return s.table ? ok(s.table.map((r) => `${r.pid} ${r.ppid} ${new Date(r.startMs).toISOString()} ${r.image || 'x.exe'}`).join('\r\n')) : FAIL
-        }
-        if (o.src === 'tasklist') {
-            return ok('"occupant.exe","1","Console","1","1 K"')
+            return s.table ? procTableOk(s.table, platform) : FAIL
         }
         throw new Error(`未預期之 src: ${o.src}`)
     }
@@ -46,19 +47,20 @@ function mkExecAdvanceOnListeners(script) {
     let i = 0
     return (prog, args, o) => {
         let s = script[Math.min(i, script.length - 1)]
-        if (o.src === 'netstat') {
+        let src = isTableCall(prog, args, o) ? 'table' : o.src
+        if (src === 'netstat') {
             return s.listeners ? ok(s.listeners.map((p) => `  TCP    127.0.0.1:${PORT}    0.0.0.0:0    LISTENING    ${p}\r\n`).join('')) : FAIL
         }
-        if (o.src === 'powershell') {
+        if (src === 'powershell') {
             let r = s.listeners ? ok(psOut(s.listeners.map((p) => [PORT, '127.0.0.1', 0, p]))) : FAIL
             if (!s.listeners) {
                 i++
             }
             return r
         }
-        if (o.src === 'table') {
+        if (src === 'table') {
             i++
-            return s.table ? ok(s.table.map((r) => `${r.pid} ${r.ppid} ${new Date(r.startMs).toISOString()} ${r.image || 'x.exe'}`).join('\r\n')) : FAIL
+            return s.table ? procTableOk(s.table) : FAIL
         }
         throw new Error(`未預期之 src: ${o.src}`)
     }
@@ -72,7 +74,7 @@ let alive = (pid) => ({ pid, exitCode: null, signalCode: null })
 
 describe('就緒核對(judgePortOwner)', function() {
 
-    let judge = (rootPid, listeners, table = TABLE, calls) => judgePortOwner(PORT, rootPid, { exec: mkExec([{ listeners, table }], calls), platform: 'win32' })
+    let judge = (rootPid, listeners, table = TABLE, calls) => judgePortOwner(PORT, rootPid, { exec: mkExec([{ listeners, table }], calls, 'win32'), platform: 'win32' })
 
     //規格句: 確認該埠之監聽者是自建行程或其子孫
     it('[SU01] 監聽者是自建行程本身: own', function() {
@@ -615,14 +617,15 @@ describe('reselect 用盡之訊息', function() {
         let queries = []
         let exec = (prog, args, o) => {
             queries.push(o.src)
+            //取行程表(src 同為 'powershell')須先辨識; 占用者之映像名由行程表列之 image 供應
+            if (isTableCall(prog, args, o)) {
+                return procTableOk([{ pid: 4321, ppid: 1, startMs: 3000, image: 'occupant.exe' }])
+            }
             if (o.src === 'netstat') {
                 return ok(`  TCP    127.0.0.1:19801    0.0.0.0:0    LISTENING    4321\r\n`)
             }
             if (o.src === 'powershell') {
                 return ok(psOut([[19801, '127.0.0.1', 0, 4321]]))
-            }
-            if (o.src === 'tasklist') {
-                return ok('"occupant.exe","4321","Console","1","1 K"')
             }
             return { status: 1, stdout: '' }
         }
@@ -693,8 +696,10 @@ describe('reselect 用盡之訊息', function() {
                 log: () => {},
                 probe: (ports) => ports.map((port) => ({ port, free: true, host: '', code: '' })),
                 exec: (prog, args, x) => {
-                    calls.push({ src: x.src, timeout: x.timeout })
-                    return o[x.src] || { status: 1, stdout: '', error: new Error('查詢失敗(注入)') }
+                    //取行程表(src 同為 'powershell')標為 'table', 才不會取到查埠用之 powershell 輸出; 行程表查不到即 o 無 table 鍵
+                    let src = isTableCall(prog, args, x) ? 'table' : x.src
+                    calls.push({ src, timeout: x.timeout })
+                    return o[src] || { status: 1, stdout: '', error: new Error('查詢失敗(注入)') }
                 },
             })
             handles.push(h)

@@ -5,8 +5,11 @@ import { spawn, spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import { fileURLToPath } from 'url'
 import getTrace from 'wsemi/src/getTrace.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
+import chkValues from 'wsemi/src/chkValues.mjs'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import resolveE2ePort, { resolvedBasePorts } from './resolveE2ePort.mjs'
@@ -14,8 +17,9 @@ import pidExists from './pidExists.mjs'
 import sleepSync from './sleepSync.mjs'
 import isChildAlive from './isChildAlive.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
-import reapShardProcesses, { describePortOwners, keyOf, listProcessTable, parseProcessTable, processTableCommand, sampleShardKnown } from './reapShardProcesses.mjs'
+import reapShardProcesses, { describePortOwners, keyOf, listProcessTable, sampleShardKnown, toProcessTable } from './reapShardProcesses.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import execProcessList from 'wsemi/src/execProcessList.mjs'
 
 
 let OFFSET_ENV = 'E2E_PORT_OFFSET'
@@ -43,13 +47,14 @@ let exitHooked = false
 
 
 let isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+//環境變數容器: 沿用既有之寬度(任何物件或函數皆可承載屬性), 不因改用 rd 而收窄
+let isEnvBox = (v) => !!v && (typeof v === 'object' || typeof v === 'function')
+//讀不到(取描述子或 getter 拋錯)之鍵轉給下游嚴格檢測之占位值(非字串、非物件容器, 下游必拒), 使讀不到亦屬給了而無效
+let UNREADABLE = Object.freeze({})
 
 
-//數值選項: 合格(依 spec 之整數或其十進位數字字串, K4)即轉為數字使用, 其餘視為未給而取預設(K3)
+//數值選項(rd.int 讀取): 合格(依 spec 之整數或其十進位數字字串, K4)即轉為數字使用, 其餘視為未給而取預設(K3)
 //  計時類(waitPollMs)以 timer 界線 1..2147483647 檢測, 避免超界值交給計時器而被改為 1 毫秒(TE3)
-function pickInt(v, def, spec) {
-    return iseint(v, spec) ? Number(v) : def
-}
 let COUNT_SPEC = { use: 'count', min: 1 }
 let TIMER_SPEC = { use: 'timer', min: 1 }
 let SAFE_SPEC = { use: 'safe', min: 1 }
@@ -66,17 +71,18 @@ function checkBases(basePorts) {
         throw new Error('reserveE2ePorts: invalid basePorts: must be an array')
     }
     //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉換一次, K4); 訊息為固定詞彙, 不回顯輸入值(K9)
-    //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素, 不被 every 略過)
-    let list = Array.from(basePorts)
-    if (!list.every((p) => iseint(p, { use: 'port' }))) {
+    //  由 chkValues 逐元素判定並轉換(稀疏陣列之空洞視為 undefined 而無效; 存取器元素無效); 其訊息(帶索引)不採用, 維持本函數既有之固定訊息
+    let r = chkValues(basePorts, 'N2', 'basePorts', { int: true, use: 'port' })
+    if (!r.ok) {
         throw new Error('reserveE2ePorts: invalid basePorts: must be an array of integers from 1 to 65535')
     }
-    return [...new Set(list.map(Number))]
+    return [...new Set(r.vs)]
 }
 
 
-function regDirOf(opt, env) {
-    return path.resolve(opt.regDir || env[REG_ENV] || path.join(os.homedir(), '.w-package-tools-e2e', 'port-reservations'))
+//登錄目錄: 呼叫端給之 regDir(已由 rd.strictPath 檢測為非空字串; 未給為 undefined) → 環境變數 → 預設
+function regDirOf(regDir, env) {
+    return path.resolve(regDir || env[REG_ENV] || path.join(os.homedir(), '.w-package-tools-e2e', 'port-reservations'))
 }
 
 
@@ -235,15 +241,16 @@ function probeDef(ports) {
  * 預約：登錄目錄(預設<家目錄>/.w-package-tools-e2e/port-reservations，opt.regDir或環境變數E2E_PORT_REG_DIR可改)內每埠一個檔，以排他建立取得，由小到大取以免互相卡住。
  * 持有者已死(PID不存在，或PID存在而起始時間差逾60秒＝PID回收)之預約可回收；同一專案(root相同)之殘留預約記有已確認身分之行程時，依identity與chain下殺其殘留(只殺這些)，其餘占用者一律不動。
  *
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串，判定殘留是否屬本專案，預設process.cwd()
- * @param {String} [opt.regDir] 輸入登錄目錄字串，預設取環境變數E2E_PORT_REG_DIR，再預設<家目錄>/.w-package-tools-e2e/port-reservations
- * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env
- * @param {Array} [opt.ownTokens=[]] 輸入視同本持有鏈之識別碼陣列，預設[]
- * @param {Function} [opt.probe] 輸入偵測函數(ports)=>元素為{port,free,host,code}之陣列或null，預設以子行程實際綁定
- * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，預設為不經shell、隱藏視窗之spawnSync
- * @param {Function} [opt.exists=pidExists] 輸入判斷PID存在之函數，預設pidExists
- * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給)，只讀其自有屬性，預設{}；給了而非一般物件(陣列、函數、數字、字串、類別實例、Map、已撤銷之Proxy)者，於任何預約與下殺前拋錯(invalid opt: must be a readable object)，因root、regDir決定下殺範圍與預約檔位置，不得靜默改用預設
+ * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串(非空字串)，判定殘留是否屬本專案(決定下殺範圍)，預設process.cwd()；給了而非非空字串者拋錯(invalid opt.root: must be a non-empty string)
+ * @param {String} [opt.regDir] 輸入登錄目錄字串(預約檔之寫入與刪除位置)，預設取環境變數E2E_PORT_REG_DIR，再預設<家目錄>/.w-package-tools-e2e/port-reservations；給了而非非空字串者拋錯(invalid opt.regDir: must be a non-empty string)，含NUL字元者拋錯(invalid opt.regDir: must not contain a NUL character)
+ * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env；給了而非物件者視為未給
+ * @param {String} [opt.token] 輸入本持有者之識別碼字串(非空字串)，預設隨機UUID；給了而非非空字串者視為未給
+ * @param {Array} [opt.ownTokens=[]] 輸入視同本持有鏈之識別碼陣列，預設[]；給了而非陣列者視為未給
+ * @param {Function} [opt.probe] 輸入偵測函數(ports)=>元素為{port,free,host,code}之陣列或null，預設以子行程實際綁定；非函數視為未給
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，預設為不經shell、隱藏視窗之spawnSync；非函數視為未給
+ * @param {Function} [opt.exists=pidExists] 輸入判斷PID存在之函數，預設pidExists；非函數視為未給
+ * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log；非函數視為未給
  * @returns {Object} 回傳物件{token,root,regDir,tryOffset(bases,offset),release(ports),releaseAll(),held()}，tryOffset回傳{ok,ports,kills,blocked}，blocked元素為{base,offset,port,code,host,owners}；殺殘留後等待釋放時偵測失敗(probe回傳null)視為仍忙(無法確認已釋放)，用盡仍失敗即不可用，該元素code為'PROBE_FAILED'、owners寫明偵測失敗
  * @example
  *
@@ -256,16 +263,29 @@ function probeDef(ports) {
  * c.releaseAll()
  *
  */
-export function createE2ePortClaimer(opt = {}) {
-    let env = opt.env || process.env
-    let token = opt.token || randomUUID()
-    let root = path.resolve(opt.root || process.cwd())
-    let regDir = regDirOf(opt, env)
-    let log = isfun(opt.log) ? opt.log : console.log
-    let probe = isfun(opt.probe) ? opt.probe : probeDef
-    let exec = isfun(opt.exec) ? opt.exec : undefined
-    let exists = isfun(opt.exists) ? opt.exists : pidExists
-    let ownTokens = [token, ...(Array.isArray(opt.ownTokens) ? opt.ownTokens : [])]
+export function createE2ePortClaimer(opt) {
+    let rd = getOptReader('w-package-tools-e2e createE2ePortClaimer', opt)
+    let env = rd('env', process.env, isEnvBox, 'an object', 'process.env')
+    let token = rd('token', null, isestr, 'a non-empty string', 'a random UUID') || randomUUID()
+    //root(決定殘留是否屬本專案而下殺)、regDir(預約檔之寫入與刪除位置)為 K3 之例外鍵: 未給取預設, 給了而無效即拋錯; opt 給了而非一般物件(V4)者同拒(invalid opt: must be a readable object), 先於任何預約與下殺
+    let rootGiven = rd.strict('root', undefined, isestr, 'a non-empty string')
+    let regDirGiven = rd.strictPath('regDir', undefined)
+    let root = path.resolve(rootGiven === undefined ? process.cwd() : rootGiven)
+    let regDir = regDirOf(regDirGiven, env)
+    let log = rd('log', console.log, isfun, 'a function', 'console.log')
+    let probe = rd('probe', probeDef, isfun, 'a function', 'the built-in probe')
+    let exec = rd('exec', undefined, isfun, 'a function')
+    let exists = rd('exists', pidExists, isfun, 'a function', 'pidExists')
+    //ownTokens: 取檢測當下之副本
+    let extraTokens = []
+    rd('ownTokens', null, (v) => {
+        if (!Array.isArray(v)) {
+            return false
+        }
+        extraTokens = [...v]
+        return true
+    }, 'an array', '[]')
+    let ownTokens = [token, ...extraTokens]
     let held = new Set()
     let tableCache
     let c = {
@@ -418,48 +438,66 @@ function writeKnown(regDir, ports, known, ownTokens) {
 }
 
 
-//非同步取行程表(服務已就緒後背景取樣, 不阻塞測試); 單次查詢逾 ctx.timeoutMs(預設 PORT_QUERY_TIMEOUT_MS)即終止該查詢並回 null(取樣之重試與告知見 makeHandle)
-//逾時計時器自建並 unref: 不用 spawn 之 timeout 選項(其內部計時器不 unref, 會使行程留著直到查詢結束, 抵消下列之 unref)
+//wsemi execProcessList 之注入執行函數(非同步, 回傳 spawnSync 形之 { status, stdout, error }): 子行程、其 stdout 與逾時計時器皆 unref, 不阻擋本行程結束
+//  (wsemi 內建之執行函數其計時器與子行程不 unref, 會使行程留著直到查詢結束; 本處為服務就緒後之背景取樣, 不得拖住行程)
+//  逾時或輸出逾 o.maxBuffer 即終止子行程並回報失敗(error.code 為 ETIMEDOUT、ENOBUFS)
+function execUnref(prog, args, o) {
+    return new Promise((resolve) => {
+        let done = false
+        let timer = null
+        let cp = null
+        let chunks = []
+        let size = 0
+        let fin = (r) => {
+            if (!done) {
+                done = true
+                if (timer) {
+                    clearTimeout(timer)
+                }
+                resolve(r)
+            }
+        }
+        let kill = () => {
+            try {
+                cp.kill()
+            }
+            catch (err) {}
+        }
+        try {
+            cp = spawn(prog, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+        }
+        catch (err) {
+            fin({ status: null, stdout: '', error: err })
+            return
+        }
+        cp.stdout.on('data', (d) => {
+            size += d.length
+            if (size > o.maxBuffer) {
+                fin({ status: null, stdout: '', error: Object.assign(new Error('maxBuffer exceeded'), { code: 'ENOBUFS' }) })
+                kill()
+                return
+            }
+            chunks.push(d)
+        })
+        cp.once('error', (err) => fin({ status: null, stdout: '', error: err }))
+        cp.once('close', (code) => fin({ status: typeof code === 'number' ? code : null, stdout: Buffer.concat(chunks).toString('utf8'), error: null }))
+        timer = setTimeout(() => {
+            //逾時: 先回報失敗再終止查詢(終止後 close 事件之回報被忽略)
+            fin({ status: null, stdout: '', error: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) })
+            kill()
+        }, o.timeout)
+        timer.unref()
+        cp.unref()
+        cp.stdout.unref()
+    })
+}
+
+
+//非同步取行程表(服務已就緒後背景取樣, 不阻塞測試): 查詢由 wsemi 之 execProcessList 執行(經上列 unref 之執行函數); 單次查詢逾 ctx.timeoutMs(預設 PORT_QUERY_TIMEOUT_MS)即終止該查詢並回 null(取樣之重試與告知見 makeHandle)
 function tableAsync(cb, ctx = {}) {
     let timeoutMs = Number.isFinite(ctx.timeoutMs) && ctx.timeoutMs > 0 ? Math.min(ctx.timeoutMs, MAX_TIMER_MS) : PORT_QUERY_TIMEOUT_MS
-    let { prog, args } = processTableCommand()
-    let out = ''
-    let done = false
-    let timer = null
-    let finish = (table) => {
-        if (!done) {
-            done = true
-            if (timer) {
-                clearTimeout(timer)
-            }
-            cb(table)
-        }
-    }
-    let cp
-    try {
-        cp = spawn(prog, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
-    }
-    catch (err) {
-        finish(null)
-        return
-    }
-    cp.stdout.on('data', (d) => {
-        out += d
-    })
-    cp.once('error', () => finish(null))
-    cp.once('close', (code) => finish(code === 0 ? parseProcessTable(out) : null))
-    timer = setTimeout(() => {
-        //逾時: 先回報失敗再終止查詢(終止後 close 事件之回報被忽略)
-        finish(null)
-        try {
-            cp.kill()
-        }
-        catch (err) {}
-    }, timeoutMs)
-    //不阻擋本行程結束
-    timer.unref()
-    cp.unref()
-    cp.stdout.unref()
+    execProcessList({ timeout: timeoutMs, exec: execUnref })
+        .then((rows) => cb(toProcessTable(rows)), () => cb(null))
 }
 
 
@@ -673,29 +711,31 @@ function hookExit() {
  * 環境變數E2E_PORT_OFFSET已指定(多開工具或手動；手動指定0即明確要求基準埠與沿用政策)：不換埠，只預約與告警；上層已保留(環境變數E2E_PORT_HOLD)：沿用上層之位移。
  * baseOnly用於畫面含埠之流程：只用基準埠，被占用時等待(至多waitTimeoutMs)，不換埠；位移已被指定為非0即拋錯。
  * applyEnv為false時不寫環境變數，由回傳值之portOf取實際埠：供一個行程內多組彼此獨立、由行程內自行監聽之服務，綁定遇EADDRINUSE可呼叫reselect換下一個位移。
+ * 基準埠(basePorts)為必須參數：非陣列或含不合法之埠拋錯。opt須為一般物件(undefined、null視為未給；給了而非一般物件如陣列、函數、數字、字串、類別實例、Map、已撤銷之Proxy者，於任何預約與環境變數寫入前拋錯invalid opt: must be a readable object)，只讀其自有屬性；
+ * 各選項給了而無效者視為未給、改用預設(K3)，例外為root、regDir、env(決定下殺範圍、預約檔之寫入刪除位置、位移與持有識別碼之寫入目標)：給了而無效即拋錯。
  *
- * @param {Array} basePorts 輸入本實例全部基準埠之數字陣列
+ * @param {Array} basePorts 輸入本實例全部基準埠之陣列，元素須為1至65535之整數或其十進位數字字串(轉換一次後使用，重複者去重)，必須參數
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.portStep=100] 輸入位移間距，預設100
- * @param {Number} [opt.maxTries=20] 輸入最多試幾個位移，預設20
- * @param {Array} [opt.avoid=[]] 輸入不可使用之實際埠陣列(專案其他測試寫死之埠)，落在其上之位移直接跳過且不計次數，預設[]
- * @param {Boolean} [opt.baseOnly=false] 輸入是否只能用基準埠布林值，預設false
- * @param {Number} [opt.waitTimeoutMs=1800000] 輸入baseOnly時等待上限毫秒數，預設1800000(30分)
- * @param {Number} [opt.waitPollMs=1000] 輸入baseOnly時輪詢間隔毫秒數，預設1000
- * @param {Boolean} [opt.applyEnv=true] 輸入是否寫入環境變數布林值，預設true
- * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串，判定殘留預約是否屬本專案，預設process.cwd()
- * @param {String} [opt.regDir] 輸入登錄目錄字串，預設取環境變數E2E_PORT_REG_DIR，再預設<家目錄>/.w-package-tools-e2e/port-reservations
- * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env
- * @param {Function} [opt.probe] 輸入偵測函數(ports)=>元素為{port,free,host,code}之陣列或null，預設以子行程實際綁定
- * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，預設為不經shell、隱藏視窗之spawnSync
- * @param {Function} [opt.exists=pidExists] 輸入判斷PID存在之函數，預設pidExists
- * @param {Function} [opt.sleepFn=sleepSync] 輸入同步等待函數(ms)，預設sleepSync
- * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
- * @param {Function} [opt.tableAsync] 輸入非同步取行程表函數(cb, ctx)=>void，每次取樣嘗試呼叫一次：取得後呼叫cb(table)，table為元素{pid,ppid,startMs,image}之陣列；查詢失敗呼叫cb(null)；ctx為{timeoutMs}(本次查詢之上限，即noteTimeoutMs，供實作逾時時終止查詢，可忽略)；非陣列視同null，cb多次呼叫只取第一次，同步拋錯、回傳之Promise被拒絕(async函數拋錯)或逾noteTimeoutMs仍不呼叫cb皆視為該次查詢失敗。供測試注入替身(同opt.probe、opt.exec為正式注入點)，預設為背景起行程表查詢指令(不經shell、隱藏視窗、逾ctx.timeoutMs即終止該指令；Windows為PowerShell、其他平台為ps)；該查詢與其逾時計時器皆不阻擋行程結束
- * @param {Number} [opt.noteTries=3] 輸入noteOwn每次取樣之最多嘗試次數(含第一次)正整數，預設3(同createServiceManager就緒核對之OWNER_TRIES)；查詢失敗、逾時或寫預約檔失敗時重試，用盡即noteOwn之Promise以ok為false解開
- * @param {Number} [opt.noteRetryMs=1000] 輸入noteOwn取樣失敗後重試之間隔毫秒數(非負數)，預設1000(同createServiceManager之ownerRetryMs)
- * @param {Number} [opt.noteTimeoutMs=60000] 輸入noteOwn單次取行程表之等待上限毫秒數(正整數)，預設PORT_QUERY_TIMEOUT_MS(60000)；逾時視為該次查詢失敗，已解開之結果不受其後才回調之查詢影響。最壞情形noteOwn約需noteTries×noteTimeoutMs＋(noteTries-1)×noteRetryMs才解開
- * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，傳入凍結之事件物件{ type, ... }，type為'try'(試某位移；offset)、'blocked'(該位移不可用；offset、ports、codes)、'wait'(baseOnly等待中；offset)、'selected'(已選定；offset、ports、source)、'exhausted'(重選用盡；tries)、'note-attempt'(noteOwn取樣一次；attempt為第幾次、ok、reason為失敗原因'table-failed'|'table-timeout'|'write-failed'|'sample-error'或null、count為本輪涵蓋之noteOwn呼叫數)、'noted'(noteOwn之child已記入預約檔；pid、attempts)、'note-failed'(noteOwn未記入；pid、attempts、reason)，每個noteOwn呼叫恰有一個'noted'或'note-failed'，於其Promise解開之前同步發出，預設null
+ * @param {Number} [opt.portStep=100] 輸入位移間距(1至65535之整數或其十進位數字字串)，預設100；給了而無效者視為未給
+ * @param {Number} [opt.maxTries=20] 輸入最多試幾個位移(正整數或其十進位數字字串)，預設20；給了而無效者視為未給
+ * @param {Array} [opt.avoid=[]] 輸入不可使用之實際埠陣列(專案其他測試寫死之埠)，落在其上之位移直接跳過且不計次數，預設[]；元素只收1至65535之整數或其十進位數字字串，其餘元素略過；給了而非陣列者視為未給
+ * @param {Boolean} [opt.baseOnly=false] 輸入是否只能用基準埠布林值，預設false；給了而非布林者視為未給
+ * @param {Number} [opt.waitTimeoutMs=1800000] 輸入baseOnly時等待上限毫秒數(正整數或其十進位數字字串)，預設1800000(30分)；給了而無效者視為未給
+ * @param {Number} [opt.waitPollMs=1000] 輸入baseOnly時輪詢間隔毫秒數(1至2147483647之整數或其十進位數字字串)，預設1000；給了而無效者視為未給
+ * @param {Boolean} [opt.applyEnv=true] 輸入是否寫入環境變數布林值，預設true；給了而非布林者視為未給
+ * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串(非空字串)，判定殘留預約是否屬本專案，預設process.cwd()；給了而非非空字串者拋錯(invalid opt.root: must be a non-empty string)
+ * @param {String} [opt.regDir] 輸入登錄目錄字串(預約檔之寫入與刪除位置)，預設取環境變數E2E_PORT_REG_DIR，再預設<家目錄>/.w-package-tools-e2e/port-reservations；給了而非非空字串者拋錯(invalid opt.regDir: must be a non-empty string)，含NUL字元者拋錯(invalid opt.regDir: must not contain a NUL character)
+ * @param {Object} [opt.env=process.env] 輸入環境變數物件(位移與持有識別碼之寫入目標)，預設process.env；給了而非物件者拋錯(invalid opt.env: must be an object)，不改寫到process.env
+ * @param {Function} [opt.probe] 輸入偵測函數(ports)=>元素為{port,free,host,code}之陣列或null，預設以子行程實際綁定；非函數視為未給
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，預設為不經shell、隱藏視窗之spawnSync；非函數視為未給
+ * @param {Function} [opt.exists=pidExists] 輸入判斷PID存在之函數，預設pidExists；非函數視為未給
+ * @param {Function} [opt.sleepFn=sleepSync] 輸入同步等待函數(ms)，預設sleepSync；非函數視為未給
+ * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log；非函數視為未給
+ * @param {Function} [opt.tableAsync] 輸入非同步取行程表函數(cb, ctx)=>void(非函數視為未給)，每次取樣嘗試呼叫一次：取得後呼叫cb(table)，table為元素{pid,ppid,startMs,image}之陣列；查詢失敗呼叫cb(null)；ctx為{timeoutMs}(本次查詢之上限，即noteTimeoutMs，供實作逾時時終止查詢，可忽略)；非陣列視同null，cb多次呼叫只取第一次，同步拋錯、回傳之Promise被拒絕(async函數拋錯)或逾noteTimeoutMs仍不呼叫cb皆視為該次查詢失敗。供測試注入替身(同opt.probe、opt.exec為正式注入點)，預設為背景起行程表查詢指令(不經shell、隱藏視窗、逾ctx.timeoutMs即終止該指令；Windows為PowerShell、其他平台為ps)；該查詢與其逾時計時器皆不阻擋行程結束
+ * @param {Number} [opt.noteTries=3] 輸入noteOwn每次取樣之最多嘗試次數(含第一次)正整數或其十進位數字字串，預設3(同createServiceManager就緒核對之OWNER_TRIES)；給了而無效者視為未給；查詢失敗、逾時或寫預約檔失敗時重試，用盡即noteOwn之Promise以ok為false解開
+ * @param {Number} [opt.noteRetryMs=1000] 輸入noteOwn取樣失敗後重試之間隔毫秒數(非負數或其十進位數字字串，超過2147483647者夾為2147483647)，預設1000(同createServiceManager之ownerRetryMs)；給了而無效者視為未給
+ * @param {Number} [opt.noteTimeoutMs=60000] 輸入noteOwn單次取行程表之等待上限毫秒數(正整數或其十進位數字字串，超過2147483647者夾為2147483647)，預設PORT_QUERY_TIMEOUT_MS(60000)；給了而無效者視為未給；逾時視為該次查詢失敗，已解開之結果不受其後才回調之查詢影響。最壞情形noteOwn約需noteTries×noteTimeoutMs＋(noteTries-1)×noteRetryMs才解開
+ * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，傳入凍結之事件物件{ type, ... }，type為'try'(試某位移；offset)、'blocked'(該位移不可用；offset、ports、codes)、'wait'(baseOnly等待中；offset)、'selected'(已選定；offset、ports、source)、'exhausted'(重選用盡；tries)、'note-attempt'(noteOwn取樣一次；attempt為第幾次、ok、reason為失敗原因'table-failed'|'table-timeout'|'write-failed'|'sample-error'或null、count為本輪涵蓋之noteOwn呼叫數)、'noted'(noteOwn之child已記入預約檔；pid、attempts)、'note-failed'(noteOwn未記入；pid、attempts、reason)，每個noteOwn呼叫恰有一個'noted'或'note-failed'，於其Promise解開之前同步發出，預設null；非函數視為未給
  * @returns {Object} 回傳物件{source,token,offset,shifted,basePorts,ports,portOf(base),noteOwn(child),killOwnListeners(port),reselect(reason),release()}，source為'auto'(本行程選定)、'pinned'(環境變數已指定)、'inherited'(上層已保留)；noteOwn(child)背景取樣後把child與其子孫之真實起始時間寫入預約檔，回傳Promise<{ok,attempts,reason}>：涵蓋該child之那次取樣已寫入預約檔後解開(合併取樣時各呼叫各等涵蓋自己之那次，不被較早開始之取樣提前解開)；ok為true且reason為'recorded'表示child已記入預約檔(屬本持有鏈之預約檔至少一個寫成；下次開跑回收殘留預約時取各檔known之聯集；basePorts為空時無預約檔可寫，只記於記憶體亦回'recorded')，ok為false時reason為'invalid-child'(child無效，attempts為0)、'child-exited'(取樣時child已結束)、'not-in-table'(child存活而行程表無其列)、'no-reservation'(屬本持有鏈之預約檔一個都沒寫成：已release或屬他人)、'table-failed'|'table-timeout'|'write-failed'(暫時性失敗，重試用盡仍失敗；write-failed含寫入拋錯與預約檔存在而讀不出，多埠時已寫成之檔不回復)、'sample-error'(取樣內部拋錯，非暫時性，不重試)；行程表查不到、逾時、解析不出時預約檔一字不動；永不拒絕(不重新拋出任何錯)、不同步拋錯，故不等待者(fire-and-forget)行為不受影響；Promise之計時器與背景查詢皆不阻擋行程結束，行程若無其他事物保持事件迴圈，等待中之Promise不會使行程留著；重試期間才呼叫者排入下一輪(不併入進行中之重試)，其等待上限另自下一輪起算
  * @example
  *
@@ -713,23 +753,31 @@ function hookExit() {
  *
  */
 function reserveE2ePorts(basePorts, opt = {}) {
-    if (!isObj(opt)) {
-        opt = {}
-    }
+    //opt: undefined、null 為未給; 給了而非一般物件者拒(讀 env 時, V4); 各鍵給了而無效者取預設(K3), 例外為 env(寫入目標)與 root、regDir(交 createE2ePortClaimer 嚴格讀取)
+    let rd = getOptReader('w-package-tools-e2e reserveE2ePorts', opt)
     let bases = checkBases(basePorts)
-    let env = opt.env || process.env
-    let log = isfun(opt.log) ? opt.log : console.log
-    let trace = getTrace(opt)
-    let portStep = pickInt(opt.portStep, 100, { use: 'port' })
-    let maxTries = pickInt(opt.maxTries, 20, COUNT_SPEC)
-    let waitTimeoutMs = pickInt(opt.waitTimeoutMs, 1800000, SAFE_SPEC)
-    let waitPollMs = pickInt(opt.waitPollMs, 1000, TIMER_SPEC)
-    let sleepFn = isfun(opt.sleepFn) ? opt.sleepFn : sleepSync
-    //avoid: 只收合格之埠(整數或其十進位數字字串), 其餘元素略過(原 map(Number) 會把 '0x50'、true、[80]、'' 轉成可誤避開之數字)
-    let avoid = new Set(Array.isArray(opt.avoid) ? Array.from(opt.avoid).filter((p) => iseint(p, { use: 'port' })).map(Number) : [])
-    let baseOnly = opt.baseOnly === true
-    let applyEnv = opt.applyEnv !== false
-    let exec = isfun(opt.exec) ? opt.exec : undefined
+    //env 為位移與持有識別碼之寫入目標: 給了而無效不改寫到 process.env, 一律拋錯(K3 例外鍵); opt 給了而非一般物件(V4)者同拒(invalid opt: must be a readable object), 先於任何預約與環境變數之寫入
+    let env = rd.strict('env', process.env, isEnvBox, 'an object')
+    let log = rd('log', console.log, isfun, 'a function', 'console.log')
+    let trace = getTrace({ onTrace: rd('onTrace', null, isfun, 'a function', 'null') })
+    let portStep = rd.int('portStep', 100, { use: 'port' }, 'an integer from 1 to 65535')
+    let maxTries = rd.int('maxTries', 20, COUNT_SPEC, 'a positive integer')
+    let waitTimeoutMs = rd.int('waitTimeoutMs', 1800000, SAFE_SPEC, 'a positive integer')
+    let waitPollMs = rd.int('waitPollMs', 1000, TIMER_SPEC, 'an integer from 1 to 2147483647')
+    let sleepFn = rd('sleepFn', sleepSync, isfun, 'a function', 'sleepSync')
+    //avoid: 只收合格之埠(整數或其十進位數字字串), 其餘元素略過(原 map(Number) 會把 '0x50'、true、[80]、'' 轉成可誤避開之數字); 取檢測當下之副本
+    let avoidPorts = []
+    rd('avoid', null, (v) => {
+        if (!Array.isArray(v)) {
+            return false
+        }
+        avoidPorts = Array.from(v).filter((p) => iseint(p, { use: 'port' })).map(Number)
+        return true
+    }, 'an array of ports', '[]')
+    let avoid = new Set(avoidPorts)
+    let baseOnly = rd('baseOnly', false, isbol, 'a boolean', 'false')
+    let applyEnv = rd('applyEnv', true, isbol, 'a boolean', 'true')
+    let exec = rd('exec', undefined, isfun, 'a function')
 
     //E2E_PORT_OFFSET 之合法性同 resolveE2ePort(不合法即拋錯)
     let rawOffset = env[OFFSET_ENV]
@@ -746,7 +794,9 @@ function reserveE2ePorts(basePorts, opt = {}) {
         return extendActive(active, bases, log)
     }
 
-    let claimer = createE2ePortClaimer({ root: opt.root, regDir: opt.regDir, env, ownTokens: hold ? [hold] : [], probe: opt.probe, exec, exists: opt.exists, log })
+    //root、regDir 原樣交 createE2ePortClaimer 嚴格檢測(時點同原先建立 claimer 處); 讀不到者以占位值交下去而被拒
+    let given = (key) => (rd.status(key) === 'unreadable' ? UNREADABLE : rd.read(key))
+    let claimer = createE2ePortClaimer({ root: given('root'), regDir: given('regDir'), env, ownTokens: hold ? [hold] : [], probe: rd('probe', undefined, isfun, 'a function'), exec, exists: rd('exists', undefined, isfun, 'a function'), log })
 
     let s = {
         bases,
@@ -756,12 +806,12 @@ function reserveE2ePorts(basePorts, opt = {}) {
         token: claimer.token,
         regDir: claimer.regDir,
         ownTokens: [claimer.token, ...(hold ? [hold] : [])],
-        tableAsync: isfun(opt.tableAsync) ? opt.tableAsync : tableAsync,
+        tableAsync: rd('tableAsync', tableAsync, isfun, 'a function', 'the built-in process table query'),
         trace,
-        noteTries: pickInt(opt.noteTries, NOTE_TRIES, COUNT_SPEC),
+        noteTries: rd.int('noteTries', NOTE_TRIES, COUNT_SPEC, 'a positive integer'),
         //noteRetryMs/noteTimeoutMs 超過計時器上限者夾在上限(既有行為, [NO13b]), 不改為預設; 數字字串亦收(K4)
-        noteRetryMs: Math.min(isenum(opt.noteRetryMs, { min: 0 }) ? Number(opt.noteRetryMs) : NOTE_RETRY_MS, MAX_TIMER_MS),
-        noteTimeoutMs: Math.min(pickInt(opt.noteTimeoutMs, PORT_QUERY_TIMEOUT_MS, SAFE_SPEC), MAX_TIMER_MS),
+        noteRetryMs: Math.min(rd.num('noteRetryMs', NOTE_RETRY_MS, { min: 0 }, 'a non-negative number'), MAX_TIMER_MS),
+        noteTimeoutMs: Math.min(rd.int('noteTimeoutMs', PORT_QUERY_TIMEOUT_MS, SAFE_SPEC, 'a positive integer'), MAX_TIMER_MS),
         offset: curOffset,
         source: 'auto',
         reselect: null,
@@ -1015,8 +1065,8 @@ export function getActiveE2ePortReservation() {
  * 確認目前跑在基準埠：畫面含埠之流程於開頭呼叫，位移非0即拋錯(比對端未覆蓋時，位移後之標準圖差異可能低於容差而假綠)
  *
  * @param {String} [flow=''] 輸入流程名稱字串，寫入錯誤訊息，預設''
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件亦視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env；給了而非物件者視為未給
  * @returns {undefined} 無回傳
  * @example
  *
@@ -1025,8 +1075,9 @@ export function getActiveE2ePortReservation() {
  * assertE2eBasePort('e2e-apitest')
  *
  */
-export function assertE2eBasePort(flow = '', opt = {}) {
-    let env = (isObj(opt) && opt.env) || process.env
+export function assertE2eBasePort(flow = '', opt) {
+    let rd = getOptReader('w-package-tools-e2e assertE2eBasePort', opt)
+    let env = rd('env', process.env, isEnvBox, 'an object', 'process.env')
     let offset = offsetOf(env, 1)
     if (offset !== 0) {
         throw new Error(`流程${flow ? ` ${flow} ` : ''}之畫面含埠, 只能在基準埠跑(目前 ${OFFSET_ENV}=${offset}); 請以 reserveE2ePorts 之 baseOnly 或多開之 officialOnly 排在基準埠`)

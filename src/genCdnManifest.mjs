@@ -1,12 +1,12 @@
 import crypto from 'crypto'
-import delay from 'wsemi/src/delay.mjs'
-import iseint from 'wsemi/src/iseint.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import pmMap from 'wsemi/src/pmMap.mjs'
+import pmRetry from 'wsemi/src/pmRetry.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
 import { cdnNativeFetch, cdnMimeOf } from './createCdnLocal.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 
 
 let RE_URL = /^https?:\/\/[^\s#]+$/
@@ -58,18 +58,20 @@ function cssSpecs(text) {
  * 依檔案之網址解析成完整網址後納入，遞迴至無新增。絕對網址(http(s)://)與協定相對網址(//host/x)之指定詞不自動納入——須已在根網址清單或閉包內，否則拋錯(E_CDN_GEN)，請把它列入roots
  * (閉包求不到者不得靜默略過：漏列之外部請求會在測試時被判為違規)；裸指定詞(如'lodash')屬套件解析，不處理。經典(UMD)之.js檔不解析(其內動態載入之資源，由測試時之違規紀錄揭露後補列roots)。
  * 副檔名無法判定內容類型之網址(無副檔名、僅有查詢者，如字型樣式表之css2?family=…)，另記伺服器回應之content-type於清單之type欄，供測試時以同一類型供應。
- * 下載失敗(含HTTP非2xx)重試maxAttempts次(間隔retryDelayMs * 第幾次)，仍失敗即拋錯；產生之清單再經loadCdnManifest檢核。
+ * 下載失敗(含HTTP非2xx)重試至多共maxAttempts次嘗試(含首次，重試前等待retryDelayMs * 第幾次，最後一次失敗後不等待)，仍失敗即拋錯；產生之清單再經loadCdnManifest檢核。
  * sha256為首次取得時之釘選值：之後之下載一律以其校驗(不符即拒收)；內容隨CDN改版而變者，須重新產生並審視差異(diffCdnManifest)。
  * 需連網，不屬npm test之一部分(使用端之測試只讀清單)。命令列版見tools/genCdnManifest.mjs(含--check重新下載並比對)。
  *
- * @param {Object} opt 輸入設定物件
- * @param {Object|Array} opt.roots 輸入根網址：物件(鍵為使用端自訂之名稱、值為網址)或網址陣列(鍵取網址本身)，必給且不得為空
- * @param {Function} [opt.fetch] 輸入fetch函數，預設為原生fetch
- * @param {Number} [opt.maxAttempts=3] 輸入單檔最多嘗試次數(1至10之整數)，預設3
+ * @param {Object} opt 輸入設定物件，須為一般物件(原型為Object.prototype或null，只讀其自有屬性)；非一般物件(陣列、函數、類別實例等)視為未給，因必給之opt.roots缺而拋錯
+ * @param {Object|Array} opt.roots 輸入根網址：物件(鍵為使用端自訂之名稱、值為網址)或網址陣列(鍵取網址本身)，必給且不得為空(決定納入清單之網址，K3例外)，未給、無效或存取器讀取拋錯即拋錯(E_CDN_GEN)
+ * @param {Function} [opt.fetch] 輸入fetch函數，預設為原生fetch；非函數視為未給
+ * @param {Number} [opt.maxAttempts=3] 輸入單檔最多嘗試次數(含首次，1至10之整數或其十進位數字字串)，預設3；非預期之輸入視為未給
  * @param {Number} [opt.retryDelayMs=1000] 輸入重試間隔基數毫秒數(0至2147483647之數字或十進位數字字串)，超界或非預期之輸入視為未給，預設1000；實際等待為基數乘以第幾次(夾在2147483647內)
- * @param {Number} [opt.concurrency=4] 輸入並行下載數(1至16之整數)，預設4
- * @param {RegExp} [opt.esm=/\.mjs$/] 輸入判定為ESM之網址(去查詢與片段後之路徑)樣式，預設/\.mjs$/
- * @param {String} [opt.note] 輸入寫入清單之note字串，預設為固定說明
+ * @param {Number} [opt.concurrency=4] 輸入並行下載數(1至16之整數或其十進位數字字串)，預設4；非預期之輸入視為未給
+ * @param {RegExp} [opt.esm=/\.mjs$/] 輸入判定為ESM之網址(去查詢與片段後之路徑)樣式，預設/\.mjs$/；非RegExp視為未給
+ * @param {String} [opt.note] 輸入寫入清單之note字串，預設為固定說明；非字串視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve為清單物件{ schema, note, roots, files }(files依網址排序)
  * @example
  *
@@ -86,8 +88,10 @@ function cssSpecs(text) {
  *
  */
 async function genCdnManifest(opt) {
-    let o = (opt && typeof opt === 'object') ? opt : {}
-    let roots = o.roots
+    //opt: undefined、null 為未給, 非一般物件視為未給(V4); 各鍵只讀自有屬性、只讀一次(V11)
+    //  roots 決定納入清單之網址(K3 例外): 必給, 未給(含 opt 非一般物件、存取器讀取拋錯)或無效即拋錯; 其餘鍵給了而無效視為未給取預設(K3)
+    let rd = getOptReader('w-package-tools-e2e genCdnManifest', opt, { keys: ['roots', 'fetch', 'maxAttempts', 'retryDelayMs', 'concurrency', 'esm', 'note'] })
+    let roots = rd.read('roots')
     if (Array.isArray(roots)) {
         roots = Object.fromEntries(roots.map((u) => [u, u]))
     }
@@ -99,21 +103,21 @@ async function genCdnManifest(opt) {
             throw mkErr('genCdnManifest: invalid opt.roots: must contain only http(s) urls without whitespace or #')
         }
     }
-    let fetchFn = isfun(o.fetch) ? o.fetch : cdnNativeFetch()
+    let fetchFn = rd('fetch', null, isfun, 'a function', 'the native fetch') || cdnNativeFetch()
     if (!fetchFn) {
         throw mkErr('genCdnManifest: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)')
     }
     //數值選項合格(整數或其十進位數字字串, K4)即轉為數字使用, 其餘視為未給取預設(K3); 重試間隔須在計時器上限內(超界者視為未給)
-    let maxAttempts = iseint(o.maxAttempts, { use: 'safe', min: 1, max: 10 }) ? Number(o.maxAttempts) : 3
-    let retryDelayMs = isenum(o.retryDelayMs, { min: 0, max: TIMER_MAX }) ? Number(o.retryDelayMs) : 1000
-    let concurrency = iseint(o.concurrency, { use: 'safe', min: 1, max: 16 }) ? Number(o.concurrency) : 4
-    let reEsm = o.esm instanceof RegExp ? o.esm : /\.mjs$/
-    let note = typeof o.note === 'string' ? o.note : '由 genCdnManifest 依根網址產生; 網址或版本改變後須重新產生; sha256 為首次取得時之釘選值'
+    let maxAttempts = rd.int('maxAttempts', 3, { use: 'safe', min: 1, max: 10 }, 'an integer from 1 to 10')
+    let retryDelayMs = rd.num('retryDelayMs', 1000, { min: 0, max: TIMER_MAX }, 'a number from 0 to 2147483647')
+    let concurrency = rd.int('concurrency', 4, { use: 'safe', min: 1, max: 16 }, 'an integer from 1 to 16')
+    let reEsm = rd('esm', /\.mjs$/, (v) => v instanceof RegExp, 'a RegExp', '/\\.mjs$/')
+    let note = rd('note', '由 genCdnManifest 依根網址產生; 網址或版本改變後須重新產生; sha256 為首次取得時之釘選值', isstr, 'a string', 'the built-in note')
 
+    //單檔下載: 最多共 maxAttempts 次嘗試(含首次), 失敗且非末次才於 retryDelayMs × 第幾次(夾在計時器上限內)後重試, 末次失敗後不等待; 訊息帶最後一次之錯誤
     let get = async (url) => {
-        let last = null
-        for (let i = 1; i <= maxAttempts; i++) {
-            try {
+        try {
+            return await pmRetry(async () => {
                 let res = await fetchFn(url)
                 if (!res.ok) {
                     throw new Error('HTTP ' + res.status)
@@ -124,15 +128,11 @@ async function genCdnManifest(opt) {
                 }
                 catch (err) {}
                 return { buf: Buffer.from(await res.arrayBuffer()), type }
-            }
-            catch (err) {
-                last = err
-                if (i < maxAttempts) {
-                    await delay(Math.min(retryDelayMs * i, TIMER_MAX)) //乘上次數後可能超過計時器上限, 夾在上限內
-                }
-            }
+            }, { maxAttempts, delayMs: (n) => Math.min(retryDelayMs * n, TIMER_MAX) }) //乘上次數後可能超過計時器上限, 夾在上限內
         }
-        throw mkErr(`genCdnManifest: 下載失敗 ${maskDiagText(url)}: ${last && last.message}`, { url: maskDiagText(url) })
+        catch (last) {
+            throw mkErr(`genCdnManifest: 下載失敗 ${maskDiagText(url)}: ${last && last.message}`, { url: maskDiagText(url) })
+        }
     }
 
     let files = {}

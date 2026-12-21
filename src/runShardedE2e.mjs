@@ -4,13 +4,16 @@ import path from 'path'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
-import chkPath from 'wsemi/src/chkPath.mjs'
+import chkValues from 'wsemi/src/chkValues.mjs'
 import delay from 'wsemi/src/delay.mjs'
 import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
-import iseint from 'wsemi/src/iseint.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
+import getClearPathName from 'wsemi/src/getClearPathName.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
 import nowms2strp from 'wsemi/src/nowms2strp.mjs'
 import planE2eShards from './planE2eShards.mjs'
@@ -56,45 +59,51 @@ function noteBad(probs, key, desc, def) {
 }
 
 
-//整數取值(數字字串去頭尾空白後轉換一次, K4), 非預期值(含超出 spec 範圍者)改用預設並記錄(K3, 訊息為固定詞彙不含輸入值, K9)
-//  spec 為 iseint 之範圍設定(use、min、max), desc 為其種類描述(英文, 接於 must be 之後)
-function pickInt(v, def, key, probs, spec, desc) {
-    if (v === undefined || v === null) {
-        return def
+//rd.int、rd.num 於「未給或無效」時回傳之代值(非數字之預設, 使 getOptReader 之警告結尾為 using the default; 有效值恆為數字, 不會與之相撞)
+let NONE = Object.freeze({})
+
+//讀取拋錯(取描述子或 getter 拋錯)之鍵之代值: 非陣列、非字串, 使 K3 例外之鍵(ports、officialOnly、together)於讀取拋錯時走既有之型別錯誤通道而被拒, 不被當成未給
+let UNREADABLE = Object.freeze({})
+
+
+//整數取值(rd.int: 數字字串去頭尾空白後轉換一次, K4), 給了而無效(含超出 spec 範圍、讀取拋錯)改用預設並記錄(K3, 訊息為固定詞彙不含輸入值, K9)
+//  rd 為 getOptReader 之讀取函數(opt 或設定檔), spec 為 iseint 之範圍設定(use、min、max), desc 為其種類描述(英文, 接於 must be 之後)
+function readInt(rd, probs, key, def, spec, desc) {
+    let v = rd.int(key, NONE, spec, desc)
+    if (v !== NONE) {
+        return v
     }
-    if (iseint(v, spec)) {
-        return Number(v)
+    if (rd.status(key) !== 'absent') {
+        noteBad(probs, key, desc, def)
     }
-    noteBad(probs, key, desc, def)
     return def
 }
 
 
-//正數(數字字串去頭尾空白後轉換一次, K4)取值, 非預期值(NaN、Infinity、0、負數、非數字)改用預設並記錄(K3, K9)
+//正數(rd.num: 數字字串去頭尾空白後轉換一次, K4)取值, 給了而無效(NaN、Infinity、0、負數、非數字、讀取拋錯)改用預設並記錄(K3, K9)
 //  defDesc 省略時記錄之預設值為 def 本身; 預設值須於取用時才算出者(如 os.freemem())傳其固定描述
-function pickPos(v, def, key, probs, defDesc) {
-    if (v === undefined || v === null) {
-        return def
+function readPos(rd, probs, key, def, defDesc) {
+    let v = rd.num(key, NONE, { gt: 0 }, 'a positive number')
+    if (v !== NONE) {
+        return v
     }
-    if (isenum(v, { gt: 0 })) {
-        return Number(v)
+    if (rd.status(key) !== 'absent') {
+        noteBad(probs, key, 'a positive number', defDesc === undefined ? def : defDesc)
     }
-    noteBad(probs, key, 'a positive number', defDesc === undefined ? def : defDesc)
     return def
 }
 
 
 //寫入或刪除目標之路徑選項(workDir、outDir)給了就必須有效: 無效者拋錯而不靜默改用預設(輸入參數之檢測機制 K3 之例外: 寫入與刪除目標)
-//  未給(undefined、null)回傳 null 由呼叫端用預設; 訊息為 chkPath 之固定詞彙(不含輸入值, K9), 於前冠以函式名
-function checkTargetPath(v, key) {
-    if (v === undefined || v === null) {
-        return null
+//  未給(undefined、null)回傳 undefined 由呼叫端用預設; 以 rd.strictPath 讀(讀取拋錯者同為無效), 訊息為其固定詞彙(不含輸入值, K9), 於前冠以函式名
+//  呼叫時 opt 已確認為一般物件(root 為必須, 非一般物件之 opt 早已因缺 root 而拋錯), 故不會觸發 rd.strict 對非一般物件之 opt 之拒收
+function readTargetPath(rd, key) {
+    try {
+        return rd.strictPath(key, undefined, { nonBlank: true })
     }
-    let msg = chkPath(v, `opt.${key}`, { nonBlank: true })
-    if (msg !== '') {
-        throw new Error(`runShardedE2e: ${msg}`)
+    catch (err) {
+        throw new Error(`runShardedE2e: ${err.message}`)
     }
-    return v
 }
 
 
@@ -127,12 +136,12 @@ function checkPorts(ports) {
         throw new Error('runShardedE2e: invalid opt.ports: must be an array')
     }
     //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉換一次, K4); 訊息為固定詞彙, 不回顯輸入值(K9)
-    //  Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素, 不被 every 略過)
-    let list = Array.from(ports)
-    if (!list.every((p) => iseint(p, { use: 'port' }))) {
+    //  由 chkValues 逐元素判定並轉換(稀疏陣列之空洞視為 undefined 而無效; 存取器元素無效); 其訊息(帶索引)不採用, 維持本函數既有之固定訊息
+    let r = chkValues(ports, 'N2', 'ports', { int: true, use: 'port' })
+    if (!r.ok) {
         throw new Error('runShardedE2e: invalid opt.ports: must be an array of integers from 1 to 65535')
     }
-    return [...new Set(list.map(Number))]
+    return [...new Set(r.vs)]
 }
 
 
@@ -244,6 +253,7 @@ function releaseLock(lock, workDir) {
 
 
 //正規化排除路徑
+//  不改用 wsemi getClearPathName(p, { sep: '/' }): 輸入為使用者字串, 其會收合中段之重複分隔字元(a//b 成 a/b)而使 .//a 變為 a(舊式為 /a, 絕對路徑而被拒), 結果與舊式不同
 function normExclude(list) {
     return list.map((v) => {
         let s = String(v).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
@@ -335,34 +345,37 @@ function printPlan(plan, table, portStep, log) {
  * log於執行中即直接寫入outDir(行程被硬殺仍保留)。有失敗、未跑完、某組沒有統計或收尾失敗，exitCode即非0；收到訊號時為128加訊號值。
  * 專案須已依E2E_PORT_OFFSET宣告埠(README §2.10)，ports未給、E2E_REGEN=1或mochaArgs含--baseline皆拋錯。
  *
- * @param {Object} opt 輸入設定物件
- * @param {String} opt.root 輸入專案根目錄字串，須為既有資料夾(連結跟進其目標；指向檔案者拋錯)
- * @param {String} [opt.configPath='test/tools/e2eShard.json'] 輸入設定檔路徑字串，相對路徑以root解析，檔案可不存在
- * @param {Array} [opt.ports] 輸入基準埠陣列(元素為1至65535之整數或其十進位數字字串)，覆寫設定檔；實跑時必須給(設定檔或此處)，專案確實無服務者明寫[]；含不合法之埠拋固定詞彙之錯誤、不回顯輸入值
- * @param {Number} [opt.instances=5] 輸入實例數，覆寫設定檔，預設5
- * @param {Array} [opt.officialOnly=[]] 輸入只能跑在位移0之檔名陣列(畫面或期望值含主機、埠者)，覆寫設定檔，預設[]
- * @param {Array} [opt.together=[]] 輸入必須同組之檔名陣列之陣列，覆寫設定檔，預設[]
- * @param {Object} [opt.durations={}] 輸入各檔耗時(分)物件，只用於分組，覆寫設定檔，缺者以已知檔之平均值估算，預設{}
- * @param {Array} [opt.exclude=[]] 輸入額外不複製之路徑陣列(相對root)，覆寫設定檔，預設[]
- * @param {Number} [opt.portStep=100] 輸入各組之埠位移間距，覆寫設定檔，預設100
- * @param {Number} [opt.portTries=20] 輸入每組最多試幾個位移槽，覆寫設定檔，預設20；給1即只試組序對應之槽，被占用即拋錯
- * @param {Number} [opt.portWaitMs=1800000] 輸入含officialOnly之第0組等待基準埠之上限毫秒數，覆寫設定檔，預設1800000(30分)
- * @param {String} [opt.portRegDir] 輸入埠預約之登錄目錄字串，預設同reserveE2ePorts
- * @param {Number} [opt.memPerInstanceGb=1.5] 輸入每實例需要之記憶體(GB)，預設1.5
+ * 輸入設定：opt須為一般物件(非一般物件如陣列、字串、類別實例視為未給，因root為必須參數而拋錯)，只讀其自有屬性；除下列給了而無效即拋錯者(root、ports、officialOnly、together、workDir、outDir)外，各鍵給了而無效(型別不符、超範圍、NaN、讀取拋錯)者視為未給、改用預設，opt.debug為true時另輸出一行告知(不含輸入值)。
+ *
+ * @param {Object} opt 輸入設定物件，須為一般物件，只讀其自有屬性
+ * @param {String} opt.root 輸入專案根目錄字串，必須參數(未給、非非空字串或opt非一般物件者拋錯)，須為既有資料夾(連結跟進其目標；指向檔案者拋錯)
+ * @param {String} [opt.configPath='test/tools/e2eShard.json'] 輸入設定檔路徑字串，相對路徑以root解析，檔案可不存在；給了而非非空字串者視為未給
+ * @param {Array} [opt.ports] 輸入基準埠陣列(元素為1至65535之整數或其十進位數字字串)，覆寫設定檔；實跑時必須給(設定檔或此處)，專案確實無服務者明寫[]；給了而非陣列或含不合法之埠(含讀取拋錯、存取器元素)拋固定詞彙之錯誤、不回顯輸入值
+ * @param {Number} [opt.instances=5] 輸入實例數，覆寫設定檔，預設5；正整數或其十進位數字字串，無效者視為未給(由planE2eShards判定)
+ * @param {Array} [opt.officialOnly=[]] 輸入只能跑在位移0之檔名陣列(畫面或期望值含主機、埠者)，覆寫設定檔，預設[]；給了而無效者拋錯(由planE2eShards判定，含讀取拋錯)
+ * @param {Array} [opt.together=[]] 輸入必須同組之檔名陣列之陣列，覆寫設定檔，預設[]；給了而無效者拋錯(由planE2eShards判定，含讀取拋錯)
+ * @param {Object} [opt.durations={}] 輸入各檔耗時(分)物件，只用於分組，覆寫設定檔，缺者以已知檔之平均值估算，預設{}；給了而非物件者視為未給(由planE2eShards判定)
+ * @param {Array} [opt.exclude=[]] 輸入額外不複製之路徑陣列(相對root)，覆寫設定檔，預設[]；給了而非陣列者視為未給，含絕對路徑、..、.與空字串之元素拋錯
+ * @param {Number} [opt.portStep=100] 輸入各組之埠位移間距，覆寫設定檔，預設100；1至65535之整數或其十進位數字字串，無效者視為未給
+ * @param {Number} [opt.portTries=20] 輸入每組最多試幾個位移槽，覆寫設定檔，預設20；給1即只試組序對應之槽，被占用即拋錯；正整數或其十進位數字字串，無效者視為未給
+ * @param {Number} [opt.portWaitMs=1800000] 輸入含officialOnly之第0組等待基準埠之上限毫秒數，覆寫設定檔，預設1800000(30分)；1至2147483647之整數或其十進位數字字串，無效者視為未給
+ * @param {String} [opt.portRegDir] 輸入埠預約之登錄目錄字串，預設同reserveE2ePorts；給了而非非空字串者視為未給
+ * @param {Number} [opt.memPerInstanceGb=1.5] 輸入每實例需要之記憶體(GB)，預設1.5；大於0之有限數(數字字串亦可)，無效者視為未給
  * @param {Number} [opt.availMemGb] 輸入可用記憶體(GB)，預設os.freemem()，供測試注入；須為大於0之有限數(數字字串亦可)，NaN、Infinity、0、負數與非數字視為未給(opt.debug為true時印出一行告知)
- * @param {String} [opt.testDir='test'] 輸入測試檔目錄字串(相對root)，預設'test'
- * @param {String} [opt.workDir='<root>/tmp/e2e-shards'] 輸入實例與鎖檔之工作目錄字串，相對路徑以root解析，實例位於<workDir>/inst<N>/<專案名>；實例含.env等憑證副本，須位於gitignore範圍內；為寫入與刪除目標，給了而非字串、空字串、純空白或含NUL字元者拋錯(不改用預設)，未給(undefined、null)才用預設
+ * @param {String} [opt.testDir='test'] 輸入測試檔目錄字串(相對root)，預設'test'；給了而非非空字串者視為未給
+ * @param {String} [opt.workDir='<root>/tmp/e2e-shards'] 輸入實例與鎖檔之工作目錄字串，相對路徑以root解析，實例位於<workDir>/inst<N>/<專案名>；實例含.env等憑證副本，須位於gitignore範圍內；為寫入與刪除目標，給了而非字串、空字串、純空白或含NUL字元(含讀取拋錯)者拋錯(不改用預設)，未給(undefined、null)才用預設
  * @param {String} [opt.outDir='<root>/tmp/e2e-shards-out/<時間>'] 輸入各組log、統計與summary.json之輸出目錄字串，相對路徑以root解析；<時間>為執行主機之本機時間YYYYMMDD-HHmmss-SSS；為寫入目標，給了而無效者之處置同workDir(拋錯)
- * @param {Array} [opt.mochaArgs=['--timeout','180000']] 輸入附加於檔案之後之mocha參數陣列，不可含--reporter、-R、--baseline、--parallel、-p
- * @param {Number} [opt.groupTimeoutMs=14400000] 輸入每組之執行上限毫秒數，逾時樹狀終止該組並判為未跑完，預設14400000(4小時)
- * @param {Number} [opt.progressMs=300000] 輸入進度列印間隔毫秒數，預設300000(5分)
- * @param {Number} [opt.treeSampleMs=10000] 輸入取樣各組子孫行程之間隔毫秒數，預設10000；取樣結果(只含身分已確認者)寫入鎖檔，供父子鏈中斷時(中間行程已結束)仍能以PID與起始時間辨識孤兒；未曾被取樣之孤兒無從辨識，一律不殺
- * @param {Function} [opt.exec] 輸入同步執行子指令函數，供測試注入行程表與下殺，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形)，src為'table'、'kill'(後者另帶targets)、'tasklist'及listenerPids之'netstat'、'powershell'、'lsof'，預設為不經shell、隱藏視窗之spawnSync
- * @param {Boolean} [opt.plan=false] 輸入是否只印分組與預估布林值，為true時不取鎖、不建立任何東西、不執行，預設false
- * @param {Boolean} [opt.updateDurations=false] 輸入是否把實測耗時寫回設定檔布林值，預設false(只印不改檔)
- * @param {Boolean} [opt.debug=false] 輸入是否印出因非預期值而改用預設之選項布林值，預設false
- * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
- * @param {Object} [opt.proc=process] 輸入註冊訊號處理器之對象，供測試注入，預設process
+ * @param {Array} [opt.mochaArgs=['--timeout','180000']] 輸入附加於檔案之後之mocha參數陣列，不可含--reporter、-R、--baseline、--parallel、-p；須為字串陣列(取檢測當下之副本)，給了而無效者視為未給，含禁用之參數者拋錯
+ * @param {Number} [opt.groupTimeoutMs=14400000] 輸入每組之執行上限毫秒數，逾時樹狀終止該組並判為未跑完，預設14400000(4小時)；1至2147483647之整數或其十進位數字字串，無效者視為未給
+ * @param {Number} [opt.progressMs=300000] 輸入進度列印間隔毫秒數，預設300000(5分)；1至2147483647之整數或其十進位數字字串，無效者視為未給
+ * @param {Number} [opt.treeSampleMs=10000] 輸入取樣各組子孫行程之間隔毫秒數，預設10000；取樣結果(只含身分已確認者)寫入鎖檔，供父子鏈中斷時(中間行程已結束)仍能以PID與起始時間辨識孤兒；未曾被取樣之孤兒無從辨識，一律不殺；1至2147483647之整數或其十進位數字字串，無效者視為未給
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數，供測試注入行程表與下殺，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形)，取行程表時src為'powershell'(win32)或'ps'(其他)、下殺時為'kill'(另帶targets)、查埠時為listenerPids之'netstat'、'powershell'、'lsof'，預設為不經shell、隱藏視窗之spawnSync
+ * @param {Boolean} [opt.plan=false] 輸入是否只印分組與預估布林值，為true時不取鎖、不建立任何東西、不執行，預設false；須為原始布林值，其餘視為未給
+ * @param {Boolean} [opt.updateDurations=false] 輸入是否把實測耗時寫回設定檔布林值，預設false(只印不改檔)；須為原始布林值，其餘視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否印出因非預期值而改用預設之選項布林值，須恰為true才生效，預設false；為true時另由getOptReader對各無效鍵輸出警告(出口為opt.funLog，未給則console.warn)
+ * @param {Function} [opt.funLog] 輸入opt.debug為true時之警告輸出函數，格式同getOptReader之opt.funLog，未給或非函數則用console.warn
+ * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log；給了而非函數者視為未給
+ * @param {Object} [opt.proc=process] 輸入註冊訊號處理器之對象，供測試注入，預設process；須有函數on，其餘視為未給
  * @returns {Promise} 回傳Promise，resolve回傳物件{planned,exitCode,signal,plan,groups,totals,wallMs,durations,outDir,teardownErrors,kills,killSkipped,knownCount}，groups元素為{index,offset,ports,files,ms,exit,signal,passing,failing,pending,total,complete,note,failures,logPath,resultPath}，totals為{passing,failing,pending,failures,incomplete}，kills元素為{pid,image,startMs,start,basis,phase,result}，killSkipped元素為{pid,image,startMs,start,reason,phase,port}，knownCount為{current,total}；預檢、設定、鎖等開跑前之問題reject(err.kills帶已發生之下殺紀錄，有紀錄時亦寫入outDir之summary.json)
  * @example
  *
@@ -373,37 +386,54 @@ function printPlan(plan, table, portStep, log) {
  *
  */
 async function runShardedE2e(opt = {}) {
-    if (!isObj(opt) || typeof opt.root !== 'string' || opt.root === '') {
+    //opt 須為一般物件(非一般物件視為未給, V4), 只讀其自有屬性; root 為必須參數: 未給、非非空字串或 opt 非一般物件皆拋錯
+    let rd = getOptReader('w-package-tools-e2e runShardedE2e', opt)
+    let rootOpt = rd.read('root')
+    if (typeof rootOpt !== 'string' || rootOpt === '') {
         throw new Error('runShardedE2e: invalid opt: must be an object with a non-empty string root')
     }
-    let root = path.resolve(opt.root)
+    let root = path.resolve(rootOpt)
     //須為資料夾(檔案路徑可通過 existsSync 而其後以他種訊息失敗); 連結(junction、symlink)跟進其目標判定
     if (!fsIsFolder(root, { followLink: true })) {
         throw new Error('runShardedE2e: invalid opt.root: must be an existing directory')
     }
-    let log = isfun(opt.log) ? opt.log : console.log
-    let proc = opt.proc && isfun(opt.proc.on) ? opt.proc : process
-    let ctx = { exec: isfun(opt.exec) ? opt.exec : undefined }
+    let log = rd('log', console.log, isfun, 'a function', 'console.log')
+    let proc = rd('proc', process, (v) => !!v && isfun(v.on), 'an object with an on function', 'process')
+    let ctx = { exec: rd('exec', undefined, isfun, 'a function') }
     let probs = []
 
     //設定: opt 覆寫設定檔
-    let fpConfig = path.resolve(root, typeof opt.configPath === 'string' && opt.configPath ? opt.configPath : path.join('test', 'tools', 'e2eShard.json'))
+    let fpConfig = path.resolve(root, rd('configPath', path.join('test', 'tools', 'e2eShard.json'), isestr, 'a non-empty string', 'test/tools/e2eShard.json'))
     let { cfg } = readShardConfig(fpConfig)
-    let pick = (k) => (opt[k] !== undefined && opt[k] !== null ? opt[k] : cfg[k])
+    //srd 為取設定檔值之讀取函數(只含 CONFIG_KEYS 之鍵, 不含 debug, 故不另輸出警告; 無效值之記錄同 opt)
+    let srd = getOptReader('w-package-tools-e2e runShardedE2e', cfg, { name: 'cfg' })
+    //opt 有給(含給了而無效、讀取拋錯)之鍵以 opt 為準, 未給(undefined、null)才取設定檔
+    let rdOf = (k) => (rd.status(k) === 'absent' ? srd : rd)
+    //取值(不檢測, 交下游依各鍵之規則處置): 讀取拋錯者取代值 UNREADABLE(非陣列, 使 K3 例外之鍵被拒)
+    let pick = (k) => (rd.status(k) === 'unreadable' ? UNREADABLE : rdOf(k).read(k))
     let ports = pick('ports')
     let portsGiven = ports !== undefined && ports !== null
     ports = portsGiven ? checkPorts(ports) : []
-    let portStep = pickInt(pick('portStep'), 100, 'portStep', probs, { use: 'port' }, 'an integer from 1 to 65535')
-    let memPerInstanceGb = pickPos(opt.memPerInstanceGb, 1.5, 'memPerInstanceGb', probs)
-    let testDir = typeof opt.testDir === 'string' && opt.testDir ? opt.testDir : 'test'
-    let groupTimeoutMs = pickInt(opt.groupTimeoutMs, 14400000, 'groupTimeoutMs', probs, TIMER_SPEC, TIMER_DESC)
-    let progressMs = pickInt(opt.progressMs, 300000, 'progressMs', probs, TIMER_SPEC, TIMER_DESC)
-    let treeSampleMs = pickInt(opt.treeSampleMs, TREE_SAMPLE_MS, 'treeSampleMs', probs, TIMER_SPEC, TIMER_DESC)
-    let portTries = pickInt(pick('portTries'), 20, 'portTries', probs, { use: 'count', min: 1 }, 'a positive integer')
-    let portWaitMs = pickInt(pick('portWaitMs'), 1800000, 'portWaitMs', probs, TIMER_SPEC, TIMER_DESC)
-    let mochaArgs = opt.mochaArgs
-    if (!Array.isArray(mochaArgs) || mochaArgs.some((v) => typeof v !== 'string')) {
-        if (mochaArgs !== undefined && mochaArgs !== null) {
+    let portStep = readInt(rdOf('portStep'), probs, 'portStep', 100, { use: 'port' }, 'an integer from 1 to 65535')
+    let memPerInstanceGb = readPos(rd, probs, 'memPerInstanceGb', 1.5)
+    let testDir = rd('testDir', 'test', isestr, 'a non-empty string', 'test')
+    let groupTimeoutMs = readInt(rd, probs, 'groupTimeoutMs', 14400000, TIMER_SPEC, TIMER_DESC)
+    let progressMs = readInt(rd, probs, 'progressMs', 300000, TIMER_SPEC, TIMER_DESC)
+    let treeSampleMs = readInt(rd, probs, 'treeSampleMs', TREE_SAMPLE_MS, TIMER_SPEC, TIMER_DESC)
+    let portTries = readInt(rdOf('portTries'), probs, 'portTries', 20, { use: 'count', min: 1 }, 'a positive integer')
+    let portWaitMs = readInt(rdOf('portWaitMs'), probs, 'portWaitMs', 1800000, TIMER_SPEC, TIMER_DESC)
+    //mochaArgs: 字串陣列(取檢測當下之副本: 檢測之值即使用之值), 給了而無效者改用預設並記錄
+    let mochaArgs = null
+    rd('mochaArgs', null, (v) => {
+        let c = Array.isArray(v) ? [...v] : null
+        if (c === null || c.some((s) => typeof s !== 'string')) {
+            return false
+        }
+        mochaArgs = c
+        return true
+    }, 'an array of strings', '["--timeout","180000"]')
+    if (mochaArgs === null) {
+        if (rd.status('mochaArgs') !== 'absent') {
             noteBad(probs, 'mochaArgs', 'an array of strings', '["--timeout","180000"]')
         }
         mochaArgs = ['--timeout', '180000']
@@ -415,14 +445,14 @@ async function runShardedE2e(opt = {}) {
     }
     let exclude = normExclude([...DEFAULT_EXCLUDE, ...(exUser || [])])
     //workDir 為實例之建立與刪除目標、outDir 為輸出目標: 給了而無效者拋錯(不靜默改用預設), 未給才用預設
-    let workDir = path.resolve(root, checkTargetPath(opt.workDir, 'workDir') ?? path.join('tmp', 'e2e-shards'))
-    let outDir = path.resolve(root, checkTargetPath(opt.outDir, 'outDir') ?? path.join('tmp', 'e2e-shards-out', stamp()))
+    let workDir = path.resolve(root, readTargetPath(rd, 'workDir') ?? path.join('tmp', 'e2e-shards'))
+    let outDir = path.resolve(root, readTargetPath(rd, 'outDir') ?? path.join('tmp', 'e2e-shards-out', stamp()))
     //可用記憶體(GB): 有限正數(含數字字串)才採用, 其餘(NaN、Infinity、0、負數、非數字)視為未給, 取 os.freemem()
-    let availMemGb = pickPos(opt.availMemGb, null, 'availMemGb', probs, 'os.freemem() in GB')
+    let availMemGb = readPos(rd, probs, 'availMemGb', null, 'os.freemem() in GB')
     if (availMemGb === null) {
         availMemGb = os.freemem() / 2 ** 30
     }
-    if (opt.debug === true) {
+    if (rd.debug) {
         probs.forEach((p) => log(`[shard] ${p}`))
     }
 
@@ -430,11 +460,12 @@ async function runShardedE2e(opt = {}) {
     if (isPathInside(workDir, root, { includeSelf: true })) {
         throw new Error('runShardedE2e: invalid opt.workDir: must be a directory that is neither the project root nor its ancestor')
     }
-    if (makeExcluded(['node_modules', 'test/pics', '.git'])(path.relative(root, workDir).replace(/\\/g, '/'))) {
+    //path.relative 之結果已正規化(Windows 下無重複與尾端分隔字元), 故以 getClearPathName(sep 為 '/')把反斜線改為 '/'; 使用者字串(exclude、testDir)不適用, 見 normExclude
+    if (makeExcluded(['node_modules', 'test/pics', '.git'])(getClearPathName(path.relative(root, workDir), { sep: '/' }).path)) {
         throw new Error('runShardedE2e: invalid opt.workDir: must be a directory outside node_modules, test/pics and .git')
     }
     //工作目錄與輸出目錄在專案樹內時不複製
-    let inRoot = (p) => (isPathInside(root, p) ? path.relative(root, p).replace(/\\/g, '/') : '')
+    let inRoot = (p) => (isPathInside(root, p) ? getClearPathName(path.relative(root, p), { sep: '/' }).path : '')
     let isExcluded = makeExcluded([...exclude, inRoot(workDir), inRoot(outDir)].filter(Boolean))
 
     //列舉與分組
@@ -456,7 +487,7 @@ async function runShardedE2e(opt = {}) {
     printPlan(plan, table, portStep, log)
     let base = { plan, groups: [], totals: { passing: 0, failing: 0, pending: 0, failures: [], incomplete: [] }, wallMs: 0, durations: {}, outDir, teardownErrors: [], kills: [], killSkipped: [], knownCount: { current: 0, total: 0 } }
 
-    if (opt.plan === true) {
+    if (rd('plan', false, isbol, 'a boolean', 'false') === true) {
         if (!portsGiven) {
             log('[shard] 警告: 未給 ports, 實跑時會拋錯(專案確實無服務者明寫 ports: [])')
         }
@@ -501,13 +532,15 @@ async function runShardedE2e(opt = {}) {
     let lockInfo = { pid: process.pid, procCreateMs: rowSelf ? rowSelf.startMs : null, startMs: Date.now(), root, known: [] }
     let lock = acquireLock(workDir, lockInfo, ctx)
     let writeLock = () => fs.writeFileSync(lock.fp, JSON.stringify(lockInfo))
+    //summary.json 以原子取代寫入(寫入中途被終止亦不留半份; 上層資料夾不存在時自動建立); 失敗拋固定訊息之錯誤(其 code 為系統錯誤碼)
+    let writeSummary = (obj) => chkFsResult(fsWriteTextAtomic(path.join(outDir, 'summary.json'), JSON.stringify(obj, null, 2)), 'failed to write summary.json')
 
     let t0 = Date.now()
     let kills = []
     let killSkipped = []
     let knownEver = new Set()
     //埠預約: 持有至收尾; 各組之 mocha 以環境變數繼承(使用端呼叫 reserveE2ePorts 時沿用, 不再換埠)
-    let claimer = createE2ePortClaimer({ root, regDir: typeof opt.portRegDir === 'string' && opt.portRegDir ? opt.portRegDir : undefined, exec: ctx.exec, log: (s) => log(s.replace(/^\[e2e-port\]/, '[shard]')) })
+    let claimer = createE2ePortClaimer({ root, regDir: rd('portRegDir', undefined, isestr, 'a non-empty string'), exec: ctx.exec, log: (s) => log(s.replace(/^\[e2e-port\]/, '[shard]')) })
     //下殺一律經此: 只殺身分已確認者並留紀錄
     let reap = (o) => {
         let r = reapShardProcesses({ ...ctx, log, ...o })
@@ -741,6 +774,7 @@ async function runShardedE2e(opt = {}) {
             }
             groups.push(rec)
             let fd = fs.openSync(logPath, 'a')
+            //測試檔引數: testDir 為使用者字串, 不改用 getClearPathName(其會收合 test//sub、去 test/ 之尾端分隔字元而與舊式結果不同), 維持只把反斜線改為 '/'
             let args = [
                 'node_modules/mocha/bin/mocha.js',
                 '--no-parallel',
@@ -942,11 +976,10 @@ async function runShardedE2e(opt = {}) {
         //有下殺即須可事後查: 例外路徑沒有彙整, 另寫 summary.json; 沒有下殺則不建立任何東西
         if (kills.length > 0) {
             try {
-                fs.mkdirSync(outDir, { recursive: true })
-                fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ planned: false, fatal: fatal.message, teardownErrors, kills, killSkipped, knownCount, outDir }, null, 2))
+                writeSummary({ planned: false, fatal: fatal.message, teardownErrors, kills, killSkipped, knownCount, outDir })
             }
             catch (err) {
-                log(`[shard] 警告: 寫 summary.json 失敗(${err.message})`)
+                log(`[shard] 警告: 寫 summary.json 失敗${err.code ? `(${err.code})` : ''}`)
             }
         }
         throw fatal
@@ -1031,11 +1064,11 @@ async function runShardedE2e(opt = {}) {
         log('[shard] durations 實測值(分; 可貼回 e2eShard.json):')
         log(JSON.stringify({ durations }, null, 4))
     }
-    if (opt.updateDurations === true && Object.keys(durations).length > 0) {
+    if (rd('updateDurations', false, isbol, 'a boolean', 'false') === true && Object.keys(durations).length > 0) {
         let { cfg: cur } = readShardConfig(fpConfig)
         cur.durations = { ...(isObj(cur.durations) ? cur.durations : {}), ...durations }
-        fs.mkdirSync(path.dirname(fpConfig), { recursive: true })
-        fs.writeFileSync(fpConfig, `${JSON.stringify(cur, null, 4)}\n`)
+        //原子取代寫入(寫入中途被終止亦不留半份設定檔; 上層資料夾不存在時自動建立); 失敗拋固定訊息之錯誤(其 code 為系統錯誤碼)
+        chkFsResult(fsWriteTextAtomic(fpConfig, `${JSON.stringify(cur, null, 4)}\n`), 'runShardedE2e: 寫回設定檔失敗(目標為資料夾或連結、上層無法建立, 或檔案寫入錯誤)')
         log(`[shard] 已寫回 durations: ${fpConfig}`)
     }
 
@@ -1063,11 +1096,10 @@ async function runShardedE2e(opt = {}) {
         knownCount,
     }
     try {
-        fs.mkdirSync(outDir, { recursive: true })
-        fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(result, null, 2))
+        writeSummary(result)
     }
     catch (err) {
-        log(`[shard] 警告: 寫 summary.json 失敗(${err.message})`)
+        log(`[shard] 警告: 寫 summary.json 失敗${err.code ? `(${err.code})` : ''}`)
     }
     log(`[shard] log 與統計: ${outDir}`)
     log(`[shard] ${exitCode === 0 ? '✔ 全部通過, 實例已移除' : `✘ 離開碼 ${exitCode}`}`)

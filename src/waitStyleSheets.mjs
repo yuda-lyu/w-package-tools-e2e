@@ -1,4 +1,4 @@
-import isenum from 'wsemi/src/isenum.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 
 
 /**
@@ -16,9 +16,13 @@ import isenum from 'wsemi/src/isenum.mjs'
  * 不納入：disabled、rel 含 alternate、無 href 者；<style> 元素(內嵌，無需載入)。
  * 正常已載入之頁面：只多一次 page.evaluate，不等待、不改畫面。
  *
+ * opt須為一般物件，只讀其自有屬性且每鍵只讀一次；opt為undefined、null、非一般物件(陣列、函數、類別實例等)時整份視為未給，各鍵為undefined、null或給了而無效(含存取器拋錯)者亦視為未給、取預設，不拋錯(K3、V4)
+ *
  * @param {Page} page 輸入Playwright之Page
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.timeout=30000] 輸入等待載入中樣式表之上限毫秒數(0至2147483647之數字或十進位數字字串)，非預期之輸入視為未給，預設30000
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件，非一般物件視為未給，預設{}
+ * @param {Number} [opt.timeout=30000] 輸入等待載入中樣式表之上限毫秒數(0至2147483647之數字或十進位數字字串，轉換一次後使用)，非預期之輸入視為未給，預設30000
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.timeout無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳{pending,failed,waitedMs}，pending為逾時仍載入中之href陣列，failed為同源而載入失敗之href陣列，waitedMs為等待毫秒數
  * @example
  *
@@ -30,13 +34,11 @@ import isenum from 'wsemi/src/isenum.mjs'
  * }
  *
  */
-async function waitStyleSheets(page, opt = {}) {
-    if (opt === null || typeof opt !== 'object') {
-        opt = {}
-    }
-    let { timeout } = opt
-    //逾時: 0 至 2147483647 之數字或其十進位數字字串(轉換一次後才交給頁面, K4), 其餘視為未給(K3)
-    timeout = isenum(timeout, { min: 0, max: 2147483647 }) ? Number(timeout) : 30000
+async function waitStyleSheets(page, opt) {
+
+    //逾時: 0 至 2147483647 之數字或其十進位數字字串(rd.num 轉換一次後才交給頁面, K4), 其餘視為未給(K3)
+    let rd = getOptReader('w-package-tools-e2e waitStyleSheets', opt, { keys: ['timeout'] })
+    let timeout = rd.num('timeout', 30000, { use: 'timer' }, 'a number from 0 to 2147483647')
     return await page.evaluate(async ({ timeoutMs, graceMs }) => {
         let t0 = performance.now()
         let links = () => Array.from(document.querySelectorAll('link[rel~="stylesheet" i]')).filter((l) => {

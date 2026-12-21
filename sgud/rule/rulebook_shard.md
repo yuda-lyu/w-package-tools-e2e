@@ -11,7 +11,7 @@
 | 實例之移除(§5.5 順序與回驗)、連結目標快照與比對 | `src/removeE2eInstance.mjs`(具名匯出 `snapshotLinkTarget`、`diffLinkTarget`) |
 | 流程編排(設定、鎖、配發埠、建立實例、執行、收尾、彙整) | `src/runShardedE2e.mjs` |
 | 埠之預約與綁定驗證 | `createE2ePortClaimer`(`src/reserveE2ePorts.mjs`; 與單開共用, `rulebook_port.md` §6) |
-| 行程身分與下殺(行程表、身分比對、紀錄; 全部下殺路徑之唯一出口) | `src/reapShardProcesses.mjs` 之 `reapShardProcesses`(另有 `listProcessTable`、`findProcessDescendants`、`sampleShardKnown`; `runShardedE2e.mjs` 轉出); 根之樹狀終止為 `run.stop` → `killOwnTree` |
+| 行程身分與下殺(行程表、身分比對、紀錄; 全部下殺路徑之唯一出口) | `src/reapShardProcesses.mjs` 之 `reapShardProcesses`(另有 `listProcessTable`〔2026-12-21 第二輪起由 wsemi `execProcessListSync` 提供資料, 本套件只轉欄名與濾列〕、`findProcessDescendants`、`sampleShardKnown`; `runShardedE2e.mjs` 轉出); 根之樹狀終止為 `run.stop` → `killOwnTree`(Windows 預設經 wsemi `execProcessKillPidSync`, 給了 `opt.exec` 者維持單一指令) |
 | 各組統計(通過、失敗、pending、失敗標題、各檔耗時) | `tools/shardE2eReporter.cjs`(寫 `E2E_SHARD_RESULT`) |
 | 命令列 | `tools/shardE2e.mjs` |
 

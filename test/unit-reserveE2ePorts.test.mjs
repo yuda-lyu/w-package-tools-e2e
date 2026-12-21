@@ -7,6 +7,7 @@ import { PORT_QUERY_TIMEOUT_MS } from '../src/listenerPids.mjs'
 import resolveE2ePort from '../src/resolveE2ePort.mjs'
 import createServiceManager from '../src/createServiceManager.mjs'
 import { psOut, ok } from './tools/portPidsFake.mjs'
+import { isTableCall, procTableOk, procTableFail } from './tools/procTableFake.mjs'
 
 
 //自動換埠之單元測試(規格〈e2e埠與多套件同跑〉E1～E7, 主控規格庫; 帳本 sgud/rule/rulebook_port.md R-*)。
@@ -29,22 +30,21 @@ function mk(busy = [], over = {}) {
         probes.push([...ports])
         return ports.map((port) => (state.busy.has(port) ? { port, free: false, host: '127.0.0.1', code: 'EADDRINUSE' } : { port, free: true, host: '', code: '' }))
     }
-    //占用者查詢: 被占用之埠與 over.listeners 所列之埠回 PID 4321; tasklist 回映像名
+    //占用者查詢: 被占用之埠與 over.listeners 所列之埠回 PID 4321; 映像名由行程表查詢之列供應(describePortOwners 與其他行程表查詢同一種呼叫), 故行程表併入 PID 4321 之 occupant.exe(over.table 已列 4321 者以其為準)
     let kills = []
     let table = over.table || []
+    let tableRows = table.some((r) => r.pid === 4321) ? table : [...table, { pid: 4321, ppid: 0, startMs: 1, image: 'occupant.exe' }]
     let listenPorts = () => [...new Set([...state.busy, ...(over.listeners || [])])]
     let exec = (prog, args, o) => {
+        //取行程表(src 為 'powershell'(win32)或 'ps', 與查埠之 'powershell' 同名)須先以 isTableCall 辨識
+        if (isTableCall(prog, args, o)) {
+            return procTableOk(tableRows)
+        }
         if (o.src === 'netstat') {
             return ok(listenPorts().map((p) => `  TCP    127.0.0.1:${p}    0.0.0.0:0    LISTENING    4321\r\n`).join(''))
         }
         if (o.src === 'powershell') {
             return ok(psOut(listenPorts().map((p) => [p, '127.0.0.1', 0, 4321])))
-        }
-        if (o.src === 'tasklist') {
-            return { status: 0, stdout: '"occupant.exe","4321","Console","1","1 K"' }
-        }
-        if (o.src === 'table') {
-            return { status: 0, stdout: table.map((r) => `${r.pid} ${r.ppid} ${new Date(r.startMs).toISOString()} ${r.image || 'x.exe'}`).join('\r\n') }
         }
         if (o.src === 'kill') {
             kills.push(...o.targets)
@@ -300,7 +300,7 @@ describe('reserveE2ePorts', function() {
             assert.strict.equal(reserve(fx2, [8080]).offset, 100, '行程表查無此 PID')
             let fx3 = mk()
             writeHolder(fx3, 8080, { startApproxMs: now })
-            let execFail = (prog, args, o) => (o.src === 'table' ? { status: 1, stdout: '' } : fx3.exec(prog, args, o))
+            let execFail = (prog, args, o) => (isTableCall(prog, args, o) ? procTableFail() : fx3.exec(prog, args, o))
             assert.strict.equal(reserve(fx3, [8080], { exec: execFail }).offset, 100, '取不到行程表')
             let fx4 = mk()
             writeHolder(fx4, 8080, { startApproxMs: 'x' })

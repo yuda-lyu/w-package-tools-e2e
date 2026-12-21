@@ -1,72 +1,12 @@
 import { spawnSync } from 'child_process'
+import execProcessListSync from 'wsemi/src/execProcessListSync.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 
 
 let BASIS_IDENTITY = 'identity'
 //綁定失敗而查無監聽者: 僅綁定未 listen 之 socket 占著埠但不列入監聽(2026-11-05 實測 EADDRINUSE 而查詢為 0); TIME_WAIT 連線殘留實測不影響綁定(1500 條, 四種位址皆立即可綁), 不是成因
 let MSG_NO_LISTENER = '查無監聽者(可能為僅綁定未監聽之 socket 或保留埠; 連線殘留 TIME_WAIT 實測不影響綁定)'
-//行程表標記: 開頭一行標示資料來源為作業系統 API 或退回之 Get-CimInstance(解析時略過, 供診斷與測試)
-let PS_TABLE_VIA = 'WE2E-PROCTABLE-VIA'
-//Windows 取行程表: 優先 NtQuerySystemInformation(SystemProcessInformation), 一次取得全部行程之 PID、父 PID、起始時間、映像名, 不需逐一開啟行程, 故權限不足之系統行程也有(Toolhelp＋GetProcessTimes 實測缺 40% 之行程, 不採用)。
-//  以 Reflection.Emit 定義 P/Invoke, 不編譯 C#: 免 csc(高負載下編譯比查詢本身慢)、無暫存檔。2026-11-05 實測(約 300 行程): 無負載 331 ms 對舊法 433 ms; CPU 2 倍超載 5.5 秒對舊法 33 秒(編譯 C# 之版本亦 33 秒); 與舊法比對 PID、父 PID、起始時間、映像名全同。
-//  列之位元組配置(SYSTEM_PROCESS_INFORMATION): NextEntryOffset@0, CreateTime@0x20(FILETIME), ImageName@0x38(UNICODE_STRING: Length@0, Buffer 於 x64 為 @0x40、x86 為 @0x3C), UniqueProcessId 於 x64 為 @0x50、x86 為 @0x44, InheritedFromUniqueProcessId 於 x64 為 @0x58、x86 為 @0x48。回 0xC0000004(緩衝不足)即放大重取
-//  自我核對: 本行程之列須存在、映像名與起始時間須與 .NET 取得者相同, 否則視為配置不符, 整體退回(身分判定不得建立在讀錯之欄位上)。受限語言模式或 API 失敗同樣退回 Get-CimInstance(輸出同一格式), 其耗時隨負載增加
-let PS_TABLE = [
-    '$ErrorActionPreference = \'Stop\'',
-    '$ProgressPreference = \'SilentlyContinue\'',
-    '$rows = $null',
-    '$via = \'cim\'',
-    'try {',
-    '    $M = [Runtime.InteropServices.Marshal]',
-    '    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName \'WE2eProcTable\'), \'Run\')',
-    '    $tb = $ab.DefineDynamicModule(\'WE2eProcTable\').DefineType(\'WE2eProcTableNt\', \'Public,Class\')',
-    '    $mi = $tb.DefinePInvokeMethod(\'NtQuerySystemInformation\', \'ntdll.dll\', \'Public,Static,PinvokeImpl\', \'Standard\', [int], [Type[]]@([int], [IntPtr], [int], [int].MakeByRefType()), \'Winapi\', \'Auto\')',
-    //PreserveSig: 回傳值照原樣給呼叫端(否則 0xC0000004 被轉為例外, 走不到放大重取)
-    '    $mi.SetImplementationFlags($mi.GetMethodImplementationFlags() -bor [Reflection.MethodImplAttributes]::PreserveSig)',
-    '    $t = $tb.CreateType()',
-    '    $size = 1048576; $buf = [IntPtr]::Zero; $st = 0; $need = 0',
-    '    for ($i = 0; $i -lt 16; $i++) {',
-    '        $buf = $M::AllocHGlobal($size)',
-    '        $st = $t::NtQuerySystemInformation(5, $buf, $size, [ref]$need)',
-    '        if ($st -ne -1073741820) { break }',
-    '        $M::FreeHGlobal($buf); $buf = [IntPtr]::Zero; $size = [int][Math]::Max($size * 2, $need + 65536)',
-    '    }',
-    '    if ($st -ne 0) { throw "query $st" }',
-    '    $x64 = [IntPtr]::Size -eq 8',
-    '    $oBuf = if ($x64) { 0x40 } else { 0x3C }; $oPid = if ($x64) { 0x50 } else { 0x44 }; $oPpid = if ($x64) { 0x58 } else { 0x48 }',
-    '    $self = [Diagnostics.Process]::GetCurrentProcess()',
-    '    $selfOk = $false',
-    '    $off = [long]0; $base = $buf.ToInt64()',
-    '    $sb = New-Object Text.StringBuilder',
-    '    while ($true) {',
-    '        $p = [IntPtr]($base + $off)',
-    '        $c = $M::ReadInt64($p, 0x20)',
-    '        $id = $M::ReadIntPtr($p, $oPid).ToInt64()',
-    '        if ($c -gt 0) {',
-    '            $len = [int]($M::ReadInt16($p, 0x38) -band 0xFFFF)',
-    '            $np = $M::ReadIntPtr($p, $oBuf)',
-    '            $name = if ($id -eq 0) { \'System Idle Process\' } elseif ($np -eq [IntPtr]::Zero -or $len -eq 0) { \'\' } else { $M::PtrToStringUni($np, [int]($len / 2)) }',
-    '            $at = [DateTime]::FromFileTimeUtc($c)',
-    '            if ($id -eq $self.Id -and $name -eq ($self.ProcessName + \'.exe\') -and $at.ToString(\'yyyyMMddHHmmssfff\') -eq $self.StartTime.ToUniversalTime().ToString(\'yyyyMMddHHmmssfff\')) { $selfOk = $true }',
-    '            $null = $sb.AppendLine((\'{0} {1} {2} {3}\' -f $id, $M::ReadIntPtr($p, $oPpid).ToInt64(), $at.ToString(\'o\'), $name))',
-    '        }',
-    '        $next = $M::ReadInt32($p, 0)',
-    '        if ($next -eq 0) { break }',
-    '        $off += $next',
-    '    }',
-    '    if (-not $selfOk) { throw \'layout\' }',
-    '    $rows = $sb.ToString()',
-    '    $via = \'api\'',
-    '}',
-    'catch {',
-    '    $rows = $null',
-    '}',
-    'if ($via -ne \'api\') {',
-    '    $rows = Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { \'{0} {1} {2} {3}\' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().ToString(\'o\'), $_.Name } }',
-    '}',
-    `Write-Output ('${PS_TABLE_VIA} ' + $via)`,
-    'Write-Output $rows',
-].join('\n')
 
 
 //預設執行函數(spawnSync形, 同 killPortListeners 之 opt.exec): 不經 shell、隱藏視窗、帶逾時
@@ -75,21 +15,24 @@ function execDef(prog, args, { timeout, maxBuffer }) {
 }
 
 
-//PID 之映像名稱(只取名稱, 不取命令列: 命令列可能含憑證)
-function procName(pid, ctx = {}) {
-    let run = ctx.exec || execDef
-    try {
-        if (process.platform === 'win32') {
-            let r = run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { src: 'tasklist', timeout: 10000, maxBuffer: 1024 * 1024 })
-            let m = /^"([^"]+)"/.exec(String(r.stdout || '').trim())
-            return m ? m[1] : ''
-        }
-        let r = run('ps', ['-o', 'comm=', '-p', String(pid)], { src: 'tasklist', timeout: 10000, maxBuffer: 1024 * 1024 })
-        return String(r.stdout || '').trim()
+//以 wsemi 取行程表之原始列(不取命令列: 命令列可能含憑證): 元素為{pid,ppid,name,startMs,memBytes,cpuMs}(依 PID 由小到大, startMs 系統未提供者為 null), 查詢失敗回傳 null(不拋錯)
+//  exec 為 spawnSync 形之注入函數, 其 src 為 'powershell'(win32)或 'ps'(其他); 非函數視為未給(用 wsemi 內建執行函數); platform 非空字串才採用
+function queryProcessRows(exec, platform) {
+    let o = { timeout: PORT_QUERY_TIMEOUT_MS }
+    if (isfun(exec)) {
+        o.exec = exec
     }
-    catch (err) {
-        return ''
+    if (typeof platform === 'string' && platform !== '') {
+        o.platform = platform
     }
+    return execProcessListSync(o)
+}
+
+
+//wsemi 之行程列轉為本套件之行程表{pid,ppid,startMs,image}: 欄名 name→image, 濾除起始時間不明者(身分比對須有起始時間), 無任何列回傳 null
+export function toProcessTable(rows) {
+    let table = rows.filter((p) => Number.isFinite(p.startMs)).map((p) => ({ pid: p.pid, ppid: p.ppid, startMs: p.startMs, image: p.name }))
+    return table.length > 0 ? table : null
 }
 
 
@@ -116,8 +59,11 @@ export function describePortOwners(port, ctx = {}) {
     if (pids.length === 0) {
         return MSG_NO_LISTENER
     }
+    //映像名取自一次行程表查詢(失敗即查無映像名, 只列 PID)
+    let rows = queryProcessRows(ctx.exec)
+    let names = new Map((rows || []).map((p) => [p.pid, p.name]))
     return pids.map((pid) => {
-        let name = procName(pid, ctx)
+        let name = names.get(Number(pid)) || ''
         return `PID ${pid}${name ? ` ${name}` : ''}`
     }).join(', ')
 }
@@ -129,34 +75,14 @@ function psArgs(script) {
 }
 
 
-//取行程表之指令
-export function processTableCommand(platform = process.platform) {
-    return platform === 'win32'
-        ? { prog: 'powershell', args: psArgs(PS_TABLE) }
-        : { prog: 'ps', args: ['-A', '-o', 'pid=,ppid=,lstart=,comm='] }
-}
-
-
-//解析取行程表指令之輸出; 查無任何行程回傳 null
-export function parseProcessTable(stdout, platform = process.platform) {
-    let win = platform === 'win32'
-    let re = win ? /^(\d+) (\d+) (\S+) ?(.*)$/ : /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s*(.*)$/
-    let rows = String(stdout || '').split(/\r?\n/).map((l) => {
-        let m = re.exec(win ? l.trim() : l)
-        return m ? { pid: Number(m[1]), ppid: Number(m[2]), startMs: Date.parse(m[3]), image: m[4].trim() } : null
-    }).filter((v) => v && Number.isFinite(v.startMs))
-    return rows.length > 0 ? rows : null
-}
-
-
 /**
  * 取行程表：PID、父PID、起始時間與映像名，不取命令列(命令列可能含憑證)
  *
+ * 查詢由wsemi之execProcessListSync執行(Windows優先以作業系統API，退回Get-CimInstance；其他平台為ps)，本函數只改欄名(name→image)並濾除起始時間不明者(身分比對須有起始時間)；列依PID由小到大
  * Windows之起始時間同一行程每次相同(2026-11-04實測全部行程5次查詢1256筆比對0差異)，故可作身分比對；其他平台之lstart為秒級
- * Windows優先以作業系統API(NtQuerySystemInformation)取得，不編譯C#，約300行程時無負載約0.33秒、CPU 2倍超載約5.5秒(Get-CimInstance分別約0.43秒與33秒)；API不可用或自我核對不符時退回Get-CimInstance，欄位與語意相同
  *
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Function} [opt.exec] 輸入同步執行子指令函數，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形)，src為'table'，預設為不經shell、隱藏視窗之spawnSync
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形，stdout為wsemi execProcessListSync所定之行程表輸出)，src為'powershell'(win32)或'ps'(其他)，預設為wsemi內建執行函數(不經shell、隱藏視窗、帶逾時)
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串，預設process.platform
  * @returns {Array|null} 回傳行程陣列，元素為{pid,ppid,startMs,image}；查詢失敗或查無任何行程回傳null(呼叫端不得把null當成無行程)
  * @example
@@ -170,20 +96,8 @@ export function parseProcessTable(stdout, platform = process.platform) {
  */
 export function listProcessTable(opt = {}) {
     let { exec, platform = process.platform } = opt
-    let run = exec || execDef
-    let o = { src: 'table', timeout: PORT_QUERY_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }
-    let { prog, args } = processTableCommand(platform)
-    let r
-    try {
-        r = run(prog, args, o)
-    }
-    catch (err) {
-        return null
-    }
-    if (!r || r.error || r.status !== 0) {
-        return null
-    }
-    return parseProcessTable(r.stdout, platform)
+    let rows = queryProcessRows(exec, platform)
+    return rows === null ? null : toProcessTable(rows)
 }
 
 
@@ -427,7 +341,7 @@ export function fmtKillRecord(rec) {
  * @param {Array} [opt.extra=[]] 輸入額外須判定之行程陣列，元素為{pid,port}(仍占埠之監聽者)，身分未確認者另記警告
  * @param {Array} [opt.only] 輸入只下殺之PID數字陣列，給定時身分已確認者中只殺此陣列所列，未給不限
  * @param {String} [opt.phase=''] 輸入階段字串，寫入紀錄
- * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，src為'table'、'kill'(後者另帶targets)，預設為不經shell、隱藏視窗之spawnSync
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，取行程表時src為'powershell'(win32)或'ps'(其他)(輸出格式同listProcessTable之opt.exec)，下殺時src為'kill'(另帶targets)，預設為不經shell、隱藏視窗之spawnSync
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串，預設process.platform
  * @param {Number} [opt.selfPid=process.pid] 輸入本行程PID，預設process.pid
  * @param {Number} [opt.parentPid=process.ppid] 輸入本行程之父PID，預設process.ppid

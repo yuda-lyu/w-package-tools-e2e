@@ -1,6 +1,7 @@
 import { spawnSync } from 'child_process'
 import pidExists from '../../src/pidExists.mjs'
-import { listProcessTable, parseProcessTable } from '../../src/reapShardProcesses.mjs'
+import { listProcessTable } from '../../src/reapShardProcesses.mjs'
+import { isTableCall, parseTableResult } from './procTableFake.mjs'
 
 
 //測試輔助: 「紀錄之行程是否仍在」一律以 PID 與起始時間判定, 不只看 PID 是否存在——行程結束後其 PID 可能被他行程取得(Windows 會回收 PID),
@@ -35,7 +36,7 @@ let runDef = (prog, args, o) => spawnSync(prog, args, { encoding: 'utf8', stdio:
 export function execNoSample(records, opt = {}) {
     let run = opt.run || runDef
     return (prog, args, o) => {
-        if (o.src !== 'table') {
+        if (!isTableCall(prog, args, o)) {
             return run(prog, args, o)
         }
         let rec = records()[0]
@@ -47,7 +48,7 @@ export function execNoSample(records, opt = {}) {
         }
         //PID 存在: 以本次取得之行程表判是否仍為該 mocha; 仍在或查不到表即回失敗
         let r = run(prog, args, o)
-        let table = r && !r.error && r.status === 0 ? parseProcessTable(r.stdout) : null
+        let table = r && !r.error && r.status === 0 ? parseTableResult(r) : null
         return table !== null && !isSameProcess(table, rec.mochaPid, rec.at) ? r : { status: 1, stdout: '' }
     }
 }

@@ -1,5 +1,6 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import execProcessKillPidSync from 'wsemi/src/execProcessKillPidSync.mjs'
 import listenerPids from './listenerPids.mjs'
@@ -15,9 +16,9 @@ import listenerPids from './listenerPids.mjs'
  * 給了opt.exec(測試替身)者維持以該函數下殺該行程之單一指令(Windows為`taskkill /F /T /PID`，其他平台為`kill -9`)，偽造之PID不致進入真實之下殺；exclude內之PID(預設本行程)本身不下殺(其為被殺監聽者之子孫時仍隨該樹終止，與原taskkill /T相同)
  *
  * @param {Number} port 輸入port
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Function} [opt.exec] 輸入同步執行子指令函數，供測試注入，查詢與下殺共用，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形)，查詢之src為'netstat'、'powershell'、'lsof'，下殺之src為'taskkill'、'kill'；未給時查詢用listenerPids之預設(不經shell、隱藏視窗之spawnSync)，下殺用wsemi之execProcessKillPidSync(行程樹)
- * @param {String} [opt.platform=process.platform] 輸入作業系統字串，決定查詢監聽者之指令與給了opt.exec時之下殺指令，預設process.platform；預設之下殺(未給opt.exec)依實際之process.platform，不受此值影響
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給)，只讀其自有屬性，預設{}；給了而非一般物件(陣列、函數、數字、字串、類別實例、Map、已撤銷之Proxy)者，於查詢與下殺前拋錯(killPortListeners: invalid opt: must be a readable object)，因exclude為保護清單，不得靜默改用預設
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數，供測試注入，查詢與下殺共用，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形)，查詢之src為'netstat'、'powershell'、'lsof'，下殺之src為'taskkill'、'kill'；未給時查詢用listenerPids之預設(不經shell、隱藏視窗之spawnSync)，下殺用wsemi之execProcessKillPidSync(行程樹)；非函數視為未給
+ * @param {String} [opt.platform=process.platform] 輸入作業系統字串(非空字串)，決定查詢監聽者之指令與給了opt.exec時之下殺指令，預設process.platform；預設之下殺(未給opt.exec)依實際之process.platform，不受此值影響；非非空字串視為未給
  * @param {Number} [opt.timeout=10000] 輸入每個子指令之逾時毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，查詢與下殺皆用，於exit/signal處理器內呼叫時宜給較短值，非預期之輸入視為未給，預設10000
  * @param {Array} [opt.exclude=[process.pid]] 輸入不殺之PID(整數或其十進位數字字串)陣列，預設[process.pid]；給了而非陣列或含非PID之元素者於下殺前拋錯(保護清單不得靜默改用預設)
  * @returns {Object} 回傳物件{pids,killed}，pids為查得之監聽PID字串陣列(查詢失敗時為null)，killed為已下殺成功之PID字串陣列
@@ -30,22 +31,34 @@ import listenerPids from './listenerPids.mjs'
  * // => { pids: ['18168'], killed: ['18168'] }
  *
  */
-function killPortListeners(port, opt = {}) {
-    if (opt === null || typeof opt !== 'object') {
-        opt = {}
-    }
-    let { exec, platform = process.platform, timeout, exclude } = opt
+function killPortListeners(port, opt) {
+    //opt: undefined、null 為未給; 給了而非一般物件(陣列、函數、數字、字串、類別實例、Map、已撤銷之 Proxy)者, 一般鍵視為未給取預設, 讀 exclude(K3 例外鍵, 保護清單)時拒(V4)
+    let rd = getOptReader('w-package-tools-e2e killPortListeners', opt)
+    let exec = rd('exec', undefined, isfun, 'a function')
+    let platform = rd('platform', process.platform, isestr, 'a non-empty string', 'process.platform')
     //逾時: 大於 0 且不超過 2147483647 之數字或其十進位數字字串; 其餘(非正數、非數字、Infinity、十六進位字串、布林、陣列、超過計時上限)為預設; 小數進位為整數(spawnSync之timeout須為整數)
-    let to = isenum(timeout, { gt: 0, max: 2147483647 }) ? Math.ceil(Number(timeout)) : 10000
-    //不殺之 PID: 未給(undefined、null)取預設[process.pid]; 給了須為 PID(整數或其十進位數字字串)之陣列, 否則於下殺前即拋錯——
+    let to = Math.ceil(rd.num('timeout', 10000, { gt: 0, max: 2147483647 }, 'a number greater than 0 and at most 2147483647'))
+    //不殺之 PID: 未給(undefined、null)取預設[process.pid]; 給了(含讀取拋錯)須為 PID(整數或其十進位數字字串)之陣列, 否則於下殺前即拋錯——
     //  決定「不殺誰」之保護清單不得靜默改用預設(使用者要保護之行程會被殺掉, K3 之例外: 影響刪除與下殺之鍵); 訊息為固定詞彙, 不回顯輸入值(K9)
-    if (exclude === undefined || exclude === null) {
-        exclude = [process.pid]
+    //  opt 給了而非一般物件(V4)者同拒, 訊息為 killPortListeners: invalid opt: must be a readable object(wsemi rd.strict 自帶); 取檢測當下之副本(檢測之值即使用之值)
+    let ex = [String(process.pid)]
+    let list = null
+    try {
+        rd.strict('exclude', null, (v) => {
+            let c = Array.isArray(v) ? Array.from(v) : null
+            if (c === null || c.some((p) => !iseint(p, { use: 'int32', min: 0 }))) {
+                return false
+            }
+            list = c
+            return true
+        }, 'an array of integer PIDs')
     }
-    if (!Array.isArray(exclude) || Array.from(exclude).some((p) => !iseint(p, { use: 'int32', min: 0 }))) {
-        throw new Error('killPortListeners: invalid opt.exclude: must be an array of integer PIDs')
+    catch (err) {
+        throw new Error(`killPortListeners: ${err.message}`)
     }
-    let ex = Array.from(exclude).map((p) => String(Number(p)))
+    if (list !== null) {
+        ex = list.map((p) => String(Number(p)))
+    }
     let pids = listenerPids(port, { exec, platform, timeout: to, useBoth: true })
     if (pids === null) {
         return { pids: null, killed: [] }

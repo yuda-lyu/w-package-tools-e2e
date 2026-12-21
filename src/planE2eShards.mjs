@@ -1,8 +1,10 @@
-import iseint from 'wsemi/src/iseint.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 
 
 //取兩位小數
+//  不改用 wsemi 之 round(v, 2): 其依印出之十進位文字取捨(round(1.005, 2) 為 1.01、round(-2.675, 2) 為 -2.68), 本式依二進位乘積(Math.round(1.005 * 100) / 100 為 1、-2.675 為 -2.67),
+//  半位附近之結果不同, 會改變 estMin、estimated、serialMin、wallMin 與警告文字之輸出; 另 NaN、Infinity 時 round 回 ''(本式回 NaN、Infinity)
 function round2(v) {
     return Math.round(v * 100) / 100
 }
@@ -12,6 +14,10 @@ function round2(v) {
 function toPos(v) {
     return isenum(v, { gt: 0 }) ? Number(v) : null
 }
+
+
+//讀取拋錯之鍵之代值: 非陣列, 使安全限制(officialOnly、together)於讀取拋錯時走既有之型別錯誤拋錯通道, 不被當成未給
+let UNREADABLE = Object.freeze({})
 
 
 //檢查檔名清單: 須為字串陣列且每項皆存在於 files(收嚴: 改名後未同步會使限制靜默失效)
@@ -33,15 +39,16 @@ function checkNames(names, set, key, what = 'an array of file names') {
  * 分組單位為「不可拆之集合」：together有交集者合併；含officialOnly之檔者固定在第0組；各集合依估計耗時由大到小(同值依檔名)放入目前最輕之組(同輕取編號小者)，結果與輸入順序無關。
  * 實例數＝min(instances, 記憶體可容納數, 不可拆之集合數)；記憶體連1個都不夠時仍回1個並於warnings警告。缺durations之檔以已知檔之平均值估算，全無已知值時每檔以1分計。
  * officialOnly、together為安全限制，型別錯誤或含不存在之檔名一律拋錯(靜默略過即可能跑到錯誤之埠)；其餘選項之非預期值改用預設。
+ * opt須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、字串、類別實例亦視為未給，此時因未給files而拋錯)，只讀其自有屬性。
  *
- * @param {Object} opt 輸入設定物件
- * @param {Array} opt.files 輸入e2e檔名字串陣列，須非空
- * @param {Number} [opt.instances=5] 輸入要求之實例數，正整數，預設5
- * @param {Array} [opt.officialOnly=[]] 輸入只能跑在位移0(第0組)之檔名陣列，預設[]
- * @param {Array} [opt.together=[]] 輸入必須同組之檔名陣列之陣列，預設[]
- * @param {Object} [opt.durations={}] 輸入各檔耗時(分)物件，只用於分組，預設{}
- * @param {Number} [opt.availMemGb=null] 輸入可用記憶體(GB)，null為不做記憶體守門，預設null
- * @param {Number} [opt.memPerInstanceGb=1.5] 輸入每實例需要之記憶體(GB)，預設1.5
+ * @param {Object} opt 輸入設定物件，須為一般物件
+ * @param {Array} opt.files 輸入e2e檔名字串陣列，須非空，必須參數(未給或無效即拋錯)
+ * @param {Number} [opt.instances=5] 輸入要求之實例數，正整數或其十進位數字字串，預設5；給了而無效者視為未給
+ * @param {Array} [opt.officialOnly=[]] 輸入只能跑在位移0(第0組)之檔名陣列，預設[]；給了而非陣列或含不存在之檔名者拋錯
+ * @param {Array} [opt.together=[]] 輸入必須同組之檔名陣列之陣列，預設[]；給了而非陣列、元素非陣列或含不存在之檔名者拋錯
+ * @param {Object} [opt.durations={}] 輸入各檔耗時(分)物件，只用於分組，預設{}；給了而非物件(含陣列)者視為未給，各檔之值須為大於0之數字或其十進位數字字串，否則視為缺
+ * @param {Number} [opt.availMemGb=null] 輸入可用記憶體(GB)，有限數字或其十進位數字字串，null為不做記憶體守門，預設null；給了而無效者視為未給
+ * @param {Number} [opt.memPerInstanceGb=1.5] 輸入每實例需要之記憶體(GB)，大於0之數字或其十進位數字字串，預設1.5；給了而無效者視為未給
  * @returns {Object} 回傳物件{instancesRequested,instancesUsed,reasons,warnings,groups,estimated,unknownFiles,serialMin,wallMin}，groups元素為{index,files,estMin,officialOnly}，reasons為調降實例數之原因字串陣列，estimated為各檔採用之估計值，unknownFiles為以平均值估算之檔
  * @example
  *
@@ -57,13 +64,21 @@ function checkNames(names, set, key, what = 'an array of file names') {
  * // => [['e2e-b.test.mjs', 'e2e-c.test.mjs'], ['e2e-a.test.mjs']]
  *
  */
-function planE2eShards(opt = {}) {
-    let { files, officialOnly, together, durations, instances, availMemGb, memPerInstanceGb } = opt
+function planE2eShards(opt) {
+    let rd = getOptReader('w-package-tools-e2e planE2eShards', opt)
+
+    //files: 必須參數(輸入資料), 讀取拋錯、未給與非一般物件之 opt 皆為未給而拋錯
+    let files = rd.read('files')
     if (!Array.isArray(files) || files.length === 0 || files.some((f) => typeof f !== 'string' || f === '')) {
         throw new Error('planE2eShards: invalid opt.files: must be a non-empty array of non-empty strings')
     }
     let list = [...new Set(files)].sort()
     let set = new Set(list)
+
+    //officialOnly、together: 安全限制(K3 之例外), 未給(undefined、null)為空, 給了(含讀取拋錯)而型別錯誤或含不存在之檔名即拋錯, 不得靜默略過
+    let given = (key) => (rd.status(key) === 'unreadable' ? UNREADABLE : rd.read(key))
+    let officialOnly = given('officialOnly')
+    let together = given('together')
     officialOnly = officialOnly === undefined || officialOnly === null ? [] : officialOnly
     together = together === undefined || together === null ? [] : together
     checkNames(officialOnly, set, 'officialOnly')
@@ -72,10 +87,10 @@ function planE2eShards(opt = {}) {
     }
     together.forEach((t) => checkNames(t, set, 'together', 'an array of arrays of file names'))
 
-    //非預期值改用預設(K3)
-    let requested = iseint(instances, { use: 'count', min: 1 }) ? Number(instances) : 5
-    let memPer = toPos(memPerInstanceGb) || 1.5
-    let durs = durations && typeof durations === 'object' && !Array.isArray(durations) ? durations : {}
+    //非預期值改用預設(K3); 數字字串轉換一次後使用(K4)
+    let requested = rd.int('instances', 5, { use: 'count', min: 1 }, 'a positive integer')
+    let memPer = rd.num('memPerInstanceGb', 1.5, { gt: 0 }, 'a number greater than 0')
+    let durs = rd('durations', {}, (v) => typeof v === 'object' && !Array.isArray(v), 'an object', '{}')
 
     //估計耗時: 缺者以已知檔之平均值, 全無已知值時每檔 1 分
     let known = list.map((f) => toPos(durs[f])).filter((v) => v !== null)
@@ -129,7 +144,7 @@ function planE2eShards(opt = {}) {
     let reasons = []
     let warnings = []
     let used = requested
-    let avail = isenum(availMemGb) ? Number(availMemGb) : null
+    let avail = rd.num('availMemGb', null, undefined, 'a valid number')
     if (avail !== null) {
         let maxByMem = Math.floor(avail / memPer)
         if (maxByMem < 1) {

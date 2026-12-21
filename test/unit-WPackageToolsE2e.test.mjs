@@ -176,12 +176,22 @@ describe('WPackageToolsE2e', function() {
         assert.strict.deepEqual(r, rr)
     })
 
-    it('src 內其他模組皆已匯入(新增模組未登錄於入口即失敗)', function() {
+    //套件內部共用模組(不屬公開介面, 不登錄於入口; 第二輪收斂三份 isRect/toRect 而新增), 新增者須明列於此
+    let internalMods = ['rectKit']
+
+    it('src 內其他模組皆已匯入(新增模組未登錄於入口即失敗; 內部共用模組須明列於 internalMods)', function() {
         let r = fs.readdirSync(fdSrc)
             .filter((f) => f.endsWith('.mjs') && f !== 'WPackageToolsE2e.mjs')
             .map((f) => f.replace(/\.mjs$/, ''))
+            .filter((k) => !internalMods.includes(k))
             .filter((k) => !(k in wpte))
         let rr = []
+        assert.strict.deepEqual(r, rr)
+    })
+
+    it('內部共用模組確實存在於 src 且不在入口匯出內(名單不得過時或誤藏公開模組)', function() {
+        let r = internalMods.map((k) => [k, fs.existsSync(`${fdSrc}/${k}.mjs`), k in wpte])
+        let rr = internalMods.map((k) => [k, true, false])
         assert.strict.deepEqual(r, rr)
     })
 

@@ -8,6 +8,7 @@ import {
     listProcessTable,
     reapShardProcesses
 } from '../src/runShardedE2e.mjs'
+import { isTableCall, procTableStdout } from './tools/procTableFake.mjs'
 
 
 //分組多開之行程身分判定(不變式: 未經正面確認身分之行程一律不殺; 規格見 sgud/rule/rulebook_shard.md S-V*)。
@@ -35,16 +36,17 @@ let VICTIMS = [
 
 
 //注入之 spawnSync 形執行函數: 查表、下殺皆只記錄, 不碰真實行程; 未預期之 src 拋錯(不靜默略過; 不得再有讀其他行程環境區塊之呼叫)
+//取行程表之呼叫(wsemi execProcessListSync 發出, src 為 'powershell'; 以 isTableCall 辨識)回 wsemi 所定之輸出格式(被測呼叫皆帶 SELF_OPT 之 platform: 'win32')
 function fakeExec(o = {}) {
     let { table = [], tableFail = false, killFail = false, killResult = 'killed' } = o
     let calls = { table: 0, kill: [] }
     let exec = (prog, args, opt) => {
-        if (opt.src === 'table') {
+        if (isTableCall(prog, args, opt)) {
             calls.table++
             if (tableFail) {
                 return { status: null, stdout: '', error: new Error('fake table fail') }
             }
-            return { status: 0, stdout: table.map((r) => `${r.pid} ${r.ppid} ${new Date(r.startMs).toISOString()} ${r.image || 'x.exe'}`).join('\r\n') }
+            return { status: 0, stdout: procTableStdout(table, 'win32') }
         }
         if (opt.src === 'kill') {
             calls.kill.push({ prog, args, targets: opt.targets })
@@ -342,22 +344,24 @@ describe('reapShardProcesses', function() {
 
     it('[S-V14b] 非 Windows: 以 ps 取表、kill -9 逐筆下殺且身分判定相同', function() {
         let calls = []
+        //ps 之 lstart 以 UTC 輸出(wsemi 固定 TZ=UTC0 並以 GMT 解析), 只到秒
+        let tm = (s) => Date.parse(`${s} GMT`)
         let exec = (prog, args, o) => {
-            calls.push([prog, o.src, args])
-            if (o.src === 'table') {
+            calls.push([prog, isTableCall(prog, args, o) ? 'table' : o.src, args])
+            if (isTableCall(prog, args, o)) {
                 return {
                     status: 0,
-                    stdout: [
-                        '  7000  6000 Wed Nov  4 22:00:00 2026 node',
-                        '  9000     1 Wed Nov  4 22:00:10 2026 cmd',
-                        '  9004  9000 Wed Nov  4 22:00:11 2026 node',
-                        '  9100     1 Wed Nov  4 22:00:12 2026 other',
-                    ].join('\n')
+                    stdout: procTableStdout([
+                        { pid: 7000, ppid: 6000, startMs: tm('Wed Nov  4 22:00:00 2026'), image: 'node' },
+                        { pid: 9000, ppid: 1, startMs: tm('Wed Nov  4 22:00:10 2026'), image: 'cmd' },
+                        { pid: 9004, ppid: 9000, startMs: tm('Wed Nov  4 22:00:11 2026'), image: 'node' },
+                        { pid: 9100, ppid: 1, startMs: tm('Wed Nov  4 22:00:12 2026'), image: 'other' },
+                    ], 'linux')
                 }
             }
             return { status: 0, stdout: '' }
         }
-        let known = [{ pid: 9000, startMs: Date.parse('Wed Nov  4 22:00:10 2026') }, { pid: 9100, startMs: Date.parse('Wed Nov  4 22:00:11 2026') }]
+        let known = [{ pid: 9000, startMs: tm('Wed Nov  4 22:00:10 2026') }, { pid: 9100, startMs: tm('Wed Nov  4 22:00:11 2026') }]
         let r = reapShardProcesses({ exec, known, platform: 'linux', selfPid: 7000, parentPid: 6000, phase: 'teardown' })
         assert.strict.deepEqual(r.kills.map((v) => [v.pid, v.image, v.result]), [[9004, 'node', 'killed'], [9000, 'cmd', 'killed']])
         let k = calls.filter((c) => c[1] === 'kill')
@@ -365,19 +369,21 @@ describe('reapShardProcesses', function() {
     })
 
     it('[S-V14c] 非 Windows: 由 init 收養(ppid=1)者視為孤兒候選, 只記錄不下殺; 不讀 /proc', function() {
-        let t = Date.parse('Wed Nov  4 22:00:10 2026')
+        //ps 之 lstart 以 UTC 輸出(wsemi 固定 TZ=UTC0 並以 GMT 解析), 只到秒
+        let tm = (s) => Date.parse(`${s} GMT`)
+        let t = tm('Wed Nov  4 22:00:10 2026')
         let calls = []
         let exec = (prog, args, o) => {
-            calls.push([o.src, args])
-            if (o.src === 'table') {
+            calls.push([isTableCall(prog, args, o) ? 'table' : o.src, args])
+            if (isTableCall(prog, args, o)) {
                 return {
                     status: 0,
-                    stdout: [
-                        '  1     0 Wed Nov  4 21:00:00 2026 init',
-                        '  7000  1 Wed Nov  4 21:30:00 2026 node',
-                        '  9100  1 Wed Nov  4 22:00:10 2026 orphanA',
-                        '  9104  1 Wed Nov  4 22:00:11 2026 orphanB',
-                    ].join('\n'),
+                    stdout: procTableStdout([
+                        { pid: 1, ppid: 0, startMs: tm('Wed Nov  4 21:00:00 2026'), image: 'init' },
+                        { pid: 7000, ppid: 1, startMs: tm('Wed Nov  4 21:30:00 2026'), image: 'node' },
+                        { pid: 9100, ppid: 1, startMs: tm('Wed Nov  4 22:00:10 2026'), image: 'orphanA' },
+                        { pid: 9104, ppid: 1, startMs: tm('Wed Nov  4 22:00:11 2026'), image: 'orphanB' },
+                    ], 'linux'),
                 }
             }
             return { status: 0, stdout: '' }
@@ -402,17 +408,26 @@ describe('listProcessTable', function() {
     let run = (r, platform = 'win32') => listProcessTable({ platform, exec: () => r })
 
     it('[S-V16] 解析: PID、父 PID、起始時間、映像名(含空白); 略過不合格列', function() {
-        let iso = '2026-11-04T14:00:00.1234560Z'
-        let rows = run({ status: 0, stdout: `\r\n10 1 ${iso} node.exe\r\n11 10 ${iso} Some App.exe\r\nbad line\r\n12 10 notadate x.exe\r\n13 10 ${iso}\r\n` })
+        let ms = Date.parse('2026-11-04T14:00:00.123Z')
+        //wsemi 之 win32 輸出: 起始時間不明者(FILETIME 為 0, 此處以 startMs: NaN 產出)不入表; 映像名為空者(第 13 列去掉映像名碼元)保留 image: ''
+        let stdout = procTableStdout([
+            { pid: 10, ppid: 1, startMs: ms, image: 'node.exe' },
+            { pid: 11, ppid: 10, startMs: ms, image: 'Some App.exe' },
+            { pid: 12, ppid: 10, startMs: NaN, image: 'x.exe' },
+            { pid: 13, ppid: 10, startMs: ms, image: 'x.exe' },
+        ], 'win32').replace(/^(13 10 \d+ \d+ \d+) .*$/m, '$1')
+        let rows = run({ status: 0, stdout })
         assert.strict.deepEqual(rows, [
-            { pid: 10, ppid: 1, startMs: Date.parse('2026-11-04T14:00:00.123Z'), image: 'node.exe' },
-            { pid: 11, ppid: 10, startMs: Date.parse('2026-11-04T14:00:00.123Z'), image: 'Some App.exe' },
-            { pid: 13, ppid: 10, startMs: Date.parse('2026-11-04T14:00:00.123Z'), image: '' },
+            { pid: 10, ppid: 1, startMs: ms, image: 'node.exe' },
+            { pid: 11, ppid: 10, startMs: ms, image: 'Some App.exe' },
+            { pid: 13, ppid: 10, startMs: ms, image: '' },
         ])
+        //wsemi 之輸出契約: 任一列不合格即整份視為不完整而回 null, 不以部分結果代替
+        assert.strict.equal(run({ status: 0, stdout: stdout.replace('\r\nWSEMI-PROCLIST-END', '\r\nbad line\r\nWSEMI-PROCLIST-END') }), null)
     })
 
     it('[S-V16b] 查詢失敗一律回 null: 離開碼非 0、error、拋錯、無回傳、查無任何行程', function() {
-        assert.strict.equal(run({ status: 1, stdout: '1 0 2026-11-04T14:00:00.000Z x' }), null)
+        assert.strict.equal(run({ status: 1, stdout: procTableStdout([{ pid: 1, ppid: 0, startMs: Date.parse('2026-11-04T14:00:00.000Z'), image: 'x' }], 'win32') }), null)
         assert.strict.equal(run({ status: null, stdout: '', error: new Error('x') }), null)
         assert.strict.equal(run(null), null)
         assert.strict.equal(run({ status: 0, stdout: '' }), null)
@@ -425,8 +440,9 @@ describe('listProcessTable', function() {
     })
 
     it('[S-V16c] 非 Windows: 解析 ps 之 lstart 與 comm', function() {
-        let rows = run({ status: 0, stdout: ' 321 1 Wed Nov  4 22:35:22 2026 node\n' }, 'linux')
-        assert.strict.deepEqual(rows, [{ pid: 321, ppid: 1, startMs: Date.parse('Wed Nov  4 22:35:22 2026'), image: 'node' }])
+        //ps -o pid= -o ppid= -o rss= -o time= -o lstart= -o comm= 之輸出(wsemi 固定 TZ=UTC0, lstart 以 GMT 解析)
+        let rows = run({ status: 0, stdout: ' 321 1 1024 00:00:01 Wed Nov  4 22:35:22 2026 node\n' }, 'linux')
+        assert.strict.deepEqual(rows, [{ pid: 321, ppid: 1, startMs: Date.parse('Wed Nov  4 22:35:22 2026 GMT'), image: 'node' }])
     })
 
 })

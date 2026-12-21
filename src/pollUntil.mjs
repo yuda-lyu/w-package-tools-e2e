@@ -1,6 +1,6 @@
 import delay from 'wsemi/src/delay.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
-import isenum from 'wsemi/src/isenum.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -9,8 +9,9 @@ const DEFAULT_TIMEOUT_MS = 30000
 const DEFAULT_INTERVAL_MS = 200
 
 
-//計時毫秒是否有效: 大於 0 且不超過 2147483647 之數字或其十進位數字字串
-let isTimerMs = (v) => isenum(v, { gt: 0, max: MAX_TIMER_MS })
+//計時毫秒之有效範圍: 大於 0 且不超過 2147483647 之數字或其十進位數字字串(rd.num 以 isenum 判定, Infinity、NaN、十六進位字串等無效)
+let TIMER_SPEC = { gt: 0, max: MAX_TIMER_MS }
+let TIMER_DESC = 'a number greater than 0 and at most 2147483647'
 
 
 /**
@@ -36,7 +37,7 @@ let isTimerMs = (v) => isenum(v, { gt: 0, max: MAX_TIMER_MS })
  *
  * @param {String} label 輸入錯誤訊息用之對象描述字串
  * @param {Function} fn 輸入判斷函數，可為async函數，回傳truthy代表成立；呼叫時傳入ctx物件{signal,attempt}，signal為本次判斷之AbortSignal(被放棄時abort)，attempt為第幾次判斷(自1起)
- * @param {Object} [opt={}] 輸入設定物件，預設{}
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {Number} [opt.timeout=30000] 輸入逾時毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，預設30000；給了而無效者視為未給，取預設，不拋錯
  * @param {Number} [opt.interval=200] 輸入輪詢間隔毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，預設200；給了而無效者視為未給，取預設，不拋錯
  * @param {Number} [opt.attemptTimeout] 輸入單次判斷之期限毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，未給(或無效)時單次判斷之期限為距整體逾時之剩餘時間
@@ -58,8 +59,8 @@ let isTimerMs = (v) => isenum(v, { gt: 0, max: MAX_TIMER_MS })
  * }, { timeout: 60000, interval: 500, attemptTimeout: 5000 })
  *
  */
-async function pollUntil(label, fn, opt = {}) {
-    let { timeout, interval, attemptTimeout } = opt
+async function pollUntil(label, fn, opt) {
+    let rd = getOptReader('w-package-tools-e2e pollUntil', opt)
     //label、fn 為必須參數, 無效即拋錯(輸入參數檢測規格 K3)
     if (typeof label !== 'string' || label === '') {
         throw new Error('pollUntil: invalid label: must be a non-empty string')
@@ -69,9 +70,9 @@ async function pollUntil(label, fn, opt = {}) {
     }
     //計時毫秒(輸入參數檢測規格 N2、K3、K4): 有效者(大於 0 且不超過 2147483647 之數字或其十進位數字字串)轉換一次後使用,
     //未給或給了而無效(Infinity、NaN、超過計時上限〔setTimeout 會改以約 1ms 觸發〕、十六進位字串等)者視為未給, timeout 取 30000、interval 取 200、attemptTimeout 取未給; 等待逾時不屬 K3 之拋錯例外
-    timeout = isTimerMs(timeout) ? Number(timeout) : DEFAULT_TIMEOUT_MS
-    interval = isTimerMs(interval) ? Number(interval) : DEFAULT_INTERVAL_MS
-    attemptTimeout = isTimerMs(attemptTimeout) ? Number(attemptTimeout) : null
+    let timeout = rd.num('timeout', DEFAULT_TIMEOUT_MS, TIMER_SPEC, TIMER_DESC)
+    let interval = rd.num('interval', DEFAULT_INTERVAL_MS, TIMER_SPEC, TIMER_DESC)
+    let attemptTimeout = rd.num('attemptTimeout', null, TIMER_SPEC, TIMER_DESC)
     let deadline = Date.now() + timeout
     let lastErr = null
     let n = 0

@@ -7,6 +7,7 @@ import createServiceManager from '../src/createServiceManager.mjs'
 import pidExists from '../src/pidExists.mjs'
 import { fpSrv, spawnOccupant, assertOccupantIntact, stopChild } from './tools/portOccupant.mjs'
 import getJson from './tools/httpGetJson.mjs'
+import { isTableCall } from './tools/procTableFake.mjs'
 
 
 //就緒核對、restart 查不到監聽者、reselect 用盡之實機測試: 真實監聽行程與真實占用者, 占用者 PID 不變、仍回應。
@@ -314,7 +315,7 @@ describe('就緒核對實機', function() {
         let tableRuns = 0
         let exec = (prog, args, o) => {
             let r = spawnSync(prog, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: o.timeout, maxBuffer: o.maxBuffer, windowsHide: true })
-            if (o.src === 'table' && ++tableRuns === 1) {
+            if (isTableCall(prog, args, o) && ++tableRuns === 1) {
                 stopChild(occ.child)
                 for (let i = 0; i < 200 && pidExists(occ.child.pid); i++) {
                     spawnSync('cmd', ['/c', 'ver'], { stdio: 'ignore', windowsHide: true })

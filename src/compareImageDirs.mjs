@@ -4,6 +4,8 @@ import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
+import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 
 
@@ -120,13 +122,14 @@ function compareImageDirs(dirA, dirB, opt) {
         while (!fs.existsSync(up) && path.dirname(up) !== up) {
             up = path.dirname(up)
         }
-        if (fs.existsSync(up) && !fs.statSync(up).isDirectory()) {
+        if (fs.existsSync(up) && !fsIsFolder(up, { followLink: true })) { //跟進連結: 指向資料夾之連結視為資料夾; 狀態取不到(罕見)者視為非資料夾, 同以固定詞彙拒
             throw new Error('compareImageDirs: invalid opt.sideBySideDir: must be a path whose nearest existing parent is a directory')
         }
         let canon = (p) => {
             let q = path.resolve(p)
-            if (fs.existsSync(q)) { //存在者取真實路徑(連結、8.3 短名、大小寫); 不存在者以解析後之路徑比對
-                q = fs.realpathSync.native(q)
+            let r = fsRealPath(q) //取真實路徑(連結、8.3 短名、大小寫); 尚不存在者取最近之既存上層之真實路徑接上其餘段, 取不到(null)者以解析後之路徑比對
+            if (r !== null) {
+                q = r
             }
             return process.platform === 'win32' ? q.toLowerCase() : q
         }

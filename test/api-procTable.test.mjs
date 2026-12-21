@@ -1,12 +1,14 @@
 import fs from 'fs'
 import assert from 'assert'
 import { spawn, spawnSync } from 'child_process'
-import reapShardProcesses, { listProcessTable, parseProcessTable, processTableCommand } from '../src/reapShardProcesses.mjs'
+import reapShardProcesses, { listProcessTable, toProcessTable } from '../src/reapShardProcesses.mjs'
 import pidExists from '../src/pidExists.mjs'
 import { stopChild } from './tools/portOccupant.mjs'
 
 
 //行程表取法之實機測試(帳本 sgud/rule/rulebook_port.md R-23): 真實行程表, 以獨立之舊查法(Get-CimInstance)為對照。下殺之身分判準不得因改法而放寬: PID、起始時間(毫秒)、父 PID、映像名須與舊法一致
+//行程表之查詢由 wsemi 之 execProcessListSync 執行(R-23 之改法: 本套件不再自帶 PowerShell 腳本); 退回 Get-CimInstance 與自我核對之各路徑,
+//以 opt.exec 注入「改寫 wsemi 腳本後交真實 PowerShell 執行」之函數驗證(真實引擎, 非字串替身)
 
 
 //對照組: 舊查法(本檔獨立一份, 不經 src)
@@ -14,27 +16,35 @@ let CMD_CIM = 'Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationD
 let RUN = { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }
 
 
-function cimTable() {
-    let r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', CMD_CIM], RUN)
-    assert.strict.equal(r.status, 0)
-    return parseProcessTable(r.stdout)
+//對照組之輸出解析(本檔獨立一份: 每列 '<pid> <ppid> <ISO 時間> <映像名>')
+function parseCim(stdout) {
+    let re = /^(\d+) (\d+) (\S+) ?(.*)$/
+    return String(stdout).split(/\r?\n/).map((l) => {
+        let m = re.exec(l.trim())
+        return m ? { pid: Number(m[1]), ppid: Number(m[2]), startMs: Date.parse(m[3]), image: m[4].trim() } : null
+    }).filter((v) => v && Number.isFinite(v.startMs))
 }
 
 
-//取出 src 之腳本(測試改寫之, 驗退回路徑)
-function script() {
-    let { args } = processTableCommand('win32')
-    return Buffer.from(args[args.length - 1], 'base64').toString('utf16le')
+function cimTable() {
+    let r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', CMD_CIM], RUN)
+    assert.strict.equal(r.status, 0)
+    return parseCim(r.stdout)
 }
 
 
 let enc = (s) => Buffer.from(s, 'utf16le').toString('base64')
-let viaOf = (stdout) => (/WE2E-PROCTABLE-VIA (\w+)/.exec(stdout) || [])[1]
+let scriptOf = (args) => Buffer.from(args[args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le')
+let viaOf = (stdout) => (/WSEMI-PROCLIST-BEGIN (\w+)/.exec(stdout) || [])[1]
 
 
-function runScript(s, exe = 'powershell') {
-    let r = spawnSync(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc(s)], RUN)
-    return { status: r.status, via: viaOf(r.stdout), rows: parseProcessTable(r.stdout) }
+//注入之 exec: 取出 wsemi 交來之 PowerShell 腳本, 經 mutate 改寫後以真實 PowerShell 執行(exe 可換 32 位元); seen.via 記錄其輸出之取得方式
+function execWith(mutate, seen = {}, exe = null) {
+    return (prog, args, o) => {
+        let r = spawnSync(exe || prog, ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc(mutate(scriptOf(args)))], { encoding: 'utf8', windowsHide: true, timeout: o.timeout, maxBuffer: o.maxBuffer, stdio: ['ignore', 'pipe', 'ignore'] })
+        seen.via = viaOf(r.stdout)
+        return r
+    }
 }
 
 
@@ -70,13 +80,14 @@ describe('行程表取法實機', function() {
         }
     })
 
-    it('[PT2] 正常時走作業系統 API; 標記行不進資料', function() {
-        let { prog, args } = processTableCommand('win32')
-        let r = spawnSync(prog, args, RUN)
-        assert.strict.equal(r.status, 0)
-        assert.strict.equal(viaOf(r.stdout), 'api')
-        let rows = parseProcessTable(r.stdout)
-        assert.ok(rows.length >= 50 && rows.every((p) => Number.isInteger(p.pid) && Number.isInteger(p.ppid) && Number.isFinite(p.startMs)))
+    //規格句: 正常時走作業系統 API(wsemi 之輸出標記行不進資料); 欄位固定為 { pid, ppid, startMs, image }(wsemi 之 name 改名為 image), 起始時間不明者已濾除
+    it('[PT2] 正常時走作業系統 API; 欄位為 pid、ppid、startMs、image 且起始時間皆有限', function() {
+        let seen = {}
+        let rows = listProcessTable({ exec: execWith((s) => s, seen) })
+        assert.strict.equal(seen.via, 'api')
+        assert.ok(rows.length >= 50)
+        assert.ok(rows.every((p) => Number.isInteger(p.pid) && Number.isInteger(p.ppid) && Number.isFinite(p.startMs) && typeof p.image === 'string'))
+        assert.ok(rows.every((p) => Object.keys(p).join(',') === 'pid,ppid,startMs,image'))
     })
 
     it('[PT3] 本行程之列: PID、父 PID、映像名正確, 起始時間與本行程相符', function() {
@@ -87,58 +98,91 @@ describe('行程表取法實機', function() {
         assert.ok(Math.abs(row.startMs - (Date.now() - process.uptime() * 1000)) < 5000)
     })
 
-    //規格句: Add-Type 失敗退回現行查法(受限語言模式下 Add-Type 與 Reflection.Emit 皆不可用; 真實引擎)
+    //規格句: Add-Type／Reflection.Emit 失敗退回現行查法(受限語言模式下 Reflection.Emit 不可用; 真實引擎)
     it('[PT4] 受限語言模式: 退回 Get-CimInstance, 結果與舊查法相同', function() {
-        let cmd = `$s=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${enc(script())}')); Import-Module CimCmdlets; $ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'; Invoke-Expression $s`
-        let r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', cmd], RUN)
-        assert.strict.equal(r.status, 0)
-        assert.strict.equal(viaOf(r.stdout), 'cim')
-        assertSameAsCim(parseProcessTable(r.stdout), '受限語言模式')
+        let seen = {}
+        let exec = (prog, args, o) => {
+            let s = scriptOf(args)
+            let cmd = `$s=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${enc(s)}')); Import-Module CimCmdlets; $ExecutionContext.SessionState.LanguageMode='ConstrainedLanguage'; Invoke-Expression $s`
+            let r = spawnSync(prog, ['-NoProfile', '-NonInteractive', '-Command', cmd], { encoding: 'utf8', windowsHide: true, timeout: o.timeout, maxBuffer: o.maxBuffer, stdio: ['ignore', 'pipe', 'ignore'] })
+            seen.via = viaOf(r.stdout)
+            return r
+        }
+        let rows = listProcessTable({ exec })
+        assert.strict.equal(seen.via, 'cim')
+        assertSameAsCim(rows, '受限語言模式')
     })
 
     //規格句: 下殺之身分判準不得放寬: 讀錯欄位時不得拿錯的值去比對身分
     for (let [label, from, to] of [
         ['起始時間位移', 'ReadInt64($p, 0x20)', 'ReadInt64($p, 0x28)'],
-        ['PID 位移', '$oPid = if ($x64) { 0x50 }', '$oPid = if ($x64) { 0x58 }'],
-        ['映像名位移', '$oBuf = if ($x64) { 0x40 }', '$oBuf = if ($x64) { 0x48 }'],
+        ['PID 位移', 'ReadIntPtr($p, 0x50)', 'ReadIntPtr($p, 0x58)'],
+        ['映像名位移', 'ReadIntPtr($p, 0x40)', 'ReadIntPtr($p, 0x48)'],
     ]) {
         it(`[PT5] 欄位配置不符(${label}): 自我核對不過, 退回 Get-CimInstance, 結果仍正確`, function() {
-            let s = script()
-            assert.ok(s.includes(from), from)
-            let r = runScript(s.replace(from, to))
-            assert.strict.equal(r.status, 0)
-            assert.strict.equal(r.via, 'cim')
-            assertSameAsCim(r.rows, label)
+            let seen = {}
+            let hit = 0
+            let rows = listProcessTable({
+                exec: execWith((s) => {
+                    assert.ok(s.includes(from), from)
+                    hit++
+                    return s.replace(from, to)
+                }, seen)
+            })
+            assert.strict.equal(hit, 1)
+            assert.strict.equal(seen.via, 'cim')
+            assertSameAsCim(rows, label)
         })
     }
 
     it('[PT5b] API 回錯誤(資訊類別不合法): 退回 Get-CimInstance, 結果仍正確', function() {
-        let s = script()
+        let seen = {}
         let from = 'NtQuerySystemInformation(5, $buf'
-        assert.ok(s.includes(from))
-        let r = runScript(s.replace(from, 'NtQuerySystemInformation(9999, $buf'))
-        assert.strict.equal(r.status, 0)
-        assert.strict.equal(r.via, 'cim')
-        assertSameAsCim(r.rows, 'API 回錯誤')
+        let rows = listProcessTable({
+            exec: execWith((s) => {
+                assert.ok(s.includes(from))
+                return s.replace(from, 'NtQuerySystemInformation(9999, $buf')
+            }, seen)
+        })
+        assert.strict.equal(seen.via, 'cim')
+        assertSameAsCim(rows, 'API 回錯誤')
     })
 
     it('[PT5c] 緩衝不足: 放大重取後仍走 API, 結果相同', function() {
-        let s = script()
+        let seen = {}
         let from = '$size = 1048576;'
-        assert.ok(s.includes(from))
-        let r = runScript(s.replace(from, '$size = 4096;'))
-        assert.strict.equal(r.via, 'api')
-        assertSameAsCim(r.rows, '緩衝不足')
+        let rows = listProcessTable({
+            exec: execWith((s) => {
+                assert.ok(s.includes(from))
+                return s.replace(from, '$size = 4096;')
+            }, seen)
+        })
+        assert.strict.equal(seen.via, 'api')
+        assertSameAsCim(rows, '緩衝不足')
     })
 
-    it('[PT6] 32 位元 PowerShell: 同一腳本走 API, 結果相同', function() {
+    //32 位元 PowerShell: wsemi 之腳本於非 64 位元時不走 API(以 bitness 退回), 結果須仍與舊查法相同
+    it('[PT6] 32 位元 PowerShell: 結果與舊查法相同', function() {
         let exe = 'C:/Windows/SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
         if (!fs.existsSync(exe)) {
             this.skip()
         }
-        let r = runScript(script(), exe)
-        assert.strict.equal(r.via, 'api')
-        assertSameAsCim(r.rows, 'x86')
+        let seen = {}
+        let rows = listProcessTable({ exec: execWith((s) => s, seen, exe) })
+        assert.ok(['api', 'cim'].includes(seen.via), String(seen.via))
+        assertSameAsCim(rows, 'x86')
+    })
+
+    //規格句: 行程表由 wsemi 列轉為本套件之表(欄名 name→image; 起始時間不明者濾除; 查無任何列回 null)
+    it('[PT6b] toProcessTable: name 改名 image、濾除起始時間為 null 之列、空表回 null', function() {
+        let rows = [
+            { pid: 1, ppid: 0, name: 'a.exe', startMs: 1000, memBytes: 1, cpuMs: 2 },
+            { pid: 2, ppid: 1, name: 'b.exe', startMs: null, memBytes: 1, cpuMs: 2 },
+            { pid: 3, ppid: 1, name: '', startMs: 3000, memBytes: 1, cpuMs: 2 },
+        ]
+        assert.strict.deepEqual(toProcessTable(rows), [{ pid: 1, ppid: 0, startMs: 1000, image: 'a.exe' }, { pid: 3, ppid: 1, startMs: 3000, image: '' }])
+        assert.strict.equal(toProcessTable([rows[1]]), null)
+        assert.strict.equal(toProcessTable([]), null)
     })
 
     //規格句: 下殺之身分判準不得放寬: 真實行程以新表之起始時間走真實下殺(同一 handle 上比對 .NET 之起始時間, 毫秒須相同)

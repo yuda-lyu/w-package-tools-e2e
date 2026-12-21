@@ -31,6 +31,7 @@ import pollUntil from '../src/pollUntil.mjs'
 import { PNG } from 'pngjs'
 import { deadPid, makeFixture, mkCtx, mkRoute, mkReq, sleep } from './tools/cdnLocalFixture.mjs'
 import { psOut, ok, fakeExec } from './tools/portPidsFake.mjs'
+import { isTableCall, procTableOk } from './tools/procTableFake.mjs'
 
 
 //輸入參數之檢測(主控規格〈輸入參數之檢測機制〉K3、K4、K9、O1、V4; 排程第 896 項、第 1146 項⑫之本套件部分)之單元測試:
@@ -604,17 +605,15 @@ describe('unit-inputChecks', function() {
             let probe = (ports) => ports.map((port) => (state.busy.has(port) ? { port, free: false, host: '127.0.0.1', code: 'EADDRINUSE' } : { port, free: true, host: '', code: '' }))
             let exec = (prog, args, o) => {
                 let ports = [...state.busy]
+                //取行程表(src 為 'powershell'(win32)或 'ps', 與查埠之 'powershell' 同名)須先以 isTableCall 辨識; 占用者映像名由行程表列供應
+                if (isTableCall(prog, args, o)) {
+                    return procTableOk([{ pid: 4321, ppid: 0, startMs: 1, image: 'occupant.exe' }])
+                }
                 if (o.src === 'netstat') {
                     return ok(ports.map((p) => `  TCP    127.0.0.1:${p}    0.0.0.0:0    LISTENING    4321\r\n`).join(''))
                 }
                 if (o.src === 'powershell') {
                     return ok(psOut(ports.map((p) => [p, '127.0.0.1', 0, 4321])))
-                }
-                if (o.src === 'tasklist') {
-                    return { status: 0, stdout: '"occupant.exe","4321","Console","1","1 K"' }
-                }
-                if (o.src === 'table') {
-                    return { status: 0, stdout: '' }
                 }
                 throw new Error(`未預期之 src: ${o.src}`)
             }
@@ -994,9 +993,13 @@ describe('unit-inputChecks', function() {
             for (let bad of [{ ...R, x: NaN }, { ...R, width: Infinity }, { ...R, y: '0x10' }, { ...R, height: true }, { ...R, x: '' }]) {
                 await assert.rejects(canvasInkRects(mkCanvasPage().page, [bad]), { message: 'canvasInkRects: invalid rects: must be an array of rectangles with numeric x, y, width and height' }, JSON.stringify(bad))
             }
-            for (let bad of [NaN, Infinity, '0x10', true, null, -1, 256, 'abc', '']) {
+            for (let bad of [NaN, Infinity, '0x10', true, -1, 256, 'abc', '']) {
                 await assert.rejects(canvasInkRects(mkCanvasPage().page, [R], { alpha: bad }), { message: 'canvasInkRects: invalid opt.alpha: must be a number from 0 to 255' }, `alpha=${String(bad)}`)
             }
+            //opt.alpha 為 null 與未給同義(取預設 40, 不再拒絕; 第二輪 getOptReader 之 V5)
+            let nullAlpha = mkCanvasPage()
+            await canvasInkRects(nullAlpha.page, [R], { alpha: null })
+            assert.strictEqual(nullAlpha.seen[0].alpha, 40, 'alpha:null 取預設 40')
             for (let bad of [[NaN, 0, 0], [0, Infinity, 0], ['0x10', 1, 2], [true, 1, 2], [1, 2], 'abc', 5]) {
                 await assert.rejects(canvasInkRects(mkCanvasPage().page, [R], { bg: bad }), { message: 'canvasInkRects: invalid opt.bg: must be null or an array of 3 numbers' }, `bg=${JSON.stringify(bad)}`)
             }

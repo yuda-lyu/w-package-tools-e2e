@@ -11,6 +11,7 @@ import pidExists from '../src/pidExists.mjs'
 import runShardedE2e, { listProcessTable, reapShardProcesses } from '../src/runShardedE2e.mjs'
 import { execNoSample, isGone } from './tools/procAlive.mjs'
 import getJson from './tools/httpGetJson.mjs'
+import { isTableCall } from './tools/procTableFake.mjs'
 
 
 //runShardedE2e 之真實整合: test/_tmp/shardE2e/ 下建小專案(小型 HTTP 服務 + mocha 檔, 以 resolveE2ePort 取埠), 真 spawn mocha、真 junction、真殺行程。
@@ -848,6 +849,33 @@ exit $LASTEXITCODE
             }
         }
 
+        //行程表查詢(wsemi 所定之輸出)中指定 PID 之起始時間所加之毫秒數
+        //  Windows: 1 毫秒(每列 '<pid> <ppid> <起始FILETIME(100奈秒)> ...', 加 1 毫秒＝FILETIME 加 10000)
+        //  其他平台: ps 之 lstart 只到秒, 無法加 1 毫秒, 改加 1 秒(1000 毫秒)
+        let BUMP_MS = process.platform === 'win32' ? 1 : 1000
+
+        //把行程表輸出中指定 PID 之起始時間加 BUMP_MS; 找不到該 PID 之列即拋錯(免謊報沒生效而誤殺)
+        function bumpStartOf(stdout, pid) {
+            let text = String(stdout)
+            let out
+            if (process.platform === 'win32') {
+                let want = new RegExp(`^(${pid} \\d+ )(\\d+)( )`, 'm')
+                out = text.replace(want, (m, a, ft, b) => `${a}${BigInt(ft) + 10000n}${b}`)
+            }
+            else {
+                let want = new RegExp(`^([ \\t]*${pid}[ \\t]+\\d+[ \\t]+\\d+[ \\t]+\\S+[ \\t]+)([A-Za-z]{3}[ \\t]+[A-Za-z]{3}[ \\t]+\\d{1,2}[ \\t]+\\d{1,2}:\\d{2}:\\d{2}[ \\t]+\\d{4})`, 'm')
+                let plus = (s) => {
+                    let [wd, dd, mon, yy, hms] = new Date(Date.parse(`${s} GMT`) + BUMP_MS).toUTCString().split(' ')
+                    return `${wd.slice(0, 3)} ${mon} ${String(Number(dd)).padStart(2, ' ')} ${hms} ${yy}`
+                }
+                out = text.replace(want, (m, a, s) => `${a}${plus(s)}`)
+            }
+            if (out === text) {
+                throw new Error(`行程表輸出找不到 PID ${pid} 之列, 無法改其起始時間`)
+            }
+            return out
+        }
+
         //pe309: 改寫。刪除讀環境區塊與工作目錄之部分, 保留身分比對之前提
         it('[S-I28] 起始時間每次相同(身分比對之前提, 容差為 0); 映像名與父 PID 取得到', async function() {
             let a = await spawnHolder()
@@ -870,15 +898,15 @@ exit $LASTEXITCODE
                 let real = listProcessTable().find((p) => p.pid === c.child.pid)
                 assert.ok(real)
                 //行程表回報之起始時間與真實不同(比對與下殺之間 PID 被回收之情形): 依表判定相符, 下殺時須以 handle 之真實時間擋下
+                //(Windows 為差 1 毫秒; 非 Windows 之 ps 只到秒, 為差 1 秒, 見 BUMP_MS)
                 let execLie = (prog, args, o) => {
                     let r = spawnSync(prog, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: o.timeout, maxBuffer: o.maxBuffer, windowsHide: true })
-                    if (o.src === 'table') {
-                        let want = new RegExp(`^${c.child.pid} (\\d+) (\\S+) `, 'm')
-                        r.stdout = String(r.stdout).replace(want, `${c.child.pid} $1 ${new Date(real.startMs + 1).toISOString()} `)
+                    if (isTableCall(prog, args, o)) {
+                        r.stdout = bumpStartOf(r.stdout, c.child.pid)
                     }
                     return r
                 }
-                let r1 = reapShardProcesses({ known: [{ pid: real.pid, startMs: real.startMs + 1 }], exec: execLie, phase: 't' })
+                let r1 = reapShardProcesses({ known: [{ pid: real.pid, startMs: real.startMs + BUMP_MS }], exec: execLie, phase: 't' })
                 assert.strict.equal(r1.kills.find((v) => v.pid === real.pid).result, 'mismatch')
                 assert.strict.equal(pidExists(real.pid), true, '不符者不得下殺')
                 //其餘只可能是沿鏈走到之子(holder 之 conhost)

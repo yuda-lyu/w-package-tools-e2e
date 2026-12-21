@@ -7,6 +7,7 @@ import { spawnSync } from 'child_process'
 import listDirLinks from '../src/listDirLinks.mjs'
 import runShardedE2e from '../src/runShardedE2e.mjs'
 import { psOut, ok } from './tools/portPidsFake.mjs'
+import { isTableCall, procTableStdout } from './tools/procTableFake.mjs'
 
 
 //runShardedE2e 之下殺判定(規格見 sgud/rule/rulebook_shard.md S-W*): 真 spawn mocha、真鎖檔; 行程表以真實表疊加夾具列, 下殺一律攔下不轉送。
@@ -36,7 +37,7 @@ function overlayExec(o = {}) {
     let { extra = () => [], tableFail = () => false } = o
     let rec = { kills: [], tableCalls: 0, lastRows: [] }
     let exec = (prog, args, opt) => {
-        if (opt.src === 'table') {
+        if (isTableCall(prog, args, opt)) {
             rec.tableCalls++
             if (tableFail()) {
                 return { status: 1, stdout: '' }
@@ -44,7 +45,8 @@ function overlayExec(o = {}) {
             let rows = realRows()
             rows = [...rows, ...extra(rows)]
             rec.lastRows = rows
-            return { status: 0, stdout: rows.map((r) => `${r.pid} ${r.ppid} ${new Date(r.startMs).toISOString()} ${r.image}`).join('\r\n') }
+            //被測碼走預設平台(process.platform), 輸出為 wsemi 所定之行程表格式
+            return { status: 0, stdout: procTableStdout(rows) }
         }
         if (opt.src === 'kill') {
             rec.kills.push(...opt.targets)

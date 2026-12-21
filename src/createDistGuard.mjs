@@ -2,12 +2,12 @@ import fs from 'fs'
 import path from 'path'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
+import fsGetEntryKind from 'wsemi/src/fsGetEntryKind.mjs'
 import fsGetFileHashSync from 'wsemi/src/fsGetFileHashSync.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
 import pidExists from './pidExists.mjs'
-import { isLinkPath } from './listDirLinks.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -52,9 +52,13 @@ function isSameOrAncestor(a, b) {
 }
 
 
-//fp 是否為實體資料夾本身(非連結; 含 lstat 回報為資料夾之掛載點型目錄連結亦非); fp 不存在時拋錯
+//fp 是否為實體資料夾本身(非連結; 含 lstat 回報為資料夾之掛載點型目錄連結亦非; 以 wsemi fsGetEntryKind 判定); fp 不存在或判不出(權限等)時拋錯, 不當成「不是資料夾」而放行
 function isRealDir(fp) {
-    return fs.lstatSync(fp).isDirectory() && !isLinkPath(fp)
+    let kind = chkFsResult(fsGetEntryKind(fp), 'createDistGuard: failed to get entry kind')
+    if (kind === 'none') {
+        throw Object.assign(new Error('createDistGuard: path not found'), { code: 'ENOENT' })
+    }
+    return kind === 'folder'
 }
 
 

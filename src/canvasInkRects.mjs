@@ -1,5 +1,8 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import { isRect, toRect } from './rectKit.mjs'
 
 
 /**
@@ -13,13 +16,19 @@ import isfun from 'wsemi/src/isfun.mjs'
  * canvas 預設以各矩形中心點命中測試取得(該點最上層之 canvas)，亦可由 opt.canvas 指定(選擇器字串或 Locator)。
  * 墨跡判準：未繪製處須為透明(圖表未設不透明背景色)，以 alpha 大於門檻判定；背景不透明者以 opt.bg 給背景色，改以色差判定。
  *
+ * rects為必須參數，須為數值矩形陣列(各矩形四值為有限數字或十進位數字字串)，否則拋錯；opt須為一般物件，只讀其自有屬性且每鍵只讀一次，
+ * opt為undefined、null時整份視為未給；opt給了而非一般物件(陣列、函數、數字、字串、類別實例、Map、已撤銷之Proxy)者拋錯(canvasInkRects: invalid opt: must be a readable object)，
+ * 因alpha、bg給了而無效者拋錯(墨跡判準錯誤會使框收斂錯位，不改用預設)；其餘各鍵為undefined、null或給了而無效(含存取器拋錯)者視為未給、取預設，不拋錯(K3、V4)
+ *
  * @param {Object} page 輸入Playwright Page
  * @param {Array} rects 輸入視窗座標矩形陣列，每個為{x,y,width,height}
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String|Object} [opt.canvas=null] 輸入canvas之選擇器字串或Locator(取第一個)，預設null代表逐矩形以中心點命中測試取得
- * @param {Number} [opt.alpha=40] 輸入墨跡判準之alpha門檻(0~255)，預設40
- * @param {Array} [opt.bg=null] 輸入不透明背景色[r,g,b]，給定時改以「與背景之最大通道差 > 24」判定墨跡，預設null
- * @param {Boolean} [opt.trimY=false] 輸入是否亦收斂上下，預設false(只收左右，上下沿用原矩形：同一行字之高度不因字形而異)
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給；給了而非一般物件者拋錯)，預設{}
+ * @param {String|Object} [opt.canvas=null] 輸入canvas之選擇器字串或Locator(取第一個)，預設null代表逐矩形以中心點命中測試取得；假值視為未給
+ * @param {Number} [opt.alpha=40] 輸入墨跡判準之alpha門檻(0~255之數字或十進位數字字串，轉換一次後使用)，給了而無效者拋錯，預設40
+ * @param {Array} [opt.bg=null] 輸入不透明背景色[r,g,b](三值為有限數字或十進位數字字串，轉換一次後使用)，給定時改以「與背景之最大通道差 > 24」判定墨跡，給了而無效者拋錯，預設null
+ * @param {Boolean} [opt.trimY=false] 輸入是否亦收斂上下布林值，須恰為布林才採用(字串'false'、數字0與1皆視為未給)，預設false(只收左右，上下沿用原矩形：同一行字之高度不因字形而異)
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之非必拋錯之鍵無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise<Array>} 回傳與rects同序之矩形陣列，矩形內無墨跡、找不到canvas或canvas非2d者為null
  * @example
  *
@@ -30,27 +39,46 @@ import isfun from 'wsemi/src/isfun.mjs'
  * let buf = await captureStableWithBox(page, inkRect(target, { neighbors: inks.slice(1).filter(Boolean) }))
  *
  */
-async function canvasInkRects(page, rects, opt = {}) {
-    if (opt === null || typeof opt !== 'object') {
-        opt = {}
-    }
-    let { canvas = null, alpha = 40, bg = null, trimY = false } = opt
-    //數值皆為有限數字(數字或其十進位數字字串; NaN、Infinity、十六進位字串不是); 檢測後轉為數字再使用(檢測之值即使用之值, K4)
-    let isRect = (r) => !!r && typeof r === 'object' && ['x', 'y', 'width', 'height'].every((k) => isenum(r[k]))
-    let toRect = (r) => ({ x: Number(r.x), y: Number(r.y), width: Number(r.width), height: Number(r.height) })
+async function canvasInkRects(page, rects, opt) {
+
+    //rects(必須參數): 數值皆為有限數字(數字或其十進位數字字串; NaN、Infinity、十六進位字串不是); 檢測後轉為數字再使用(檢測之值即使用之值, K4)
     let list = Array.isArray(rects) ? Array.from(rects) : null //Array.from 使稀疏陣列之空洞成為 undefined, 由 isRect 攔下
     if (list === null || !list.every(isRect)) {
         throw new Error('canvasInkRects: invalid rects: must be an array of rectangles with numeric x, y, width and height')
     }
-    if (!isenum(alpha, { min: 0, max: 255 })) {
-        throw new Error('canvasInkRects: invalid opt.alpha: must be a number from 0 to 255')
+
+    //opt: undefined、null 為未給; canvas 為物件類之鍵, 以 rd.read 取原值後依原判準(假值為未給); trimY 恰為布林才採用
+    let rd = getOptReader('w-package-tools-e2e canvasInkRects', opt, { keys: ['canvas', 'alpha', 'bg', 'trimY'] })
+    let canvas = rd.read('canvas')
+    let trimY = rd('trimY', false, isbol, 'a boolean', 'false')
+
+    //alpha、bg: 給了而無效者拋錯(墨跡判準錯誤會使收斂後之框錯位, 沿用既有失敗通道與訊息; 以 rd.strict* 讀, 訊息加函數名前綴後與原文相同);
+    //  opt 給了而非一般物件(V4)者同拒: canvasInkRects: invalid opt: must be a readable object, 先於查 canvas 定位器與讀取畫面
+    let alpha
+    let bg = null
+    try {
+        alpha = rd.strictNum('alpha', 40, { min: 0, max: 255 }, 'a number from 0 to 255')
     }
-    if (bg !== null && !(Array.isArray(bg) && bg.length === 3 && Array.from(bg).every((v) => isenum(v)))) {
-        throw new Error('canvasInkRects: invalid opt.bg: must be null or an array of 3 numbers')
+    catch (err) {
+        throw new Error(`canvasInkRects: ${err.message}`)
+    }
+    try {
+        //取檢測當下之副本並轉為數字(三值為有限數字或其十進位數字字串)
+        let nums = null
+        rd.strict('bg', null, (v) => {
+            let c = Array.isArray(v) ? Array.from(v) : null
+            if (c === null || c.length !== 3 || !c.every((n) => isenum(n))) {
+                return false
+            }
+            nums = c.map(Number)
+            return true
+        }, 'null or an array of 3 numbers')
+        bg = nums
+    }
+    catch (err) {
+        throw new Error(`canvasInkRects: ${err.message}`)
     }
     rects = list.map(toRect)
-    alpha = Number(alpha)
-    bg = bg === null ? null : Array.from(bg).map(Number)
     let handle = null
     if (canvas) {
         let loc = typeof canvas === 'string' ? page.locator(canvas).first() : (isfun(canvas.first) ? canvas.first() : canvas)
