@@ -4,8 +4,10 @@ import path from 'path'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import delay from 'wsemi/src/delay.mjs'
 import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
+import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
@@ -68,16 +70,31 @@ function pickInt(v, def, key, probs, spec, desc) {
 }
 
 
-//正數(數字字串去頭尾空白後轉換一次, K4)取值, 非預期值改用預設並記錄(K3, K9)
-function pickPos(v, def, key, probs) {
+//正數(數字字串去頭尾空白後轉換一次, K4)取值, 非預期值(NaN、Infinity、0、負數、非數字)改用預設並記錄(K3, K9)
+//  defDesc 省略時記錄之預設值為 def 本身; 預設值須於取用時才算出者(如 os.freemem())傳其固定描述
+function pickPos(v, def, key, probs, defDesc) {
     if (v === undefined || v === null) {
         return def
     }
     if (isenum(v, { gt: 0 })) {
         return Number(v)
     }
-    noteBad(probs, key, 'a positive number', def)
+    noteBad(probs, key, 'a positive number', defDesc === undefined ? def : defDesc)
     return def
+}
+
+
+//寫入或刪除目標之路徑選項(workDir、outDir)給了就必須有效: 無效者拋錯而不靜默改用預設(輸入參數之檢測機制 K3 之例外: 寫入與刪除目標)
+//  未給(undefined、null)回傳 null 由呼叫端用預設; 訊息為 chkPath 之固定詞彙(不含輸入值, K9), 於前冠以函式名
+function checkTargetPath(v, key) {
+    if (v === undefined || v === null) {
+        return null
+    }
+    let msg = chkPath(v, `opt.${key}`, { nonBlank: true })
+    if (msg !== '') {
+        throw new Error(`runShardedE2e: ${msg}`)
+    }
+    return v
 }
 
 
@@ -319,7 +336,7 @@ function printPlan(plan, table, portStep, log) {
  * 專案須已依E2E_PORT_OFFSET宣告埠(README §2.10)，ports未給、E2E_REGEN=1或mochaArgs含--baseline皆拋錯。
  *
  * @param {Object} opt 輸入設定物件
- * @param {String} opt.root 輸入專案根目錄字串
+ * @param {String} opt.root 輸入專案根目錄字串，須為既有資料夾(連結跟進其目標；指向檔案者拋錯)
  * @param {String} [opt.configPath='test/tools/e2eShard.json'] 輸入設定檔路徑字串，相對路徑以root解析，檔案可不存在
  * @param {Array} [opt.ports] 輸入基準埠陣列(元素為1至65535之整數或其十進位數字字串)，覆寫設定檔；實跑時必須給(設定檔或此處)，專案確實無服務者明寫[]；含不合法之埠拋固定詞彙之錯誤、不回顯輸入值
  * @param {Number} [opt.instances=5] 輸入實例數，覆寫設定檔，預設5
@@ -332,10 +349,10 @@ function printPlan(plan, table, portStep, log) {
  * @param {Number} [opt.portWaitMs=1800000] 輸入含officialOnly之第0組等待基準埠之上限毫秒數，覆寫設定檔，預設1800000(30分)
  * @param {String} [opt.portRegDir] 輸入埠預約之登錄目錄字串，預設同reserveE2ePorts
  * @param {Number} [opt.memPerInstanceGb=1.5] 輸入每實例需要之記憶體(GB)，預設1.5
- * @param {Number} [opt.availMemGb] 輸入可用記憶體(GB)，預設os.freemem()，供測試注入
+ * @param {Number} [opt.availMemGb] 輸入可用記憶體(GB)，預設os.freemem()，供測試注入；須為大於0之有限數(數字字串亦可)，NaN、Infinity、0、負數與非數字視為未給(opt.debug為true時印出一行告知)
  * @param {String} [opt.testDir='test'] 輸入測試檔目錄字串(相對root)，預設'test'
- * @param {String} [opt.workDir='<root>/tmp/e2e-shards'] 輸入實例與鎖檔之工作目錄字串，相對路徑以root解析，實例位於<workDir>/inst<N>/<專案名>；實例含.env等憑證副本，須位於gitignore範圍內
- * @param {String} [opt.outDir='<root>/tmp/e2e-shards-out/<時間>'] 輸入各組log、統計與summary.json之輸出目錄字串，相對路徑以root解析；<時間>為執行主機之本機時間YYYYMMDD-HHmmss-SSS
+ * @param {String} [opt.workDir='<root>/tmp/e2e-shards'] 輸入實例與鎖檔之工作目錄字串，相對路徑以root解析，實例位於<workDir>/inst<N>/<專案名>；實例含.env等憑證副本，須位於gitignore範圍內；為寫入與刪除目標，給了而非字串、空字串、純空白或含NUL字元者拋錯(不改用預設)，未給(undefined、null)才用預設
+ * @param {String} [opt.outDir='<root>/tmp/e2e-shards-out/<時間>'] 輸入各組log、統計與summary.json之輸出目錄字串，相對路徑以root解析；<時間>為執行主機之本機時間YYYYMMDD-HHmmss-SSS；為寫入目標，給了而無效者之處置同workDir(拋錯)
  * @param {Array} [opt.mochaArgs=['--timeout','180000']] 輸入附加於檔案之後之mocha參數陣列，不可含--reporter、-R、--baseline、--parallel、-p
  * @param {Number} [opt.groupTimeoutMs=14400000] 輸入每組之執行上限毫秒數，逾時樹狀終止該組並判為未跑完，預設14400000(4小時)
  * @param {Number} [opt.progressMs=300000] 輸入進度列印間隔毫秒數，預設300000(5分)
@@ -360,7 +377,8 @@ async function runShardedE2e(opt = {}) {
         throw new Error('runShardedE2e: invalid opt: must be an object with a non-empty string root')
     }
     let root = path.resolve(opt.root)
-    if (!fs.existsSync(root)) {
+    //須為資料夾(檔案路徑可通過 existsSync 而其後以他種訊息失敗); 連結(junction、symlink)跟進其目標判定
+    if (!fsIsFolder(root, { followLink: true })) {
         throw new Error('runShardedE2e: invalid opt.root: must be an existing directory')
     }
     let log = isfun(opt.log) ? opt.log : console.log
@@ -396,8 +414,14 @@ async function runShardedE2e(opt = {}) {
         exUser = []
     }
     let exclude = normExclude([...DEFAULT_EXCLUDE, ...(exUser || [])])
-    let workDir = path.resolve(root, typeof opt.workDir === 'string' && opt.workDir ? opt.workDir : path.join('tmp', 'e2e-shards'))
-    let outDir = path.resolve(root, typeof opt.outDir === 'string' && opt.outDir ? opt.outDir : path.join('tmp', 'e2e-shards-out', stamp()))
+    //workDir 為實例之建立與刪除目標、outDir 為輸出目標: 給了而無效者拋錯(不靜默改用預設), 未給才用預設
+    let workDir = path.resolve(root, checkTargetPath(opt.workDir, 'workDir') ?? path.join('tmp', 'e2e-shards'))
+    let outDir = path.resolve(root, checkTargetPath(opt.outDir, 'outDir') ?? path.join('tmp', 'e2e-shards-out', stamp()))
+    //可用記憶體(GB): 有限正數(含數字字串)才採用, 其餘(NaN、Infinity、0、負數、非數字)視為未給, 取 os.freemem()
+    let availMemGb = pickPos(opt.availMemGb, null, 'availMemGb', probs, 'os.freemem() in GB')
+    if (availMemGb === null) {
+        availMemGb = os.freemem() / 2 ** 30
+    }
     if (opt.debug === true) {
         probs.forEach((p) => log(`[shard] ${p}`))
     }
@@ -419,7 +443,6 @@ async function runShardedE2e(opt = {}) {
     if (files.length === 0) {
         throw new Error(`runShardedE2e: ${fdTest} 內沒有 e2e-*.test.mjs`)
     }
-    let availMemGb = typeof opt.availMemGb === 'number' ? opt.availMemGb : os.freemem() / 2 ** 30
     let plan = planE2eShards({
         files,
         instances: pick('instances'),

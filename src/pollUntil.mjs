@@ -1,9 +1,16 @@
 import delay from 'wsemi/src/delay.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
 const MAX_TIMER_MS = 2147483647
+const DEFAULT_TIMEOUT_MS = 30000
+const DEFAULT_INTERVAL_MS = 200
+
+
+//計時毫秒是否有效: 大於 0 且不超過 2147483647 之數字或其十進位數字字串
+let isTimerMs = (v) => isenum(v, { gt: 0, max: MAX_TIMER_MS })
 
 
 /**
@@ -21,15 +28,18 @@ const MAX_TIMER_MS = 2147483647
  * fn可據以中止(例如fetch(url,{signal:ctx.signal}))；其後才完成之結果一律忽略，其後才拋之錯誤亦已攔下(不成為unhandledRejection)。
  * 判斷於期限內完成者，signal不會被abort(回傳值為未讀完本體之Response等亦可安全使用)。
  * 改版前只在兩次判斷之間檢查逾時，最後一次判斷跨過逾時仍會等其完成、且其成立仍回傳成功；改版後跨過逾時者不再等(逾時前數毫秒才起跑之I/O判斷必被放棄)，
- * 同步或只經微工作即完成之判斷不受影響(與期限計時器競賽時先完成)。單次期限夾在2^31-1毫秒內(timeout為Infinity亦可用)。
+ * 同步或只經微工作即完成之判斷不受影響(與期限計時器競賽時先完成)。
+ * 計時參數(輸入參數之檢測機制 N2、K3、K4)：timeout、interval、attemptTimeout皆為大於0且不超過2147483647(setTimeout之上限，超過者計時器約1ms即觸發)之數字或其十進位數字字串(轉換一次後使用)；
+ * Infinity、NaN、0、負數、超過上限者、十六進位字串、非數字字串、空字串、布林、null、陣列、物件、BigInt皆非有效值，給了而無效者一律視為未給：timeout取預設30000、interval取預設200、attemptTimeout取未給(單次期限為距整體逾時之剩餘時間)，不拋錯(等待逾時不屬K3之例外)；label、fn為必須參數，無效仍拋錯。
+ * 2026-12-21起timeout:Infinity不再表示不限時(原只是夾上限之副作用，無使用端採用)而視為未給(取30000)，需長等待者給2147483647(約24.8天)。
  * 相容性：fn多收一個ctx參數；把「第一參數有他用(例如有預設值之選項物件)」之既有函數直接當fn傳入者，須包一層(()=>check())。
  *
  * @param {String} label 輸入錯誤訊息用之對象描述字串
  * @param {Function} fn 輸入判斷函數，可為async函數，回傳truthy代表成立；呼叫時傳入ctx物件{signal,attempt}，signal為本次判斷之AbortSignal(被放棄時abort)，attempt為第幾次判斷(自1起)
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.timeout=30000] 輸入逾時毫秒數，預設30000
- * @param {Number} [opt.interval=200] 輸入輪詢間隔毫秒數，預設200
- * @param {Number} [opt.attemptTimeout] 輸入單次判斷之期限毫秒數(正數)，未給(或非正數)時單次判斷之期限為距整體逾時之剩餘時間
+ * @param {Number} [opt.timeout=30000] 輸入逾時毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，預設30000；給了而無效者視為未給，取預設，不拋錯
+ * @param {Number} [opt.interval=200] 輸入輪詢間隔毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，預設200；給了而無效者視為未給，取預設，不拋錯
+ * @param {Number} [opt.attemptTimeout] 輸入單次判斷之期限毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，未給(或無效)時單次判斷之期限為距整體逾時之剩餘時間
  * @returns {Promise} 回傳Promise，resolve為fn最後一次之truthy回傳值，逾時reject
  * @example
  *
@@ -49,23 +59,19 @@ const MAX_TIMER_MS = 2147483647
  *
  */
 async function pollUntil(label, fn, opt = {}) {
-    let { timeout = 30000, interval = 200, attemptTimeout = null } = opt
+    let { timeout, interval, attemptTimeout } = opt
+    //label、fn 為必須參數, 無效即拋錯(輸入參數檢測規格 K3)
     if (typeof label !== 'string' || label === '') {
         throw new Error('pollUntil: invalid label: must be a non-empty string')
     }
     if (!isfun(fn)) {
         throw new Error('pollUntil: invalid fn: must be a function')
     }
-    if (!(typeof timeout === 'number' && timeout > 0)) {
-        throw new Error('pollUntil: invalid opt.timeout: must be a positive number')
-    }
-    if (!(typeof interval === 'number' && interval > 0)) {
-        throw new Error('pollUntil: invalid opt.interval: must be a positive number')
-    }
-    //選用之 attemptTimeout: 非正數之非預期輸入視為未給(依輸入參數檢測規格 K3; 既有之 timeout／interval 拋錯維持不變)
-    if (!(typeof attemptTimeout === 'number' && attemptTimeout > 0)) {
-        attemptTimeout = null
-    }
+    //計時毫秒(輸入參數檢測規格 N2、K3、K4): 有效者(大於 0 且不超過 2147483647 之數字或其十進位數字字串)轉換一次後使用,
+    //未給或給了而無效(Infinity、NaN、超過計時上限〔setTimeout 會改以約 1ms 觸發〕、十六進位字串等)者視為未給, timeout 取 30000、interval 取 200、attemptTimeout 取未給; 等待逾時不屬 K3 之拋錯例外
+    timeout = isTimerMs(timeout) ? Number(timeout) : DEFAULT_TIMEOUT_MS
+    interval = isTimerMs(interval) ? Number(interval) : DEFAULT_INTERVAL_MS
+    attemptTimeout = isTimerMs(attemptTimeout) ? Number(attemptTimeout) : null
     let deadline = Date.now() + timeout
     let lastErr = null
     let n = 0
@@ -73,8 +79,8 @@ async function pollUntil(label, fn, opt = {}) {
     for (;;) {
         n++
         let remain = Math.max(0, deadline - Date.now())
-        //setTimeout 之上限為 2^31-1 毫秒(超過即約 1ms 觸發): timeout 為 Infinity 或極大者夾在上限內
-        let limit = Math.min(attemptTimeout ? Math.min(attemptTimeout, remain) : remain, MAX_TIMER_MS)
+        //timeout、attemptTimeout 皆已限於 2^31-1 毫秒內, limit 不超過 setTimeout 之上限
+        let limit = attemptTimeout ? Math.min(attemptTimeout, remain) : remain
         let ac = new AbortController()
         let p
         try {

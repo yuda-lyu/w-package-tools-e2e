@@ -3,6 +3,7 @@ import path from 'path'
 import http from 'http'
 import assert from 'assert'
 import { EventEmitter } from 'events'
+import { mock } from 'node:test'
 import getE2eMode from '../src/getE2eMode.mjs'
 import createTempSettings from '../src/createTempSettings.mjs'
 import registerCleanupHooks from '../src/registerCleanupHooks.mjs'
@@ -275,8 +276,141 @@ describe('pollUntil', function() {
     it('參數檢核', async function() {
         await assert.rejects(pollUntil('', () => true), { message: 'pollUntil: invalid label: must be a non-empty string' })
         await assert.rejects(pollUntil('x', null), { message: 'pollUntil: invalid fn: must be a function' })
-        await assert.rejects(pollUntil('x', () => true, { timeout: 0 }), { message: 'pollUntil: invalid opt.timeout: must be a positive number' })
-        await assert.rejects(pollUntil('x', () => true, { interval: -1 }), { message: 'pollUntil: invalid opt.interval: must be a positive number' })
+        //spec 句(2026-12-21 主控判定 1; 輸入參數檢測機制 K3): timeout、interval 為選配之計時鍵, 給了而無效者視為未給、取預設, 不拋錯(label、fn 為必須參數, 仍拋錯)
+        assert.strict.equal(await pollUntil('x', () => 'v', { timeout: 0 }), 'v')
+        assert.strict.equal(await pollUntil('x', () => 'v', { interval: -1 }), 'v')
+    })
+
+    //非預期之計時毫秒(timeout、interval 共用): 0、負數、NaN、Infinity、超過計時器上限、十六進位、非數字字串、空字串、布林、null、陣列、物件、BigInt
+    let BAD_MS = [0, -1, '0', '-5', NaN, Infinity, -Infinity, 2147483648, 3e9, '3000000000', '0x10', 'abc', '', ' ', true, false, null, [], [5], {}, 10n]
+    let showMs = (v) => (typeof v === 'bigint' ? `${String(v)}n` : (typeof v === 'string' || Array.isArray(v) || (v && typeof v === 'object') ? JSON.stringify(v) : String(v)))
+
+    it('[PU-A10] timeout、interval 給了而無效者(Infinity、NaN、0、負數、超界、十六進位或帶字之字串、空字串、布林、null、陣列、物件、BigInt)視為未給、不拋錯(K3); 有效者(大於 0 且不超過 2147483647 之數字或十進位數字字串)照常', async function() {
+        //spec 句(主控判定 1): 無效值取預設而非拋錯; 修前(2026-12-21 前一輪)此處拋 invalid opt.<鍵>
+        for (let key of ['timeout', 'interval']) {
+            for (let bad of BAD_MS) {
+                let err = null
+                let v = null
+                try {
+                    v = await pollUntil('x', () => 'v', { [key]: bad })
+                }
+                catch (e) {
+                    err = e
+                }
+                assert.strict.equal(err, null, `${key}=${showMs(bad)} 不應拋錯(視為未給), 實得 ${err && err.message}`)
+                assert.strict.equal(v, 'v', `${key}=${showMs(bad)}`)
+            }
+            for (let good of [1, 0.5, 200, '200', ' 200 ', '0.5', 2147483647, '2147483647']) {
+                assert.strict.equal(await pollUntil('x', () => 'v', { [key]: good }), 'v', `${key}=${JSON.stringify(good)} 為有效值`)
+            }
+        }
+        //無效之 timeout 不影響另一鍵: timeout 無效、interval 有效、判斷第 2 次成立
+        let n = 0
+        assert.strict.equal(await pollUntil('x', () => (++n >= 2 ? 'v2' : false), { timeout: NaN, interval: 5 }), 'v2')
+    })
+
+    //以假計時器(setTimeout 與 Date 之虛擬時間)判定「實際採用之毫秒」: 不以固定毫秒等待; 事件迴圈之回合以 setImmediate 讓出(不被假計時器取代)
+    let turn = () => new Promise((resolve) => setImmediate(resolve))
+    let withVirtualTime = async (fn) => {
+        mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+        try {
+            return await fn()
+        }
+        finally {
+            mock.timers.reset()
+        }
+    }
+
+    it('[PU-A13] timeout 給了而無效者取預設 30000(假計時器: 判斷永不完成時, 單次期限為整體逾時, 於虛擬時間 30000 到點即拋逾時錯, 訊息之毫秒為 30000); 有效者採用其值(含數字字串, 轉換一次)', async function() {
+        //spec 句(主控判定 1): 預設 timeout 30000; 給了而無效視為未給. 修前: 無效值於起跑前即拋 invalid opt.timeout, 不拋逾時錯
+        let run = (opt) => withVirtualTime(async () => {
+            let calls = 0
+            let p = pollUntil('x', () => {
+                calls++
+                return new Promise(() => {})
+            }, opt).then(() => null, (e) => e)
+            //pollUntil 同步執行至首次判斷與期限計時器之建立(第一個 await 之前), 故此時已排好期限計時器
+            let before = calls
+            mock.timers.tick(29999)
+            await turn()
+            let early = calls
+            mock.timers.tick(1)
+            let err = await p
+            return { before, early, err }
+        })
+        //有效者(正向對照, 證明本判定法分得出 30000 與他值; 1 為下界附近之有效值〔大於 0〕, 與 isenum 之 gt 下界綁定): 5000、1 與其數字字串於其值到點
+        for (let [good, ms] of [[5000, 5000], ['5000', 5000], [' 5000 ', 5000], [1, 1], ['1', 1]]) {
+            let r = await withVirtualTime(async () => {
+                let p = pollUntil('x', () => new Promise(() => {}), { timeout: good }).then(() => null, (e) => e)
+                mock.timers.tick(ms - 1)
+                await turn()
+                let settledEarly = await Promise.race([p.then(() => true), turn().then(() => false)])
+                mock.timers.tick(1)
+                return { settledEarly, err: await p }
+            })
+            assert.strict.equal(r.settledEarly, false, `timeout=${JSON.stringify(good)}: ${ms - 1} 時尚未逾時`)
+            assert.strict.match(r.err.message, new RegExp(`^pollUntil 超過 ${ms}ms\\(判斷 1 次\\)條件仍不成立「x」`), `timeout=${JSON.stringify(good)}`)
+        }
+        for (let bad of [...BAD_MS, undefined]) {
+            let r = await run({ timeout: bad, interval: 1000 })
+            assert.strict.equal(r.before, 1, `timeout=${showMs(bad)}: 已進入首次判斷(未於起跑前拋錯)`)
+            assert.strict.ok(r.err instanceof Error, `timeout=${showMs(bad)}: 應於虛擬時間 30000 拋逾時錯`)
+            assert.strict.match(r.err.message, /^pollUntil 超過 30000ms\(判斷 1 次\)條件仍不成立「x」；最後一次判斷未於期限內完成/, `timeout=${showMs(bad)}`)
+            assert.strict.equal(r.early, 1, `timeout=${showMs(bad)}: 29999 時仍只判斷 1 次(尚未逾時)`)
+        }
+    })
+
+    it('[PU-A14] interval 給了而無效者取預設 200(假計時器: 輪詢間隔之虛擬時間 199 時不再判斷、200 時判斷第 2 次); 有效者採用其值(含數字字串)', async function() {
+        //spec 句(主控判定 1): 預設 interval 200; 給了而無效視為未給. 修前: 無效值於起跑前即拋 invalid opt.interval
+        let probe = (interval, wantMs) => withVirtualTime(async () => {
+            let calls = 0
+            let p = pollUntil('x', () => {
+                calls++
+                return calls >= 2 ? 'second' : false
+            }, { timeout: 100000, interval }).then((v) => ({ v }), (err) => ({ err }))
+            await turn() //首次判斷與其後之睡眠(delay)已排入假計時器
+            let first = calls
+            mock.timers.tick(wantMs - 1)
+            await turn()
+            let early = calls
+            mock.timers.tick(1)
+            let r = await p
+            return { first, early, r, late: calls }
+        })
+        for (let [interval, wantMs] of [[50, 50], ['50', 50], [' 50 ', 50], [1, 1], ['1', 1]]) {
+            let o = await probe(interval, wantMs)
+            assert.strict.deepStrictEqual([o.first, o.early, o.r, o.late], [1, 1, { v: 'second' }, 2], `interval=${JSON.stringify(interval)} 應為 ${wantMs}ms(正向對照)`)
+        }
+        for (let bad of [...BAD_MS, undefined]) {
+            let o = await probe(bad, 200)
+            assert.strict.deepStrictEqual([o.first, o.early, o.r, o.late], [1, 1, { v: 'second' }, 2], `interval=${showMs(bad)}: 應為預設 200ms(199 時尚未判斷第 2 次、200 時判斷第 2 次且成立); 實得 ${JSON.stringify(o.r.err && o.r.err.message)}`)
+        }
+    })
+
+    it('[PU-A11] 數字字串之 timeout、interval 轉換一次後使用: 逾時訊息之毫秒數為轉換後之數值, 輪詢間隔依 interval', async function() {
+        let n = 0
+        let err = await pollUntil('字串逾時', () => {
+            n++
+            return false
+        }, { timeout: ' 120 ', interval: '20' }).then(() => null, (e) => e)
+        assert.strict.ok(err instanceof Error)
+        assert.strict.match(err.message, /^pollUntil 超過 120ms\(判斷 \d+ 次\)條件仍不成立「字串逾時」/)
+        assert.strict.ok(n >= 1 && err.message.includes(`判斷 ${n} 次`), `訊息之判斷次數為實際次數(實得 ${n})`)
+    })
+
+    it('[PU-A12] attemptTimeout 為大於 0 且不超過 2147483647 之數字或十進位數字字串: 數字字串同數字(單次卡住即放棄並續輪詢)', async function() {
+        for (let att of [50, '50', ' 50 ']) {
+            let n = 0
+            let sigs = []
+            let r = await raceHang(pollUntil('字串單次期限', (ctx) => {
+                n++
+                sigs.push(ctx.signal)
+                return n === 1 ? new Promise(() => {}) : 'second'
+            }, { timeout: 5000, interval: 10, attemptTimeout: att }))
+            assert.strict.ok(!r.hang && !r.err && r.v === 'second', `attemptTimeout=${JSON.stringify(att)}: 首次卡住應於單次期限放棄並續輪詢, 實得 ${r.err ? r.err.message : JSON.stringify(r)}`)
+            assert.strict.equal(n, 2)
+            assert.strict.ok(sigs[0].aborted === true, '被放棄者 signal abort')
+        }
     })
 
     //以下為排程第 604 項②(每次判斷之期限): 判斷卡住時不再等它, 整體逾時一到即拋錯; 被放棄者之 signal abort
@@ -379,8 +513,8 @@ describe('pollUntil', function() {
         assert.strict.match(r.err.message, /最後一次判斷未於期限內完成/)
     })
 
-    it('[PU-A6] attemptTimeout 之非預期輸入(0、負數、字串、NaN、null)視為未給(K3, 不拋錯): 首次卡住即等到整體逾時(不以該值為單次期限)', async function() {
-        for (let bad of [0, -1, '50', NaN, null, undefined]) {
+    it('[PU-A6] attemptTimeout 之非預期輸入(0、負數、非數字字串、十六進位字串、NaN、Infinity、超過 2147483647、null)視為未給(K3, 不拋錯): 首次卡住即等到整體逾時(不以該值為單次期限)', async function() {
+        for (let bad of [0, -1, 'x', '0x32', NaN, Infinity, 3e9, '3000000000', true, null, undefined]) {
             let n = 0
             let r = await raceHang(pollUntil('非預期之單次期限', () => {
                 n++
@@ -391,15 +525,16 @@ describe('pollUntil', function() {
         assert.strict.equal(await pollUntil('x', () => 'v', { attemptTimeout: 'x' }), 'v')
     })
 
-    it('[PU-A8] timeout 為 Infinity 或超過 2^31-1 毫秒時照常輪詢(單次期限夾在計時器上限內, 不致每次約 1ms 即放棄)', async function() {
+    it('[PU-A8] timeout 為上限值 2147483647 時照常輪詢(單次期限不超過計時器上限, 不致每次約 1ms 即放棄); Infinity 與超過上限者視為未給、取預設 30000(不拋錯、不夾上限, 見 PU-A10、PU-A13)', async function() {
+        let n = 0
+        let r = await raceHang(pollUntil('大逾時', () => new Promise((resolve) => {
+            n++
+            setTimeout(() => resolve(n >= 2 ? 'ok' : null), 30)
+        }), { timeout: 2147483647, interval: 10 }))
+        assert.strict.ok(!r.hang && !r.err && r.v === 'ok', `timeout=2147483647: 應成立, 實得 ${r.err ? r.err.message : JSON.stringify(r)}`)
+        assert.strict.equal(n, 2)
         for (let timeout of [Infinity, 3e9]) {
-            let n = 0
-            let r = await raceHang(pollUntil('大逾時', () => new Promise((resolve) => {
-                n++
-                setTimeout(() => resolve(n >= 2 ? 'ok' : null), 30)
-            }), { timeout, interval: 10 }))
-            assert.strict.ok(!r.hang && !r.err && r.v === 'ok', `timeout=${timeout}: 應成立, 實得 ${r.err ? r.err.message : JSON.stringify(r)}`)
-            assert.strict.equal(n, 2)
+            assert.strict.equal(await pollUntil('大逾時', () => true, { timeout }), true, `timeout=${timeout} 視為未給(不拋錯)`)
         }
     })
 

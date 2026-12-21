@@ -238,4 +238,17 @@ describe('unit-messageFormat: 輸入無效之失敗訊息(V19; 逐字釘住)', f
         assert.deepStrictEqual(runTool('shardE2e.mjs', ['--root']), { code: 2, first: 'invalid --root: must be followed by a value' })
     })
 
+    it('[MF13b] tools/shardE2e.mjs: --durations 須為 JSON 物件(數字、字串、陣列、null、布林亦拒, 修前靜默當 {}); 物件照常; 以 --plan 與專屬根目錄執行, 不起任何行程', function() {
+        //spec 句(第 8 項, 第 1182 項⑥): 給了而非物件即報錯, 不靜默視為未給(輸入錯誤須讓使用者看見)
+        let root = dirOf('shard-durations')
+        fs.mkdirSync(path.join(root, 'test'), { recursive: true })
+        fs.writeFileSync(path.join(root, 'test', 'e2e-a.test.mjs'), 'describe(\'x\', function() {})\n')
+        for (let v of ['5', '1.5', '0', '"x"', '""', '[1,2]', '[]', 'null', 'true', 'false']) {
+            assert.deepStrictEqual(runTool('shardE2e.mjs', ['--plan', '--root', root, '--durations', v]), { code: 2, first: 'invalid --durations: must be a JSON object' }, v)
+        }
+        for (let v of ['{}', '{"e2e-a.test.mjs":4}']) {
+            assert.deepStrictEqual(runTool('shardE2e.mjs', ['--plan', '--root', root, '--ports', '8080', '--durations', v]), { code: 0, first: '' }, v)
+        }
+    })
+
 })

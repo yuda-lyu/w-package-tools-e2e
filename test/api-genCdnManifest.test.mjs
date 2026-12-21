@@ -119,6 +119,11 @@ describe('api-genCdnManifest', function() {
             let m = loadCdnManifest(out)
             assert.deepStrictEqual(m.roots, { main: u })
             assert.strictEqual(m.note, '自訂說明')
+            //十進位正整數(含前導 0)為有效: 與修前相同
+            for (let v of ['1', '16', '016']) {
+                let outC = path.join(dir, `c${v}.json`)
+                assert.strictEqual((await run(['--roots', path.join(dir, 'roots.json'), '--out', outC, '--concurrency', v])).status, 0, `--concurrency ${v}`)
+            }
             fs.writeFileSync(path.join(dir, 'roots-arr.json'), JSON.stringify([u]))
             let out2 = path.join(dir, 'm2.json')
             assert.strictEqual((await run(['--roots', path.join(dir, 'roots-arr.json'), '--out', out2])).status, 0)
@@ -151,6 +156,10 @@ describe('api-genCdnManifest', function() {
             [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', 'x'], 'genCdnManifest: invalid --concurrency: must be an integer from 1 to 16'],
             [['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', '17'], 'genCdnManifest: invalid --concurrency: must be an integer from 1 to 16'],
         ]
+        //--concurrency 須為十進位正整數(只含數字): 十六進位、二進位、八進位、科學記號、小數、正負號、前後空白、空字串皆拒(修前以 Number() 轉換而 '0x10' 通過為 16)
+        for (let v of ['0x10', '0b11', '0o7', '1e1', '2.0', '+4', '-4', ' 4', '4 ', '', '١٢', '4_0']) {
+            cases.push([['--out', out, '--url', 'http://127.0.0.1:9/a.js', '--concurrency', v], 'genCdnManifest: invalid --concurrency: must be an integer from 1 to 16'])
+        }
         for (let [args, msg] of cases) {
             let r = await run(args)
             assert.strictEqual(r.status, 2, args.join(' ') + ' → ' + r.stdout + r.stderr)

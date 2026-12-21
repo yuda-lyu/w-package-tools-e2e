@@ -332,10 +332,13 @@ describe('就緒核對(createServiceManager)', function() {
         assert.strict.deepEqual(st.kills, [st.child])
     })
 
-    it('[SU34] failureMode: once 首次拋錯、其後不再拋; sticky 持續拋同一錯誤', async function() {
+    it('[SU34] failureMode: once 首次拋原始錯誤、其後亦拋(明示失敗, code 為 E2E_START_FAILED, cause 為首次錯誤); sticky 持續拋同一錯誤', async function() {
         let a = mkSm(mkExec([{ listeners: ['777'], table: TABLE }]))
-        await assert.rejects(a.sm.startServersOnce(), (err) => err.code === 'E2E_PORT_NOT_OWN')
-        await a.sm.startServersOnce()
+        let first = await a.sm.startServersOnce().then(() => null, (err) => err)
+        assert.strict.equal(first && first.code, 'E2E_PORT_NOT_OWN')
+        let later = await a.sm.startServersOnce().then(() => null, (err) => err)
+        assert.strict.equal(later && later.code, 'E2E_START_FAILED', '之後之呼叫亦失敗')
+        assert.strict.equal(later.cause, first)
         assert.strict.equal(a.st.spawns, 1, '不重試')
         let b = mkSm(mkExec([{ listeners: ['777'], table: TABLE }]), { failureMode: 'sticky' })
         await assert.rejects(b.sm.startServersOnce(), (err) => err.code === 'E2E_PORT_NOT_OWN')

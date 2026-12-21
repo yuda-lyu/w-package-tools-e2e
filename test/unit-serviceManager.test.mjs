@@ -95,19 +95,88 @@ describe('createServiceManager', function() {
         assert.strict.equal(env.spawns.length, 4)
     })
 
-    it('就緒逾時: 首次呼叫拋出含 port 之錯誤; failureMode once 之後之呼叫不重試不拋錯, 並補起尚未處理之服務', async function() {
+    it('就緒逾時: 首次呼叫拋出含 port 之錯誤; failureMode once 之後之呼叫不重試、亦拋出明示之失敗(帶 code、cause、服務名), 不再補起尚未處理之服務; only 指定未嘗試者仍可啟動', async function() {
         let env = fakeEnv()
         let services = [
             { name: 'backend', port: 11007, readyTimeoutMs: 30, spawn: env.spawnOf('backend', 11007, Infinity) },
             { name: 'frontend', port: 8080, readyTimeoutMs: 80, spawn: env.spawnOf('frontend', 8080) },
         ]
         let sm = mkSm(env, { services })
-        await assert.rejects(sm.startServersOnce(), /server not ready on port 11007 after 0\.03s/)
+        let first = await sm.startServersOnce().then(() => null, (err) => err)
+        assert.ok(first instanceof Error)
+        assert.ok(/server not ready on port 11007 after 0\.03s/.test(first.message), '首次錯誤: 就緒逾時')
+        assert.strict.notEqual(first.code, 'E2E_START_FAILED', '首次呼叫拿到原始錯誤')
         assert.strict.deepStrictEqual(env.spawns.map((s) => s.name), ['backend'])
-        await sm.startServersOnce()
+        //修前: 之後之呼叫靜默回傳(吞掉錯誤); 修後: 拋出明示之失敗, 不重試、不補起 frontend
+        let later = await sm.startServersOnce().then(() => null, (err) => err)
+        assert.ok(later instanceof Error, '之後之呼叫須失敗')
+        assert.strict.equal(later.code, 'E2E_START_FAILED')
+        assert.strict.equal(later.service, 'backend')
+        assert.strict.equal(later.cause, first, 'cause 為首次之原始錯誤')
+        assert.ok(later.message.includes('backend') && later.message.includes('11007'), '訊息寫明服務與原因')
+        assert.strict.deepStrictEqual(env.spawns.map((s) => s.name), ['backend'], '不重試、不補起其後之服務')
+        //再呼叫仍失敗(不是只失敗一次)
+        await assert.rejects(sm.startServersOnce(), (err) => err.code === 'E2E_START_FAILED')
+        //only 指定另一個未嘗試之服務: 不受 backend 之失敗影響, 照常啟動
+        await sm.startServersOnce({ only: ['frontend'] })
         assert.strict.deepStrictEqual(env.spawns.map((s) => s.name), ['backend', 'frontend'])
+        //only 指定已失敗者: 仍失敗
+        await assert.rejects(sm.startServersOnce({ only: ['backend'] }), (err) => err.code === 'E2E_START_FAILED')
         sm.cleanup()
         assert.strict.deepStrictEqual(env.kills, ['frontend', 'backend']) //未就緒之自建行程亦由 cleanup 殺
+    })
+
+    it('failureMode once: 並發呼叫共用同一次失敗之啟動, 先到者拿原始錯誤, 其餘亦失敗(不得靜默通過)', async function() {
+        let env = fakeEnv()
+        let sm = mkSm(env, { services: [{ name: 'backend', port: 11007, readyTimeoutMs: 30, spawn: env.spawnOf('backend', 11007, Infinity) }] })
+        let rs = await Promise.allSettled([sm.startServersOnce(), sm.startServersOnce(), sm.startServersOnce()])
+        assert.strict.deepStrictEqual(rs.map((r) => r.status), ['rejected', 'rejected', 'rejected'])
+        assert.strict.equal(env.spawns.length, 1, '只 spawn 一次')
+        assert.ok(/not ready/.test(rs[0].reason.message), '建立啟動者拿原始錯誤')
+        assert.strict.equal(rs[1].reason.code, 'E2E_START_FAILED')
+        assert.strict.equal(rs[2].reason.code, 'E2E_START_FAILED')
+    })
+
+    it('failureMode once: 後續呼叫之包裝錯誤帶首次錯誤之文字(Error 取其 message; 無 message 之 Error 與非 Error 之拋出值以 String 轉換; 拋出 undefined 亦包成同一種錯誤)', async function() {
+        //首次錯誤由 beforeSpawn 之拋出值決定(其值原樣成為啟動之 rejection 原因, 不經任何包裝)
+        let cases = [
+            [new Error('boom-1'), '首次錯誤: boom-1)'],
+            [new Error(''), '首次錯誤: Error)'],
+            ['plain-str', '首次錯誤: plain-str)'],
+            [undefined, '首次錯誤: undefined)'],
+        ]
+        let settle = (p) => p.then(() => ({ threw: false }), (err) => ({ threw: true, err }))
+        for (let [thrown, tail] of cases) {
+            let env = fakeEnv()
+            let beforeSpawn = () => {
+                throw thrown
+            }
+            let services = [{ name: 'backend', port: 11007, readyTimeoutMs: 30, spawn: env.spawnOf('backend', 11007), beforeSpawn }]
+            let sm = mkSm(env, { services })
+            let first = await settle(sm.startServersOnce())
+            assert.strict.equal(first.threw, true)
+            assert.strict.equal(first.err, thrown, '首次呼叫拿到原樣之拋出值')
+            let later = await settle(sm.startServersOnce())
+            assert.strict.equal(later.threw, true, '之後之呼叫須失敗')
+            assert.ok(later.err instanceof Error, 'later 為包裝之 Error(拋出值為 undefined 時亦然)')
+            assert.strict.equal(later.err.code, 'E2E_START_FAILED')
+            assert.strict.equal(later.err.service, 'backend')
+            assert.strict.equal(later.err.cause, thrown)
+            assert.ok(later.err.message.endsWith(tail), later.err.message)
+            assert.strict.equal(env.spawns.length, 0, 'beforeSpawn 拋錯即不 spawn')
+        }
+    })
+
+    it('failureMode once: cleanup 後重置失敗狀態, 之後之呼叫重新偵測與啟動', async function() {
+        let env = fakeEnv()
+        let sm = mkSm(env, { services: [{ name: 'backend', port: 11007, readyTimeoutMs: 30, spawn: env.spawnOf('backend', 11007, Infinity) }] })
+        await assert.rejects(sm.startServersOnce(), /not ready/)
+        await assert.rejects(sm.startServersOnce(), (err) => err.code === 'E2E_START_FAILED')
+        sm.cleanup()
+        env.readyAfter = {}
+        env.up[11007] = true
+        await sm.startServersOnce() //重新偵測: 埠已有服務即沿用, 不拋
+        assert.strict.equal(sm.state('backend').attempted, true)
     })
 
     it('failureMode sticky: 之後之呼叫持續拋出同一錯誤, 直到 cleanup', async function() {

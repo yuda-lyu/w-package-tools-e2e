@@ -114,8 +114,8 @@
 | 90 | src/planE2eShards.mjs | planE2eShards: together 須為檔名陣列之陣列 | planE2eShards: invalid opt.together: must be an array of arrays of file names |
 | 91 | src/pollUntil.mjs | pollUntil: label 須為非空字串 | pollUntil: invalid label: must be a non-empty string |
 | 92 | src/pollUntil.mjs | pollUntil: fn 須為函數 | pollUntil: invalid fn: must be a function |
-| 93 | src/pollUntil.mjs | pollUntil: timeout 須為正數 | pollUntil: invalid opt.timeout: must be a positive number |
-| 94 | src/pollUntil.mjs | pollUntil: interval 須為正數 | pollUntil: invalid opt.interval: must be a positive number |
+| 93 | src/pollUntil.mjs | pollUntil: timeout 須為正數 | (已移除,2026-12-21 te1410b:`timeout` 給了而無效者視為未給、取 30000,不再拋錯;原 `pollUntil: invalid opt.timeout: must be a positive number`,te1410 首版曾改為 `…must be a positive number not above 2147483647`) |
+| 94 | src/pollUntil.mjs | pollUntil: interval 須為正數 | (已移除,2026-12-21 te1410b:`interval` 給了而無效者視為未給、取 200,不再拋錯;原 `pollUntil: invalid opt.interval: must be a positive number`,te1410 首版曾改為 `…must be a positive number not above 2147483647`) |
 | 95 | src/removeE2eInstance.mjs | throw new Error('removeE2eInstance: instRoot 與 workDir 為必填字串') | throw new Error('removeE2eInstance: invalid opt.instRoot: must be a non-empty string') / throw new Error('removeE2eInstance: invalid opt.workDir: must be a non-empty string') |
 | 96 | src/reserveE2ePorts.mjs | reserveE2ePorts: basePorts 須為基準埠陣列 | reserveE2ePorts: invalid basePorts: must be an array |
 | 97 | src/reserveE2ePorts.mjs | reserveE2ePorts: basePorts 含不合法之埠(須為 1 至 65535 之整數) | reserveE2ePorts: invalid basePorts: must be an array of integers from 1 to 65535 |
@@ -171,13 +171,16 @@
 | 147 | tools/shardE2e.mjs | fail(`${name} 數值不合法，實得「${s}」`) | fail(`invalid ${name}: must be ${re === reInt ? 'a positive integer' : 'a non-negative number'}`) |
 | 148 | tools/shardE2e.mjs | fail(`--durations 須為 JSON 物件(${err.message})`) | fail('invalid --durations: must be a JSON object') |
 | 149 | tools/shardE2e.mjs | fail(`不明參數「${a}」`) | fail('invalid argument: must be one of the options in usage') |
-| 150 | src/runShardedE2e.mjs(opt.debug 為 true 之警告列) | [shard] 選項非預期: ${key} 須為 …, 改用預設 ${def} | [shard] invalid opt.${key}: must be ${desc}, using default ${def}(適用 groupTimeoutMs、progressMs、treeSampleMs、portWaitMs、portStep、portTries、memPerInstanceGb、mochaArgs、exclude) |
+| 150 | src/runShardedE2e.mjs(opt.debug 為 true 之警告列) | [shard] 選項非預期: ${key} 須為 …, 改用預設 ${def} | [shard] invalid opt.${key}: must be ${desc}, using default ${def}(適用 groupTimeoutMs、progressMs、treeSampleMs、portWaitMs、portStep、portTries、memPerInstanceGb、mochaArgs、exclude;2026-12-21 起加 availMemGb,預設值寫為 `os.freemem() in GB`) |
 | 151 | src/planE2eShards.mjs(opt.together 之元素) | planE2eShards: together 之元素須為檔名陣列 / 含不存在之檔名(沿用 ${key} 之詞) | planE2eShards: invalid opt.together: must be an array of arrays of file names / …: must be an array of arrays of file names listed in opt.files |
 | 152 | src/createCdnLocal.mjs(opt.sources 之項次) | opt.sources 第 ${i} 項(i 自 1 起) | opt.sources[${i}](i 自 0 起,與 opt.stubs[${i}] 同) |
+| 153(2026-12-21 新增) | src/runShardedE2e.mjs(opt.workDir、opt.outDir 給了而無效) | (無;原靜默改用預設) | runShardedE2e: invalid opt.workDir: must be a non-empty string / …must be a non-blank string / …must not contain a NUL character(opt.outDir 同;固定詞彙取自 wsemi `chkPath`,不回顯輸入值) |
+| 154(2026-12-21 新增) | tools/genCdnManifest.mjs(--concurrency) | invalid --concurrency: must be an integer from 1 to 16 | 同(訊息不變,拒收範圍擴大至十六進位等非十進位寫法) |
+| 155(2026-12-21 新增) | src/createServiceManager.mjs(failureMode 'once' 其後之呼叫) | (無;原吞錯) | 服務 ${name} 先前之啟動已失敗, failureMode 為 'once' 不重試, 其後之呼叫亦拋錯(首次錯誤: ${首次訊息}) — 狀態訊息(中文,屬操作／狀態類,帳本 §2 保留),帶 `code:'E2E_START_FAILED'`、`service`、`cause` |
 
 ## 4. 順帶觀察(未處理,不屬本輪範圍)
 
-- `tools/genCdnManifest.mjs` 之 `--concurrency` 以 `Number()` 轉換(接受 `'0x10'`),與本套件其他數字鍵之規則不同(既有行為,K4 之範圍).
+- (已於 2026-12-21 處理)`tools/genCdnManifest.mjs` 之 `--concurrency` 原以 `Number()` 轉換(接受 `'0x10'`);現只收十進位正整數(`/^[0-9]+$/` 後 1 至 16),訊息不變,`[GC03]`、`[GC04]` 釘住.
 - `createBaselineGate` 之 `--names` 以「只比對案例宣告之共用圖鍵」精確比對者優先於案例名:生產案例未宣告 `stages`、而只比對案例以該生產案例之名稱為共用圖鍵時,點名該名稱被拒(`must not select compare-only cases`),不選到生產案例(宣告 `stages` 者不受影響).既有行為(HEAD 即如此),mutcheck 指出無測試釘住後以 `[MF11]` 釘住現況;是否合宜待裁示(報告〈需你決定〉).
-- `tools/shardE2e.mjs` 之 `--durations 5`(合法 JSON 而非物件)通過 `JSON.parse`,訊息雖寫 `must be a JSON object`,非物件之值到 `planE2eShards` 時靜默取 `{}`(`src/planE2eShards.mjs:78`;既有行為,未動).
+- (已於 2026-12-21 處理)`tools/shardE2e.mjs` 之 `--durations 5`(合法 JSON 而非物件)原通過 `JSON.parse`、到 `planE2eShards` 時靜默取 `{}`;現於命令列即拒絕(非物件、陣列、`null` 皆離開碼 2,訊息同 `must be a JSON object`),`[MF13b]` 釘住.程式呼叫 `planE2eShards({ durations })` 給了非物件仍取 `{}`(函式 API 之 K3 預設,未動).
 - `createServiceManager` 之 url 埠訊息不再帶 `E2E_PORT_OFFSET` 之提示(改為 R-MSG-1 之種類描述 `url is a function or has the same port as the service port`;位移之作法仍見 README 之 `createServiceManager` 範例註解:url 給函數 `(port)=>網址`,給字串時其埠須等於基準埠).

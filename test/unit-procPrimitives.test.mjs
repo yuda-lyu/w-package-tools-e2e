@@ -491,6 +491,132 @@ describe('killPortListeners', function() {
         assert.strict.deepStrictEqual(run('3000'), [3000, 3000, 3000]) //字串型數字
     })
 
+    it('[KP15] 注入 exec 之下殺子指令帶 maxBuffer: 1048576(1 MiB; win32 之 taskkill 與 posix 之 sh -c kill 皆然)', function() {
+        let callsWin = []
+        killPortListeners(11108, { exec: fakeExec({ ...OUTS(), powershell: ok(psOut([[11108, '0.0.0.0', 0, 15816]])) }, callsWin), platform: 'win32', exclude: [] })
+        let killWin = callsWin.filter((c) => c.src === 'taskkill')
+        assert.strict.equal(killWin.length, 1)
+        assert.strict.equal(killWin[0].maxBuffer, 1048576)
+        let callsPosix = []
+        killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, callsPosix), platform: 'linux', exclude: [] })
+        let killPosix = callsPosix.filter((c) => c.src === 'kill')
+        assert.strict.equal(killPosix.length, 1)
+        assert.strict.equal(killPosix[0].maxBuffer, 1048576)
+    })
+
+})
+
+
+//第 6 項: 預設(未注入 exec)下殺經 wsemi execProcessKillPidSync, 含行程樹(win32 為 taskkill /T、POSIX 列舉子孫後由深至淺發 SIGKILL)
+//  以 child_process.spawnSync 與 process.kill 之替身驗, 不殺任何真實行程; process.platform 暫改後必還原
+describe('killPortListeners 預設下殺含行程樹(第 6 項; 替身, 不殺真實行程)', function() {
+
+    //spawnSync 替身之結果形(wsemi 以 Buffer 讀 stdout)
+    let out = (text, status = 0) => ({ status, stdout: Buffer.from(text), stderr: Buffer.alloc(0), error: undefined })
+
+    //暫換 process.platform、cp.spawnSync、process.kill; spawn(prog, args, o) 回傳該次之結果; 回傳 { calls, signals }
+    function withStubs(platform, spawn, fn) {
+        let dPlat = Object.getOwnPropertyDescriptor(process, 'platform')
+        let origSpawn = cp.spawnSync
+        let origKill = process.kill
+        let calls = []
+        let signals = []
+        Object.defineProperty(process, 'platform', { ...dPlat, value: platform })
+        cp.spawnSync = (prog, args, o) => {
+            calls.push({ prog, args, o })
+            return spawn(prog, args, o)
+        }
+        syncBuiltinESMExports()
+        process.kill = (pid, sig) => {
+            signals.push([pid, sig])
+            return true
+        }
+        let result
+        try {
+            result = fn()
+        }
+        finally {
+            process.kill = origKill
+            cp.spawnSync = origSpawn
+            syncBuiltinESMExports()
+            Object.defineProperty(process, 'platform', dPlat)
+        }
+        return { calls, signals, result }
+    }
+
+    //行程表: 4242 為監聽者(其下 4300、4301, 4300 之下 4400); 999 與其父 1 不相干
+    let PS = '    1     0\n 4242     1\n 4300  4242\n 4301  4242\n 4400  4300\n  999     1\n'
+
+    it('[KP10] posix(預設下殺): 監聽者之全部子孫由深至淺發 SIGKILL, 最後才殺監聽者本身; 不相干之行程不殺; 不經 sh -c kill', function() {
+        //spec 句: killPortListeners 殺「監聽者及其行程樹」(JSDoc「含其行程樹」); 修前 POSIX 只 kill -9 監聽者, 子孫成為孤兒
+        let { calls, signals, result } = withStubs('linux', (prog) => {
+            if (prog === 'lsof') {
+                return out('4242\n')
+            }
+            if (prog === 'ps') {
+                return out(PS)
+            }
+            return out('', 1) //其他一律失敗(含 sh)
+        }, () => killPortListeners(11007, { platform: 'linux', exclude: [] }))
+        assert.strict.deepStrictEqual(result, { pids: ['4242'], killed: ['4242'] })
+        assert.strict.ok(signals.every(([, sig]) => sig === 'SIGKILL'), JSON.stringify(signals))
+        let order = signals.map(([pid]) => pid)
+        assert.strict.deepStrictEqual([...order].sort((a, b) => a - b), [4242, 4300, 4301, 4400], `只殺監聽者與其子孫: ${JSON.stringify(order)}`)
+        assert.strict.equal(order[order.length - 1], 4242, '監聽者最後殺')
+        assert.ok(order.indexOf(4400) < order.indexOf(4300), '孫先於子')
+        assert.strict.ok(!calls.some((c) => c.prog === 'sh'), '不再經 sh -c kill -9')
+        let ps = calls.find((c) => c.prog === 'ps')
+        assert.strict.ok(ps, '列舉子孫須呼叫 ps')
+        assert.strict.deepStrictEqual([ps.o.windowsHide, ps.o.shell, ps.o.stdio[0]], [true, false, 'ignore'], '不經 shell、隱藏視窗')
+    })
+
+    it('[KP11] posix(預設下殺): exclude 內之監聽者不殺(含其子孫皆不發 signal); 多個監聽者各自連同子孫', function() {
+        let spawn = (prog) => (prog === 'lsof' ? out('4242\n5000\n') : prog === 'ps' ? out(PS + ' 5000     1\n 5100  5000\n') : out('', 1))
+        let r1 = withStubs('linux', spawn, () => killPortListeners(11007, { platform: 'linux', exclude: [4242] }))
+        assert.strict.deepStrictEqual(r1.result, { pids: ['4242', '5000'], killed: ['5000'] })
+        assert.strict.deepStrictEqual(r1.signals.map(([pid]) => pid), [5100, 5000], '只殺 5000 之樹(深者先); 4242 之樹不動')
+        let r2 = withStubs('linux', spawn, () => killPortListeners(11007, { platform: 'linux', exclude: [] }))
+        assert.strict.deepStrictEqual(r2.result.killed, ['4242', '5000'])
+        assert.strict.deepStrictEqual(r2.signals.map(([pid]) => pid), [4400, 4301, 4300, 4242, 5100, 5000])
+    })
+
+    it('[KP12] posix(預設下殺): ps 失敗時仍對監聽者本身發 SIGKILL(盡力), 不拋錯', function() {
+        let { signals, result } = withStubs('linux', (prog) => (prog === 'lsof' ? out('4242\n') : out('', 1)), () => killPortListeners(11007, { platform: 'linux', exclude: [] }))
+        assert.strict.deepStrictEqual(result.pids, ['4242'])
+        assert.strict.deepStrictEqual(signals, [[4242, 'SIGKILL']])
+    })
+
+    it('[KP13] win32(預設下殺): 以絕對路徑之 taskkill.exe /pid <pid> /T /F 樹殺(不經 shell、隱藏視窗、帶逾時)', function() {
+        let NS = '  TCP    0.0.0.0:11108          0.0.0.0:0              LISTENING       4242\r\n'
+        let { calls, result, signals } = withStubs('win32', (prog) => {
+            if (/netstat/i.test(prog)) {
+                return out(NS)
+            }
+            if (/powershell/i.test(prog)) {
+                return out(psOut([[11108, '0.0.0.0', 0, 4242]]))
+            }
+            if (/taskkill/i.test(prog)) {
+                return out('')
+            }
+            return out('', 1)
+        }, () => killPortListeners(11108, { platform: 'win32', exclude: [], timeout: 7000 }))
+        assert.strict.deepStrictEqual(result, { pids: ['4242'], killed: ['4242'] })
+        let tk = calls.filter((c) => /taskkill/i.test(c.prog))
+        assert.strict.equal(tk.length, 1)
+        assert.ok(/[\\/]taskkill\.exe$/i.test(tk[0].prog), `絕對路徑之 taskkill.exe: ${tk[0].prog}`)
+        assert.strict.deepStrictEqual(tk[0].args, ['/pid', '4242', '/T', '/F'])
+        assert.strict.deepStrictEqual([tk[0].o.windowsHide, tk[0].o.shell, tk[0].o.stdio[0], tk[0].o.timeout], [true, false, 'ignore', 7000])
+        assert.strict.deepStrictEqual(signals, [], 'win32 不發 process.kill')
+    })
+
+    it('[KP14] 注入 exec 時(測試縫)下殺仍走 exec 單行程形, 不碰真實 spawnSync 與 process.kill(假 PID 不得到達真實殺行程)', function() {
+        let calls = []
+        let { calls: real, signals } = withStubs('linux', () => out('', 1), () => killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: [] }))
+        assert.strict.deepStrictEqual(calls.map((c) => c.src), ['lsof', 'kill'])
+        assert.strict.deepStrictEqual(real, [], '未呼叫真實 spawnSync')
+        assert.strict.deepStrictEqual(signals, [], '未發真實 signal')
+    })
+
 })
 
 
@@ -535,9 +661,10 @@ describe('killPortListeners [真實] 本機真實子指令與真實子程序', f
                 return this.skip()
             }
             assert.strict.deepStrictEqual(r, { pids: [String(child.pid)], killed: [String(child.pid)] })
-            //預設執行函數下殺之選項: 不經shell、隱藏視窗、stdin不開、帶逾時(在exit/signal處理器內卡住會使行程無法結束)
-            let killCall = seen.find((a) => a[0] === (process.platform === 'win32' ? 'taskkill' : 'sh'))
-            assert.strict.ok(killCall, '預設執行函數須以spawnSync下殺')
+            //預設下殺之選項(經 wsemi execProcessKillPidSync): 不經shell、隱藏視窗、stdin不開、帶逾時(在exit/signal處理器內卡住會使行程無法結束)
+            //  win32 為絕對路徑之 taskkill.exe(樹殺), POSIX 為 ps(列舉子孫, 其後以 process.kill 發 SIGKILL; 無 spawnSync 之下殺呼叫)
+            let killCall = seen.find((a) => (process.platform === 'win32' ? /[\\/]taskkill\.exe$/i.test(String(a[0])) : a[0] === 'ps'))
+            assert.strict.ok(killCall, '預設下殺須以spawnSync列舉子孫(POSIX)或呼叫taskkill.exe(win32)')
             let o = killCall[2]
             assert.strict.deepStrictEqual([o.windowsHide, !!o.shell, o.stdio[0], o.timeout], [true, false, 'ignore', 20000])
             await exited //子程序確實結束(事件同步, 不等固定時間)

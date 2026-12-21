@@ -144,7 +144,7 @@ describe('runShardedE2e 之預設輸出夾名(排程第 846 項; S-O5)', functio
         assert.ok(lo <= name && name <= hi, `${lo} <= ${name} <= ${hi}`)
     })
 
-    it('[S-O5] outDir 為非空字串時原樣以專案根解析(不加時間字串); 空字串與非字串視為未給', async function() {
+    it('[S-O5] outDir 為非空字串時原樣以專案根解析(不加時間字串); undefined、null 視為未給; 給了而非非空字串即拋錯(2026-12-21 起, 寫入目標不取預設)', async function() {
         let root = mkRoot('given')
         let run = async (outDir) => {
             let r = await runShardedE2e({ root, ports: [], availMemGb: 64, plan: true, log: () => {}, outDir })
@@ -152,9 +152,16 @@ describe('runShardedE2e 之預設輸出夾名(排程第 846 項; S-O5)', functio
         }
         assert.strict.equal(await run('my-out'), 'my-out')
         assert.strict.equal(await run(path.join(root, 'abs-out')), 'abs-out')
-        for (let bad of ['', undefined, null, 0, 123, false, {}]) {
-            let rel = await run(bad)
-            assert.ok(/^tmp\/e2e-shards-out\/\d{8}-\d{6}-\d{3}$/.test(rel), `${JSON.stringify(bad)} → ${rel}`)
+        for (let unset of [undefined, null]) {
+            let rel = await run(unset)
+            assert.ok(/^tmp\/e2e-shards-out\/\d{8}-\d{6}-\d{3}$/.test(rel), `${JSON.stringify(unset)} → ${rel}`)
+        }
+        //給了而無效: 寫入目標不悄悄改走預設位置(對應 DF-TE3), 訊息固定、不回顯輸入值
+        for (let bad of ['', 0, 123, false, {}]) {
+            await assert.rejects(() => run(bad), (err) => {
+                assert.strict.equal(err.message, 'runShardedE2e: invalid opt.outDir: must be a non-empty string', JSON.stringify(bad))
+                return true
+            })
         }
     })
 

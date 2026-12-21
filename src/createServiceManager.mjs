@@ -41,7 +41,7 @@ function withPort(o, port) {
  * 建立e2e服務生命週期管理器(沿用政策reuse)：port已有服務即沿用(不spawn也不負責關)，沒有才spawn並等就緒；只殺自己spawn的
  *
  * startServersOnce：依services順序逐一處理；每個服務各自一個一次性狀態(進行中之呼叫共用同一個promise)。
- * 失敗語意failureMode：'once'(預設，首次呼叫拋錯，之後之呼叫不再重試也不再拋錯；沿用w-web-sso現行語意)或'sticky'(之後之呼叫持續拋出同一錯誤，直到cleanup)。
+ * 失敗語意failureMode：'once'(預設，不重試：首次呼叫拋出原錯，其後與並發之呼叫亦拋錯——err.code為'E2E_START_FAILED'、err.service為服務名、err.cause為首次之原錯，訊息含首次錯誤之訊息，不吞錯、不補起其後之服務)或'sticky'(之後之呼叫持續拋出同一錯誤，直到cleanup)。兩者皆於cleanup後重置；only指定之他服務不受已失敗者影響。
  * restart：有自建行程者先同步殺整棵樹並等port釋放(有上限)；等不到釋放、或無自建行程而port被佔用者，killForeignOnRestart為true才以killPortListeners殺監聽者
  * (只可用於該port專屬本專案且已於專案映射表明文登錄之情形)，否則拋錯(自建殺後仍被佔者只記錄並繼續，由其後之就緒核對把關)；監聽者查詢失敗時先重試，仍查不到即拋錯，不續行；之後以args與env(與process.env淺合併，只作用於本次)spawn並等就緒。restart不改變一次性狀態。
  * 就緒核對：自建之服務(startServersOnce確定要spawn者與restart)於就緒探測通過後，確認該埠之監聽者全為spawn回傳之行程或其存活子孫；就緒探測只知道埠有回應，不知道是誰回應(偵測與綁定之間被占走、vue-cli之--port只是起點而靜默改埠，都會把占用者當成已就緒)。
@@ -314,7 +314,18 @@ function createServiceManager(opt = {}) {
                     await st.pm
                 }
                 else {
-                    await st.pm.catch(() => {})
+                    //once: 首次(建立者)拋原錯; 其後與並發之呼叫亦須失敗(不吞錯、不假裝就緒), 以明確之包裝錯誤告知先前之啟動已失敗, 原錯置於cause
+                    try {
+                        await st.pm
+                    }
+                    catch (err) {
+                        let msg = err && err.message ? String(err.message) : String(err)
+                        let e = new Error(`服務 ${svc.name} 先前之啟動已失敗, failureMode 為 'once' 不重試, 其後之呼叫亦拋錯(首次錯誤: ${msg})`)
+                        e.code = 'E2E_START_FAILED'
+                        e.service = svc.name
+                        e.cause = err
+                        throw e
+                    }
                 }
                 continue
             }

@@ -60,7 +60,8 @@ if (parsed && opt.roots && opt.urls.length > 0) {
 }
 let conc
 if (parsed && opt.concurrency !== undefined) {
-    conc = Number(opt.concurrency)
+    //十進位正整數(只接受 0-9 數字字元; Number() 會接受 0x10、0b11、1e1、' 4 '、2.0 等非十進位整數寫法)
+    conc = /^[0-9]+$/.test(String(opt.concurrency)) ? Number(opt.concurrency) : NaN
     if (!Number.isSafeInteger(conc) || conc < 1 || conc > 16) {
         bad('invalid --concurrency: must be an integer from 1 to 16')
         parsed = false

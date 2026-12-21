@@ -66,12 +66,18 @@ for (let i = 0; i < argv.length; i++) {
         o.together = sep(need(++i), ';').map(list).filter((v) => v.length > 0)
     }
     else if (a === '--durations') {
+        //須為 JSON 物件: 合法 JSON 而非物件(5、"x"、[1]、null、true)過去通過 JSON.parse 後於 planE2eShards 靜默取 {}
+        let durations = null
         try {
-            o.durations = JSON.parse(need(++i))
+            durations = JSON.parse(need(++i))
         }
         catch (err) {
+            durations = null
+        }
+        if (durations === null || typeof durations !== 'object' || Array.isArray(durations)) {
             fail('invalid --durations: must be a JSON object')
         }
+        o.durations = durations
     }
     else if (a === '--exclude') {
         o.exclude = list(need(++i))

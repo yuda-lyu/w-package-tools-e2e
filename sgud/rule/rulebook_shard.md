@@ -54,7 +54,7 @@
 | S-O2 | 印 mocha 同格式之 `N passing`、`M failing`、`P pending`(一律印三行)與失敗標題; 回傳含各組結果與實際耗時 | 同上 | `[S-I1]`、`[S-I7]` |
 | S-O3 | 印可貼回之 `durations`(分); `updateDurations` 才寫回, 只改 `durations` 內實測到之鍵 | 同上 | `[S-I1]`、`[S-I2]` |
 | S-O4 | 測試層以 root after 呼叫 `process.exit` 時 run end 不發生: 報告器每個事件皆寫檔, 工具以 `total` 判定是否跑完 | `shardE2eReporter`、`runShardedE2e` | `[S-I8]` |
-| S-O5 | 未給 `outDir`(非字串或空字串視為未給)時為 `<root>/tmp/e2e-shards-out/<時間>`; `<時間>` 為**執行主機之本機時間** `YYYYMMDD-HHmmss-SSS`(供人對照主機時鐘找輸出夾; 本機時間為刻意, 非固定時區), 由 wsemi `nowms2strp` 產生後插入分隔, 本套件不自寫曆法格式化(主控 2026-12-03 第 846 項; 年份 0000～0999 補足四位, 實際「現在」不會發生) | `stamp`、`runShardedE2e` | `[S-O5]` |
+| S-O5 | 未給 `outDir`(`undefined`、`null`;2026-12-21 起給了而非非空字串者拋錯、不再視為未給,見 `rulebook_input.md` R-DF-5)時為 `<root>/tmp/e2e-shards-out/<時間>`; `<時間>` 為**執行主機之本機時間** `YYYYMMDD-HHmmss-SSS`(供人對照主機時鐘找輸出夾; 本機時間為刻意, 非固定時區), 由 wsemi `nowms2strp` 產生後插入分隔, 本套件不自寫曆法格式化(主控 2026-12-03 第 846 項; 年份 0000～0999 補足四位, 實際「現在」不會發生) | `stamp`、`runShardedE2e` | `[S-O5]` |
 | S-CLI | `--plan` 不取鎖、不建立任何東西; 參數錯誤離開碼 2; 開跑前之問題離開碼 1 | `tools/shardE2e.mjs` | `[S-I3]` |
 | S-V1 | **不變式: 未經正面確認身分之行程一律不殺**(取樣、收尾、鎖檔殘留、占埠監聽者皆同). 可下殺: `identity`(PID 與起始時間完全相同, 容差 0)、`chain:<父>`(S-V2); 根為 `own-child-handle` | `reapShardProcesses` | `[S-V1]`、`[S-V1b]`、`[S-V2]`、`[S-V4]`、`[S-V5]`、`[S-W1]` |
 | S-V2 | 只沿存活父子鏈走: 父身分已確認且存活, 子之起始不早於父. 已結束之父不走其下(ParentProcessId 不清除且 PID 會回收); 起始早於存活之父者為假關係 | `walkLiveTree`、`findProcessDescendants` | `[S-P1]`～`[S-P4]`、`[S-V5]` |
