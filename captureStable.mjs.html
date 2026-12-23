@@ -49,7 +49,12 @@
 import maskRegions from './maskRegions.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import waitStyleSheets from './waitStyleSheets.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+
+
+let isObj = (v) => v !== null &amp;&amp; typeof v === 'object' &amp;&amp; !Array.isArray(v)
 
 
 //去掉 SVG 之 SMIL 動畫元素(自閉合與成對兩種寫法), 留下初始靜態影格
@@ -74,29 +79,29 @@ function stripSmil(svg) {
  * &lt;img>動畫區之處理(imgSmilFill，2026-09-28)：'static'(預設)先以區外左側像素色填底，再貼上以sharp算繪之「去掉動畫元素之SVG」靜態影格——
  * 手冊用圖看得到真實圖示(技能 §8.2「該讓讀者看到的畫面不填黑」，原填黑使連線中畫面之轉圈成黑方塊)，且輸入固定故輸出決定；
  * 區域超出截圖邊界者退回填黑。'black'為2026-09-28前之行為(僅供等價對照)。
- * 等樣式表載入(waitStyles，2026-11-24起，排程第 529 項)：截圖前等 &lt;link rel=stylesheet> 全部載入(見waitStyleSheets)；
+ * 等樣式表載入(waitStyles，2026-11-24起，使用端之回饋)：截圖前等 &lt;link rel=stylesheet> 全部載入(見waitStyleSheets)；
  * 逾時仍載入中或同源者載入失敗時，strict拋錯(產製端拒絕寫入 CSS 未載入之素頁)，否則印[style-not-ready]告警並續行(交由比對揭露)。
  * 正常已載入之頁面不等待、畫面不變。waitStyles:false 為改版前之行為。
  *
  * @param {Page} page 輸入Playwright之Page
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.maxRetries=8] 輸入最多重拍次數，預設8
- * @param {Number} [opt.intervalMs=200] 輸入重拍間隔毫秒數，預設200
- * @param {Number} [opt.initialWaitMs=1500] 輸入初始等待毫秒數，預設1500
- * @param {Boolean} [opt.strict] 輸入是否未穩定即拋錯布林值，未給(或null)時由strictDefault決定
- * @param {Function} [opt.strictDefault] 輸入strict未給時之判斷函數()=>Boolean，預設()=>process.env.E2E_STRICT_CAPTURE==='1'
- * @param {Array} [opt.settle=[]] 輸入settle掛鉤陣列，每個為async(page)
- * @param {Array} [opt.beforeShots=[]] 輸入連拍前掛鉤陣列，每個為async(page)
- * @param {Boolean} [opt.freezeSvg=true] 輸入是否凍結inline SVG之SMIL動畫布林值，預設true
- * @param {Boolean} [opt.waitStyles=true] 輸入是否等&lt;link rel=stylesheet>載入完成布林值，預設true
- * @param {Number} [opt.styleTimeoutMs=30000] 輸入等樣式表載入之上限毫秒數，預設30000
- * @param {Function} [opt.waitStylesFn=waitStyleSheets] 輸入等樣式表函數(page,{timeout})=>Promise&lt;{pending,failed}>，預設waitStyleSheets(供測試注入)
- * @param {Boolean} [opt.waitFonts=true] 輸入是否等document.fonts.ready布林值，預設true
- * @param {Boolean} [opt.maskImgSmil=true] 輸入是否處理&lt;img>內之SVG動畫區布林值，預設true
- * @param {String} [opt.imgSmilFill='static'] 輸入&lt;img>動畫區之處理方式字串，'static'(貼靜態影格)或'black'(填黑)，預設'static'
- * @param {String} [opt.smilRectBasis='auto'] 輸入&lt;img>動畫區之座標基準字串，'auto'(全頁截圖用'page'、視窗截圖用'viewport')、'page'(視窗座標加捲動量)或'viewport'，預設'auto'；有shotOpts.clip時一律再減去clip原點
- * @param {Object} [opt.shotOpts={fullPage:true,animations:'disabled'}] 輸入page.screenshot之參數物件，與預設值淺合併(例如{fullPage:false}或{clip})
- * @param {Function} [opt.maskFn=maskRegions] 輸入遮罩函數，預設maskRegions
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性；各鍵非預期之值視為未給取預設，不拋錯，預設{}
+ * @param {Number} [opt.maxRetries=8] 輸入最多重拍次數(不小於0之整數或十進位數字字串)，預設8
+ * @param {Number} [opt.intervalMs=200] 輸入重拍間隔毫秒數(0至2147483647)，預設200
+ * @param {Number} [opt.initialWaitMs=1500] 輸入初始等待毫秒數(0至2147483647)，預設1500
+ * @param {Boolean} [opt.strict] 輸入是否未穩定即拋錯布林值，非布林(含未給、null)時由strictDefault決定
+ * @param {Function} [opt.strictDefault] 輸入strict未給時之判斷函數()=>Boolean，非函數視為未給，預設()=>process.env.E2E_STRICT_CAPTURE==='1'
+ * @param {Array} [opt.settle=[]] 輸入settle掛鉤陣列，每個為async(page)，非陣列視為未給，預設[]
+ * @param {Array} [opt.beforeShots=[]] 輸入連拍前掛鉤陣列，每個為async(page)，非陣列視為未給，預設[]
+ * @param {Boolean} [opt.freezeSvg=true] 輸入是否凍結inline SVG之SMIL動畫布林值，非布林視為未給，預設true
+ * @param {Boolean} [opt.waitStyles=true] 輸入是否等&lt;link rel=stylesheet>載入完成布林值，非布林視為未給，預設true
+ * @param {Number} [opt.styleTimeoutMs=30000] 輸入等樣式表載入之上限毫秒數(0至2147483647)，預設30000
+ * @param {Function} [opt.waitStylesFn=waitStyleSheets] 輸入等樣式表函數(page,{timeout})=>Promise&lt;{pending,failed}>，預設waitStyleSheets(供測試注入)，非函數視為未給
+ * @param {Boolean} [opt.waitFonts=true] 輸入是否等document.fonts.ready布林值，非布林視為未給，預設true
+ * @param {Boolean} [opt.maskImgSmil=true] 輸入是否處理&lt;img>內之SVG動畫區布林值，非布林視為未給，預設true
+ * @param {String} [opt.imgSmilFill='static'] 輸入&lt;img>動畫區之處理方式字串，'static'(貼靜態影格)或'black'(填黑)，其餘視為未給，預設'static'
+ * @param {String} [opt.smilRectBasis='auto'] 輸入&lt;img>動畫區之座標基準字串，'auto'(全頁截圖用'page'、視窗截圖用'viewport')、'page'(視窗座標加捲動量)或'viewport'，其餘視為未給，預設'auto'；有shotOpts.clip時一律再減去clip原點
+ * @param {Object} [opt.shotOpts={fullPage:true,animations:'disabled'}] 輸入page.screenshot之參數物件，與預設值淺合併(例如{fullPage:false}或{clip})，非物件或為陣列視為未給
+ * @param {Function} [opt.maskFn=maskRegions] 輸入遮罩函數，非函數視為未給，預設maskRegions
  * @returns {Promise} 回傳Promise，resolve回傳PNG之Buffer
  * @example
  *
@@ -108,25 +113,25 @@ function stripSmil(svg) {
  *
  */
 async function captureStable(page, opt = {}) {
-    let {
-        maxRetries = 8,
-        intervalMs = 200,
-        initialWaitMs = 1500,
-        strict = null,
-        strictDefault = () => process.env.E2E_STRICT_CAPTURE === '1',
-        settle = [],
-        beforeShots = [],
-        freezeSvg = true,
-        waitStyles = true,
-        styleTimeoutMs = 30000,
-        waitStylesFn = waitStyleSheets,
-        waitFonts = true,
-        maskImgSmil = true,
-        imgSmilFill = 'static',
-        smilRectBasis = 'auto',
-        shotOpts = {},
-        maskFn = maskRegions,
-    } = opt
+    //非預期之輸入視為未給取預設(依輸入參數檢測規格 K3; 本函數無寫入或刪除目標之路徑鍵, 無嚴格鍵)
+    let rd = getOptReader('w-package-tools-e2e captureStable', opt)
+    let maxRetries = rd.int('maxRetries', 8, { use: 'safe', min: 0 }, 'a non-negative integer')
+    let intervalMs = rd.num('intervalMs', 200, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let initialWaitMs = rd.num('initialWaitMs', 1500, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let strict = rd.read('strict') //布林才採用, 其餘(含未給、null)由strictDefault決定
+    let strictDefault = rd('strictDefault', () => process.env.E2E_STRICT_CAPTURE === '1', isfun, 'a function', 'reading E2E_STRICT_CAPTURE')
+    let settle = rd('settle', [], Array.isArray, 'an array', '[]')
+    let beforeShots = rd('beforeShots', [], Array.isArray, 'an array', '[]')
+    let freezeSvg = rd('freezeSvg', true, isbol, 'a boolean', 'true')
+    let waitStyles = rd('waitStyles', true, isbol, 'a boolean', 'true')
+    let styleTimeoutMs = rd.num('styleTimeoutMs', 30000, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let waitStylesFn = rd('waitStylesFn', waitStyleSheets, isfun, 'a function', 'waitStyleSheets')
+    let waitFonts = rd('waitFonts', true, isbol, 'a boolean', 'true')
+    let maskImgSmil = rd('maskImgSmil', true, isbol, 'a boolean', 'true')
+    let imgSmilFill = rd.enum('imgSmilFill', 'static', ['static', 'black'])
+    let smilRectBasis = rd.enum('smilRectBasis', 'auto', ['auto', 'page', 'viewport'])
+    let shotOpts = rd('shotOpts', {}, isObj, 'an object', '{}')
+    let maskFn = rd('maskFn', maskRegions, isfun, 'a function', 'maskRegions')
     let isStrict = typeof strict === 'boolean' ? strict : !!strictDefault()
     let so = { fullPage: true, animations: 'disabled', ...shotOpts }
     //遮罩座標系＝截圖之座標系: 全頁→頁面座標, 視窗→視窗座標; clip 之原點與截圖同座標系, 一併扣除
@@ -157,11 +162,9 @@ async function captureStable(page, opt = {}) {
         })
     }
 
-    //等樣式表載入: 未載入之素頁本身穩定, 連拍相同即被回傳(排程第 529 項); 字型宣告於樣式表內, 故先於 fonts.ready
-    if (waitStyles !== false) {
-        //非預期之輸入視為未給(依輸入參數檢測規格 K3)
-        let fnStyles = isfun(waitStylesFn) ? waitStylesFn : waitStyleSheets
-        let st = await fnStyles(page, { timeout: styleTimeoutMs })
+    //等樣式表載入: 未載入之素頁本身穩定, 連拍相同即被回傳(使用端之回饋); 字型宣告於樣式表內, 故先於 fonts.ready
+    if (waitStyles) {
+        let st = await waitStylesFn(page, { timeout: styleTimeoutMs })
         let pending = (st &amp;&amp; Array.isArray(st.pending)) ? st.pending : []
         let failed = (st &amp;&amp; Array.isArray(st.failed)) ? st.failed : []
         if (pending.length > 0 || failed.length > 0) {
@@ -288,7 +291,7 @@ export default captureStable
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 21 2026 18:52:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 19:48:08 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
