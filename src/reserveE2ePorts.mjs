@@ -16,6 +16,7 @@ import resolveE2ePort, { resolvedBasePorts } from './resolveE2ePort.mjs'
 import pidExists from './pidExists.mjs'
 import sleepSync from './sleepSync.mjs'
 import isChildAlive from './isChildAlive.mjs'
+import { removeOwnLockFile } from './lockFileKit.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 import reapShardProcesses, { describePortOwners, keyOf, listProcessTable, sampleShardKnown, toProcessTable } from './reapShardProcesses.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
@@ -141,8 +142,9 @@ function reclaim(fp, write, c) {
     if (stGuard && Date.now() - stGuard.mtimeMs > UNREADABLE_GRACE_MS) {
         fs.rmSync(fpGuard, { force: true })
     }
+    let textGuard = String(process.pid)
     try {
-        fs.writeFileSync(fpGuard, String(process.pid), { flag: 'wx' })
+        fs.writeFileSync(fpGuard, textGuard, { flag: 'wx' })
     }
     catch (err) {
         if (isBusyFsError(err)) {
@@ -166,7 +168,7 @@ function reclaim(fp, write, c) {
         throw err
     }
     finally {
-        fs.rmSync(fpGuard, { force: true })
+        removeOwnLockFile(fpGuard, textGuard) //守衛逾時者會被他行程換掉, 不刪他人之守衛
     }
 }
 

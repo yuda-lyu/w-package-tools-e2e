@@ -446,6 +446,34 @@ describe('reserveE2ePorts', function() {
             assert.strict.deepEqual(regFiles(fx2), ['p8080.json'])
         })
 
+        it('[PR17b] 回收守衛之釋放: 判定期間守衛已換為他行程者(逾時被清除後重建)不刪他人之守衛, 仍取得預約; 未被換掉者照舊刪除', function() {
+            for (let isSwap of [true, false]) {
+                let fpGuard = ''
+                let seen = 0
+                let fx = mk([], {
+                    //持有者是否存在之判定於守衛前、守衛內各一次, 於守衛內那次換掉守衛
+                    exists: () => {
+                        if (fs.existsSync(fpGuard)) {
+                            seen++
+                            if (isSwap) {
+                                fs.writeFileSync(fpGuard, '999002')
+                            }
+                        }
+                        return false
+                    },
+                })
+                fpGuard = `${fileOf(fx, 8080)}.takeover`
+                writeHolder(fx, 8080, {})
+                let h = reserve(fx, [8080])
+                assert.strict.deepEqual([h.offset, seen], [0, 1])
+                assert.strict.deepEqual(regFiles(fx), isSwap ? ['p8080.json', 'p8080.json.takeover'] : ['p8080.json'])
+                assert.strict.equal(readFile(fx, 8080).token, h.token, '預約為自己所有')
+                if (isSwap) {
+                    assert.strict.equal(fs.readFileSync(fpGuard, 'utf8'), '999002')
+                }
+            }
+        })
+
         it('[PR18] 釋放: 只刪自己之預約、還原環境變數、可重複呼叫; 釋放後他人可取得', function() {
             let fx = mk([8080])
             fx.env.KEEP = '1'

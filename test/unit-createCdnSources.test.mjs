@@ -1,4 +1,5 @@
 import fs from 'fs'
+import vm from 'vm'
 import path from 'path'
 import assert from 'assert'
 import { fileURLToPath } from 'url'
@@ -75,6 +76,40 @@ describe('unit-createCdnSources', function() {
             assert.doesNotThrow(() => mk({}))
             //有效(含相對路徑、網址帶片段)
             assert.doesNotThrow(() => mk({ [urlOf(0) + '#frag']: path.relative(process.cwd(), srcOf(0)) }))
+        })
+
+        //一般物件之判定同 wsemi isPlainObj(只看原型, 不分 realm; 同整份 opt 與 manifest 之判定)
+        it('[CS01b] 他 realm(vm)之一般物件亦收, 其項目照樣檢核並採用; 他 realm 之 Map、類別實例、陣列與判型即拋錯之 Proxy 仍以固定訊息拒', async function() {
+            let ctx = vm.createContext({})
+            let run = (code) => vm.runInContext(code, ctx)
+            let src = run('({})')
+            assert.ok(Object.getPrototypeOf(src) !== Object.prototype && Object.getPrototypeOf(src) !== null, '前提: 原型為他 realm 之 Object.prototype')
+            for (let i = 0; i < 6; i++) {
+                src[urlOf(i)] = srcOf(i)
+            }
+            let f = noFetch()
+            let cdn = createCdnLocal({ manifest: fx.manifest, cacheDir: dirOf('realm'), sources: src, fetch: f })
+            await cdn.ensure()
+            assert.deepStrictEqual([cdn.stats().sourced, cdn.stats().downloaded, f.calls], [6, 0, []], '六個項目皆採用, 不連網')
+            let mk = (sources) => createCdnLocal({ manifest: fx.manifest, cacheDir: dirOf('realm'), sources })
+            let bad = run('({ "https://other.invalid/x.js": "a" })')
+            assert.throws(() => mk(bad), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.sources[0]: must be a url listed in the manifest')
+            let revoked = Proxy.revocable({}, {})
+            revoked.revoke()
+            let kpBad = {
+                '他 realm 之 Map': run('new Map()'),
+                '他 realm 之類別實例': run('new (class Src {})()'),
+                '他 realm 之陣列': run('[]'),
+                '已撤銷之 Proxy': revoked.proxy,
+                '取原型即拋錯之 Proxy': new Proxy({}, {
+                    getPrototypeOf() {
+                        throw new Error('trap')
+                    },
+                }),
+            }
+            for (let [name, v] of Object.entries(kpBad)) {
+                assert.throws(() => mk(v), (err) => err.code === 'E_CDN_ARG' && err.message === 'createCdnLocal: invalid opt.sources: must be a plain object of url to local file path', name)
+            }
         })
 
     })

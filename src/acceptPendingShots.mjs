@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { PNG } from 'pngjs'
 import reviewPendingShots from './reviewPendingShots.mjs'
+import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
@@ -16,7 +17,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 相對路徑以明給之root解析，未給root則以案例清單所記比對時之工作目錄(cwd)解析，皆無才用process.cwd()(自他目錄執行時不寫錯地方)；
  * ③案例清單之outcome為'failed'(案例另因語意斷言、比對錯誤等失敗)者、或證據被不同案例清單引用(conflict)者拒收(截圖可能是壞畫面；修好後重跑該案)；
  * ④證據過期即拒收：有baseline副本者正式標準圖須仍與副本逐位元相同(其後已被改寫即拒收)，缺標準圖之證據(MISSING)者正式標準圖須仍不存在；
- * ⑤capture須為可解碼之PNG；⑥多個標籤指向同一正式標準圖者拒收(後者會覆蓋前者；以檔案身分或真實路徑判定，junction、符號連結、硬連結、大小寫別名皆視為同一)。
+ * ⑤capture須為可解碼之PNG；⑥多個標籤指向同一正式標準圖者拒收(後者會覆蓋前者；以檔案身分判定，標準圖尚不存在者以實際位置判定，junction、符號連結(含目標尚不存在之懸空連結)、硬連結、大小寫別名皆視為同一)。
  * dryRun為true時只驗證並回傳預定之複製清單，不寫檔
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(只讀其自有屬性)；非一般物件(陣列、函數、類別實例、已撤銷之Proxy等)因含嚴格鍵root而拋錯`acceptPendingShots: invalid opt: must be a readable object`(以reject交回)，先於任何複製
@@ -110,24 +111,15 @@ async function acceptPendingShots(opt = {}) {
         }
         plan.push({ label, cls: r.cls, from: r.capturePath, to })
     }
-    //多個標籤指向同一標準圖: 後者會覆蓋前者, 拒收; 以檔案身分(已存在者之 dev:ino, 含硬連結)或最近既有祖先之真實路徑(解開 junction／符號連結)判定, Windows 不分大小寫
+    //多個標籤指向同一標準圖: 後者會覆蓋前者, 拒收; 以檔案身分(已存在者之 dev:ino, 含硬連結)或實際位置(尚不存在者以 fsRealPath 解開 junction／符號連結, 含目標尚不存在之懸空連結)判定, Windows 不分大小寫
+    //  實際位置取不到者(null: 連結成環、磁碟不存在、無權限等)以路徑字串比對
     let targetId = (p) => {
         let abs = path.resolve(p)
         if (fs.existsSync(abs)) {
             let st = fs.statSync(abs, { bigint: true })
             return `ino:${st.dev}:${st.ino}`
         }
-        let rest = []
-        let cur = abs
-        while (!fs.existsSync(cur)) {
-            let up = path.dirname(cur)
-            if (up === cur) {
-                break
-            }
-            rest.unshift(path.basename(cur))
-            cur = up
-        }
-        let id = path.join(fs.existsSync(cur) ? fs.realpathSync.native(cur) : cur, ...rest)
+        let id = fsRealPath(abs) ?? abs
         return process.platform === 'win32' ? id.toLowerCase() : id
     }
     let seen = new Map()

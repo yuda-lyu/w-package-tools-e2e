@@ -4,6 +4,14 @@
 
 ## 版本與最近驗證
 
+### 2026-12-24(缺陷修正三項;晚於 1.0.99)
+
+- `acceptPendingShots`:標準圖尚不存在者改以 wsemi `fsRealPath` 之實際位置判重,經懸空連結指到同一處之標籤拒收;帳本 `rulebook_baselineRun.md` 規則 25.
+- `createCdnLocal`:`opt.sources` 之一般物件判定改 wsemi `isPlainObj`,他 realm 之一般物件亦收;帳本 R-CL-13、R-OR-17.
+- `runShardedE2e`、`reserveE2ePorts`:鎖檔、接手守衛、回收守衛只更新與刪除內容仍為自己所寫者(內部模組 `src/lockFileKit.mjs`),讀不到、刪不掉、暫時寫不成皆不使流程失敗;`createDistGuard` 之 `start` 被拒後,同一物件之 `restore`、`useBuild` 不動持有者之備份與 `dist`;帳本 S-K2、R-09、R-DG-5;已知限制(核對與刪除間之極短空隙、守衛逾時)見 `rulebook_shard.md` §4.
+- 測試:`unit-reviewPending` `[R14b]`、`[R15]`～`[R15c]`、`unit-createCdnSources` `[CS01b]`、`unit-lockFileKit` `[LF01]`～`[LF05]`、`api-shardKillIdentity` `[S-W13]`～`[S-W16]`、`unit-distTools` `[DG-11]`、`[DG-11b]`、`unit-reserveE2ePorts` `[PR17b]`;只跑受影響之測試檔,全套與 `e2e-*` 未跑.
+- 公開函數之名稱、選項、回傳格式不變.
+
 ### te0653(2026-12-22,使用端之回饋 第三輪乙段;晚於 1.0.97)
 
 - `createCdnLocal` 新增 `install(opt)`／`suspendInstall(fn)` 與 `stats().routed`(`calls`、`attached`、`repeated`、`failed`)、`stats().installed`;`wpw` 以參數注入,`createCdnLocal.mjs` 不 import w-playwright;帳本 R-CL-17(I1～I10),README §2.13;`useMocha({ install: () => cdn.install({ wpw }) })` 無新選項;既有公開方法不變,`stats()` 只增兩鍵(`[CL05]` 整物件比對已補).

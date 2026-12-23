@@ -80,6 +80,7 @@ function isRealDir(fp) {
  * 兩者不得相同或互為祖孫；刪除 snapDir 前確認其內只有本工具所建之項目(files、manifest.json)，誤指到既有目錄者拋錯不刪。
  * 「之內」「祖孫」以路徑分段判定(wsemi isPathInside；名稱以'..'起首者如'..dist'仍在之內；Windows不分大小寫；只判路徑字串，不解析符號連結、junction)。
  * 同一 snapDir 同時只能由一個行程使用：manifest 記錄持有者 PID，start 見持有者仍存活即拋錯(不自癒、不動 dist；PID 重用之誤判只會使其拒絕)。
+ * start 因此被拒者，同一物件之 restore 不動作(回傳 restored:false)、useBuild 拋錯：備份與 dist 屬持有者，cleanup 內照常呼叫 restore 亦不影響持有者。確定持有者非本工具(PID 重用)而要強制還原者，另建物件後直接呼叫 restore。
  * 路徑類 opt(projRoot、distDir、snapDir)與 useBuild 之 buildDir、mode 給了而無效即拋錯(fail-closed)：皆為遞迴刪除之對象或是否清空之決定，
  * 比照輸入參數檢測規格之「安全相關 opt 為 K3 之例外」，不改用預設；log、onStep 非函數者視為未給。
  * manifest 無法解析時拋錯並保留備份(不當成無備份)。只還原檔案之位元組與修改時間(兩者皆回驗)；目錄之修改時間不還原(git 不追蹤)。
@@ -251,13 +252,17 @@ function createDistGuard(opt = {}) {
         return m
     }
 
+    let isRefused = false //start 是否因他行程持有而被拒: 備份與 dist 屬該行程, restore、useBuild 不得動
+
     let start = () => {
         let staleRestored = false
+        isRefused = false
         if (fs.existsSync(fpM)) {
             //持有者仍存活即他行程正在用(同一 snapDir 同時只能一個行程): 不自癒、不動 dist; PID 重用之誤判只會使本函數拒絕(安全側)
             let m0 = readManifest()
             if (Number.isInteger(m0.pid) && m0.pid !== process.pid && pidExists(m0.pid)) {
-                throw new Error(`createDistGuard: 備份由仍在執行之行程 ${m0.pid} 持有(同一 snapDir 同時只能一個行程使用); 確定該行程非本工具(PID 重用)時, 以 restore() 還原後再 start`)
+                isRefused = true
+                throw new Error(`createDistGuard: 備份由仍在執行之行程 ${m0.pid} 持有(同一 snapDir 同時只能一個行程使用); 確定該行程非本工具(PID 重用)時, 另建 createDistGuard 並直接呼叫 restore() 還原後再 start`)
             }
             restoreCore()
             staleRestored = true
@@ -297,6 +302,10 @@ function createDistGuard(opt = {}) {
     }
 
     let restore = () => {
+        if (isRefused) {
+            say(`[dist-guard] start() 因他行程持有備份而被拒, 不還原(${fdSnap})`)
+            return { restored: false, nFiles: 0 }
+        }
         if (!fs.existsSync(fpM)) {
             return { restored: false, nFiles: 0 }
         }
@@ -318,7 +327,7 @@ function createDistGuard(opt = {}) {
         catch (err) {
             throw new Error(`createDistGuard: ${err.message}`)
         }
-        if (!fs.existsSync(fpM)) {
+        if (isRefused || !fs.existsSync(fpM)) {
             throw new Error('createDistGuard: useBuild 前須先 start()(備份 dist)')
         }
         if (typeof buildDir !== 'string' || buildDir === '') {

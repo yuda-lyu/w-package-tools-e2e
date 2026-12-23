@@ -43,7 +43,7 @@
 22. 祖先有啟用之收集範圍(含被遮蔽者)即 `insideEnabledCollect()`;產製端據以拒絕,任意層數(G3).
 23. 測試框架之略過訊號(建構函數名 `Pending`)於已收集不符時失敗優先(G4).
 24. 案例清單逐目錄各自寫入,失敗彙報不中斷其餘;無清單之證據預設拒收,舊證據須明示 `legacy:true`(G7).
-25. 清單紀錄以完整證據路徑(依 cwd 解析)對應證據目錄(G8);採用目的地以檔案身分或真實路徑判重(G9).
+25. 清單紀錄以完整證據路徑(依 cwd 解析)對應證據目錄(G8);採用目的地判重(G9):標準圖已存在者以檔案身分(dev:ino),尚不存在者以 wsemi `fsRealPath` 之實際位置(資料夾尚不存在、經目標尚不存在之懸空連結者亦解到同一處),Windows 不分大小寫;實際位置取不到者(連結成環、磁碟不存在、無權限)以路徑字串比對.
 26. 預設路徑之 `runBaselineCase` 直接回傳案例本體之 Promise(完成時序同 1.0.10;G11),組態錯誤以 rejected Promise 交回.
 27. 比對之色差度量為 pixelmatch 8(OKLab 之 toe 校正明度與色度、HyAB 距離大於 `threshold` 即判為差異;2026-11-09 使用者裁示:有新版且沒問題就升,破壞性更新由下游連動更新),`package.json` 為 `^8.0.0`;所有比對與判定處——`assertBaselineMatch`、`runBaselineCase`、`createBaselineGate` 之 changed、`writeBaselineIfChanged`、`compareImageDirs`、`reviewPendingShots`——共用同一版本與同一組選項 `src/pixelmatchOpt.mjs`(`threshold:0.1`、`includeAA:false`、`checkerboard:true`),一律 `{ ...pixelmatchOpt, threshold }`、不內嵌選項;`opt.threshold` 仍可由呼叫端覆寫(預設即本物件之值).任一值之變動屬度量變更,影響全部標準圖之比對,不以放寬容差(`maxDiffPixels`／`threshold`)或整批重產吸收;守門 `unit-compareMetric` `[M01]`～`[M10]`(回到 7.x 之判定、改預設、拿掉 `checkerboard`、改 `includeAA`、有呼叫處不經 `pixelmatchOpt` 皆失敗).
 28. 度量改變所致之下游標準圖比對失敗,處置為:以 7.2.0 與 8.0.0 對同一對(標準圖、當次截圖)雙算;7.2.0 計數 ≤ 容差而 8 計數 > 容差、且差異圖顯示落在 8 較敏感處(近黑區明度、飽和色色偏、半透明邊緣)並目視確認畫面內容未改變者,才屬「只因度量而失敗」,只重產這些張;兩版皆失敗者依一般流程查成因;不整批重產(README §5〈pixelmatch 8 之比對度量〉).
@@ -65,7 +65,7 @@
 | `test/unit-baselineCollect.test.mjs` | `[C01]`～`[C35]`(C29 三層巢狀、C30 skip 失敗優先、C31 重用與重疊、C32 他脈絡明示、C33 等待期間之紀錄、C34 逐目錄清單與同毫秒清單、C35 非收集之 pendingDir;檔尾守門:專案根 `./testPending` 不得多檔) | 範圍外不收集(C01)、未啟用不收集(C02)、收集與彙整格式與證據與清單(C03)、其他錯誤(C04)、全通過(C05)、opt.collect 四態與範圍外物件(C06)、並行範圍(C07)、互斥閘門(C08、C14)、runBaselineCase 收集(C10)、預設不變(C16)、語意失敗(C11)、整案／部分缺陷(C12、C13)、比對錯誤續比與清單 failed(C15)、遺留非同步工作(C17)、巢狀(C18)、缺陷＋afterCase 失敗(C19)、副作用失敗(C20)、收集模式之餘裕告警(C21)、自訂 match 補 pass(C22)、多目錄清單(C24)、壞 PNG 候選(C25)、pendingDir 傳預設比對(C26)、pathOf 拋錯續比(C27)、排他建立(C28) |
 | `test/unit-keepSame.test.mjs` | `[K01]`～`[K18]` | 預設直接寫(K01、K11)、相同保留 mtime 不變(K02、K10)、KEEP_MAXDIFF 0／N(K03)、格式與優先序(K04、K14)、missing／size／transient(K05)、覆蓋與 outDir(K06)、gate 併用(K12)、compareBuf 兩端共用(K13)、容差同步(K15)、changed 由 keepSame 取代(K16)、自訂 match 須明給容差(K17)、未啟用時同步寫檔之時序(K18) |
 | `test/unit-portOffset.test.mjs` | `[P01]`～`[P06]` | resolveE2ePort 解析(P01)、預設不變(P02)、各組埠處(P03)、url 三態與協定預設埠(P04)、真子行程實跑 18930＋100(P05)、可列舉形狀同前版(P06) |
-| `test/unit-reviewPending.test.mjs` | `[R01]`～`[R14]`(R10b pathOf 相對＋root、R13 跨目錄同名、R14 junction／大小寫／既有目標別名) | 分類與帶出(R01)、裁圖(R02)、採用拒收(R03、R04)、採用只寫明列(R05)、CLI(R06)、since(R07)、同一目的地(R08)、壞 PNG(R09)、他目錄執行與 --root(R10)、裁圖不覆蓋(R11)、清單衝突(R12) |
+| `test/unit-reviewPending.test.mjs` | `[R01]`～`[R15c]`(R10b pathOf 相對＋root、R13 跨目錄同名、R14 junction／大小寫／既有目標別名、R14b 既有標準圖互為硬連結、R15 標準圖資料夾尚不存在或經懸空連結之別名〔兩種先後、dryRun 與實寫〕、R15b 經懸空連結而不同檔不誤判、R15c 實際位置取不到) | 分類與帶出(R01)、裁圖(R02)、採用拒收(R03、R04)、採用只寫明列(R05)、CLI(R06)、since(R07)、同一目的地(R08)、壞 PNG(R09)、他目錄執行與 --root(R10)、裁圖不覆蓋(R11)、清單衝突(R12) |
 | `test/unit-WPackageToolsE2e.test.mjs` | — | 入口登錄五個新模組 |
 
 - 單檔自編:`npx mocha --no-parallel test/unit-baselineCollect.test.mjs test/unit-keepSame.test.mjs test/unit-portOffset.test.mjs test/unit-reviewPending.test.mjs --timeout 180000`.
@@ -80,6 +80,7 @@
 
 ## 8.6 已知限制
 
+- 標準圖路徑經懸空連結而其目標資料夾尚不存在者,採用時建立資料夾失敗(`ENOENT`)而拋錯;排在其前之標籤已寫入.先建出目標資料夾即可.
 - 自訂 `match` 內之覆蓋:收集之 capture 為覆蓋後影像,採用時覆蓋區內容取自舊標準圖;有變更才改寫之判定看不到該覆蓋(多寫).改用 `compareBuf` 即解.
 - 審查只看各標籤最新一組;同一標籤於同一趟被比對多次(兩案例共用一張)時只列最新者.
 - 案例清單寫在每個有證據之目錄;全為 'error' 紀錄者寫 `pendingDir`(預設 `./testPending`).
@@ -93,4 +94,5 @@
 
 ## 8.7 變更紀錄
 
+- 2026-12-24:規則 25(標準圖尚不存在者改以 `fsRealPath` 取實際位置判重;原只解開最近之既有上層,經懸空連結之別名未判為同一,兩張皆採用而後者覆蓋前者).
 - 2026-10-28(pte2e-run01):新增 `createBaselineCollector`、`writeBaselineIfChanged`、`resolveE2ePort`、`reviewPendingShots`、`acceptPendingShots`、`tools/reviewPending.mjs`;`assertBaselineMatch` 加 `opt.collect`;`runBaselineCase` 加 `collect`／`pendingDir`／`keepSame`／`keepMaxDiff`／`transient`／`compareBuf`／`maxDiffPixels`／`threshold`／`env`;`getE2eMode` 加互斥閘門;`createServiceManager` 加 `env`、`portOf`、spawn／beforeSpawn 之 `port`(皆不可列舉)、url 函數;`assertBaselineMatch` 之證據 capture 改排他建立.同日依 terra 外審 22 條修正(規則 13～20)與複審 14 條修正(規則 21～26;G10、G12 列已知限制).無破壞性變更,不動標準圖像素.

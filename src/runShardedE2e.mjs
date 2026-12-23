@@ -9,6 +9,7 @@ import delay from 'wsemi/src/delay.mjs'
 import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
+import fsReadText from 'wsemi/src/fsReadText.mjs'
 import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
 import getClearPathName from 'wsemi/src/getClearPathName.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
@@ -22,6 +23,7 @@ import removeE2eInstance, { snapshotLinkTarget } from './removeE2eInstance.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 import killOwnTree from './killOwnTree.mjs'
 import isChildAlive from './isChildAlive.mjs'
+import { removeOwnLockFile } from './lockFileKit.mjs'
 import pidExists from './pidExists.mjs'
 import { waitPortsFree } from './checkPortFree.mjs'
 import { createE2ePortClaimer } from './reserveE2ePorts.mjs'
@@ -181,15 +183,16 @@ function lockHolderAlive(info, ctx = {}) {
 }
 
 
-//取得鎖: 排他建立; 持有者仍在即拋錯; 已死之鎖在接手守衛(.takeover)內移除後重建, 免兩個接手者都以為取得
+//取得鎖: 排他建立; 持有者仍在即拋錯; 已死之鎖在接手守衛(.takeover)內移除後重建, 免兩個接手者都以為取得; 回傳之 text 為自己最後寫入之內容(更新與釋放前據以核對仍為自己之鎖)
 function acquireLock(workDir, info, ctx = {}) {
     fs.mkdirSync(workDir, { recursive: true })
     let fp = path.join(workDir, LOCK_NAME)
     let fpGuard = `${fp}.takeover`
-    let write = () => fs.writeFileSync(fp, JSON.stringify(info), { flag: 'wx' })
+    let text = JSON.stringify(info)
+    let write = () => fs.writeFileSync(fp, text, { flag: 'wx' })
     try {
         write()
-        return { fp, stale: null }
+        return { fp, text, stale: null }
     }
     catch (err) {
         if (err.code !== 'EEXIST') {
@@ -221,8 +224,9 @@ function acquireLock(workDir, info, ctx = {}) {
     if (stGuard && Date.now() - stGuard.mtimeMs > 60000) {
         fs.rmSync(fpGuard, { force: true })
     }
+    let textGuard = String(process.pid)
     try {
-        fs.writeFileSync(fpGuard, String(process.pid), { flag: 'wx' })
+        fs.writeFileSync(fpGuard, textGuard, { flag: 'wx' })
     }
     catch (err) {
         throw new Error(`runShardedE2e: 另一執行者正在接手已死之鎖(${fpGuard}), 不可並行`)
@@ -234,17 +238,19 @@ function acquireLock(workDir, info, ctx = {}) {
         }
         fs.rmSync(fp, { force: true })
         write()
-        return { fp, stale: second.cur || {} }
+        return { fp, text, stale: second.cur || {} }
     }
     finally {
-        fs.rmSync(fpGuard, { force: true })
+        removeOwnLockFile(fpGuard, textGuard) //守衛逾時者會被他行程換掉, 不刪他人之守衛
     }
 }
 
 
-//釋放鎖並刪空工作目錄(非空表示有實例未移除, 保留)
-function releaseLock(lock, workDir) {
-    fs.rmSync(lock.fp, { force: true })
+//釋放鎖並刪空工作目錄(非空表示有實例未移除或鎖仍在, 保留); 鎖檔內容仍為自己所寫者才刪, 已由他人接手、讀不到、刪不掉、已不存在者不刪亦不拋錯, 仍在者印一行
+function releaseLock(lock, workDir, log) {
+    if (!removeOwnLockFile(lock.fp, lock.text) && fs.existsSync(lock.fp)) {
+        log(`[shard] 鎖檔未刪除(已屬他行程, 或讀不到、刪不掉): ${lock.fp}`)
+    }
     try {
         fs.rmdirSync(workDir)
     }
@@ -341,6 +347,7 @@ function printPlan(plan, table, portStep, log) {
  * 流程：讀設定(test/tools/e2eShard.json，可不存在，opt可覆寫)→列舉檔案與分組(含記憶體守門)→取鎖→清除上次中斷之殘留→配發各組之埠(每組預約並以實際綁定驗證，不沿用；沒有占用時位移＝組序×portStep；該組之埠被占用或被他人預約時改用下一個空的位移槽，至多試portTries個；含officialOnly之第0組只用位移0，被占用時等待至多portWaitMs；皆未過者於建立實例前拋錯並列出占用者；預約持有至收尾，故單開之自動換埠不會選到)→
  * 檢查來源樹無額外連結→建立實例(排除清單以外整份複製；node_modules與test/pics以junction指回；.env等只複製不讀取)→各實例以E2E_PORT_OFFSET=<配發之位移>執行mocha(cwd為實例根，輸出分寫各組log，不彈視窗)→彙整→收尾。
  * 收尾(成功、失敗、例外、SIGINT、SIGTERM、SIGBREAK、SIGHUP皆執行；Windows之taskkill /F與child.kill為TerminateProcess，處理器來不及執行，由下次開跑之殘留清除處理)：樹狀終止子行程與孤兒→回驗本次各埠已釋放→搬回各實例testPending(不覆蓋)→依全域技能full-run-and-instances §5.5拆連結、回驗、遞迴刪除並確認已不存在。任一步失敗大聲報錯、不繼續刪除該實例、離開碼非0。
+ * 鎖檔只更新與刪除內容仍為自己所寫者：執行中已換為他人之鎖、讀不到或已不存在者，收尾時不刪亦不使流程失敗(他人之鎖仍在時工作目錄一併保留)。
  * 未經正面確認身分之行程一律不殺(reapShardProcesses)：取樣、收尾與下次開跑之殘留清除皆同；每次下殺之PID、映像名、起始時間與判定依據寫入[shard]輸出與summary.json。
  * log於執行中即直接寫入outDir(行程被硬殺仍保留)。有失敗、未跑完、某組沒有統計或收尾失敗，exitCode即非0；收到訊號時為128加訊號值。
  * 專案須已依E2E_PORT_OFFSET宣告埠(README §2.10)，ports未給、E2E_REGEN=1或mochaArgs含--baseline皆拋錯。
@@ -531,7 +538,22 @@ async function runShardedE2e(opt = {}) {
     let rowSelf = tableSelf ? tableSelf.find((p) => p.pid === process.pid) : null
     let lockInfo = { pid: process.pid, procCreateMs: rowSelf ? rowSelf.startMs : null, startMs: Date.now(), root, known: [] }
     let lock = acquireLock(workDir, lockInfo, ctx)
-    let writeLock = () => fs.writeFileSync(lock.fp, JSON.stringify(lockInfo))
+    //更新鎖檔, 回傳是否已了結(false 為暫時寫不成, 由下次取樣再寫): 只寫自己之鎖(鎖檔已不存在者重建); 已換為他人之鎖者不寫, 否則他人之鎖被改成自己之內容, 收尾之核對隨之失效
+    //  以原子取代寫入: 寫到一半失敗者鎖檔仍為原內容, 收尾仍認得為自己之鎖; 占用時不同步等待(retries 0), 不擋其他計時器
+    let writeLock = () => {
+        if (fs.existsSync(lock.fp)) {
+            let cur = fsReadText(lock.fp).success
+            if (cur !== lock.text) {
+                return cur !== undefined //讀不到者待下次取樣
+            }
+        }
+        let text = JSON.stringify(lockInfo)
+        if (fsWriteTextAtomic(lock.fp, text, { retries: 0 }).error) {
+            return false
+        }
+        lock.text = text
+        return true
+    }
     //summary.json 以原子取代寫入(寫入中途被終止亦不留半份; 上層資料夾不存在時自動建立); 失敗拋固定訊息之錯誤(其 code 為系統錯誤碼)
     let writeSummary = (obj) => chkFsResult(fsWriteTextAtomic(path.join(outDir, 'summary.json'), JSON.stringify(obj, null, 2)), 'failed to write summary.json')
 
@@ -859,6 +881,7 @@ async function runShardedE2e(opt = {}) {
             }, progressMs)
             //取樣子孫: 根或中間行程被硬殺後父子鏈即斷(Windows 之 libuv job 只連帶殺直屬子行程, 其下如 shell:true 之服務成孤兒), 故趁存活時記下 PID 與起始時間
             //根: 持有 child 且尚未 exit 時 PID 不會被回收, 由行程表取真實起始時間; 其餘只沿存活父子鏈走, 誤認不會進 known
+            let isLockDue = false //known 有變而鎖檔尚未寫成
             let sampleNow = () => {
                 let tb = listProcessTable(ctx)
                 if (!tb) {
@@ -882,7 +905,10 @@ async function runShardedE2e(opt = {}) {
                 }
                 if (changed) {
                     lockInfo.known = started.flatMap((r) => r.known)
-                    writeLock()
+                    isLockDue = true
+                }
+                if (isLockDue) {
+                    isLockDue = !writeLock()
                 }
             }
             sampleNow()
@@ -959,7 +985,7 @@ async function runShardedE2e(opt = {}) {
     })
     //預約一律釋放: 埠未釋放者仍在監聽, 他人之實際綁定會擋下
     claimer.releaseAll()
-    releaseLock(lock, workDir)
+    releaseLock(lock, workDir, log)
     for (let e of teardownErrors) {
         log(`[shard] ✘ 收尾失敗: ${e}`)
     }

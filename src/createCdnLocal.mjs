@@ -19,6 +19,7 @@ import createDirLock from './createDirLock.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 
 
 //時限常數(毫秒)，供使用端之before掛this.timeout(CDN_HOOK_TIMEOUT_MS)，不沿用mocha全域之逾時
@@ -272,7 +273,7 @@ let canonOf = (u) => {
  * 只放行指定之埠請改給opt.loopbackPorts；明確給false又給非空之loopbackPorts為矛盾，拋E_CDN_ARG
  * @param {Array} [opt.loopbackPorts] 輸入只放行之回送埠陣列(元素為1至65535之整數或其十進位數字字串，未寫埠之網址依協定之預設埠：http與ws為80、https與wss為443)，給了者以它為準(優先於allowLoopback之全放行)：
  * 只有埠在其內之回送位址請求放行，其餘回送位址之請求視為外部；[]為不放行任何回送位址；opt.allow明列者仍可另放行(聯集)；清單內之網址仍優先由本地副本回應；預設未給(沿用allowLoopback)；給了而無效即拋錯
- * @param {Object} [opt.sources] 輸入「網址 → 本機檔案路徑」之物件(路徑相對於process.cwd()解析)，使清單內之網址改取自本機檔而不下載，本機檔須與清單之sha256與大小相符(不符E_CDN_SOURCE)；
+ * @param {Object} [opt.sources] 輸入「網址 → 本機檔案路徑」之一般物件(原型為Object.prototype或null，含他realm者；路徑相對於process.cwd()解析)，使清單內之網址改取自本機檔而不下載，本機檔須與清單之sha256與大小相符(不符E_CDN_SOURCE)；
  * 網址須在清單內且不得同時列入opt.stubs，同網址正規化後不得重複；預設未給；給了而無效即拋錯
  * @param {Array} [opt.stubs] 輸入空腳本陣列(元素為http(s)網址字串，或{ url, type }，type為content-type，供副檔名無法判定類型之網址使用)，這些網址以0位元組之空內容供應並併入有效清單，
  * 供未釘版、測試不需其內容之外部腳本使用；網址已在清單內者須同為空檔；預設未給；給了而無效即拋錯
@@ -408,10 +409,7 @@ function createCdnLocal(opt) {
     //  網址須在清單內(不能憑空多供應網址)且非空腳本；給了而無效即拋錯(影響檔案來源，fail-closed)
     let sources = new Map()
     //只收一般物件(Map、Set、類別實例等 Object.entries 取不到項目者會被靜默忽略，須拒收)
-    let sourceObj = strict('sources', null, (v) => {
-        let proto = (typeof v === 'object' && !Array.isArray(v)) ? Object.getPrototypeOf(v) : undefined
-        return proto === Object.prototype || proto === null
-    }, 'a plain object of url to local file path')
+    let sourceObj = strict('sources', null, isPlainObj, 'a plain object of url to local file path')
     if (sourceObj !== null) {
         let i = -1 //項次(從 0 起, 與 opt.stubs[i] 同; 物件之鍵為網址, 訊息不回顯)
         for (let [u, p] of Object.entries(sourceObj)) {

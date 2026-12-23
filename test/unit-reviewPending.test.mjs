@@ -306,6 +306,108 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
         }
     })
 
+    it('[R14b] 已存在之標準圖互為硬連結者視為同一(以檔案身分判定, 實際位置之字串不同), 不分先後皆拒收且不改寫(帳本 §8.2 規則 25)', async function() {
+        let h1 = path.join(fdPics, 'h1.png')
+        let h2 = path.join(fdPics, 'h2.png')
+        fs.writeFileSync(h1, BASE)
+        fs.linkSync(h1, h2)
+        let col = createBaselineCollector({ caseKey: 'flow-eng-E2E-007', enabled: true, log: () => {} })
+        await assert.rejects(col.run(async () => {
+            assertBaselineMatch(png(300, 200, 150), h1, 'hA', { pendingDir: fdPending })
+            assertBaselineMatch(png(300, 200, 170), h2, 'hB', { pendingDir: fdPending })
+        }), /×2\/2/)
+        let before = snap()
+        await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['hA', 'hB'], log: null }), /未採用任何截圖:\n {2}- hB: 與 hA 指向同一標準圖/)
+        await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['hB', 'hA'], log: null }), /未採用任何截圖:\n {2}- hA: 與 hB 指向同一標準圖/)
+        assert.strict.deepStrictEqual(snap(), before)
+    })
+
+    describe('同一目的地之判定: 標準圖資料夾尚不存在、或經懸空連結(帳本 §8.2 規則 25)', function() {
+
+        let fdGone = path.join(fdTmp, 'gonePics') //懸空連結所指之位置, 尚不存在
+        let links = {
+            dang: path.join(fdTmp, 'dangPics'), //指向 fdGone
+            dang2: path.join(fdTmp, 'dangPics2'), //指向 dang(連結之連結)
+        }
+
+        beforeEach(function() {
+            //makeEvidence 已清空 fdTmp; 懸空連結須先建(上層已在)
+            fs.symlinkSync(fdGone, links.dang, 'junction')
+            fs.symlinkSync(links.dang, links.dang2, 'junction')
+            assert.strict.equal(fs.existsSync(links.dang), false, '前提: 連結為懸空')
+        })
+
+        afterEach(function() {
+            for (let fp of [links.dang2, links.dang]) {
+                fs.rmdirSync(fp)
+            }
+        })
+
+        //以收集模式之真實流程產生「缺標準圖」之證據: kv 為 { 標籤: [標準圖路徑, 圖] }
+        let collect = async (kv) => {
+            let col = createBaselineCollector({ caseKey: 'flow-eng-E2E-006', enabled: true, log: () => {} })
+            await assert.rejects(col.run(async () => {
+                for (let [k, [fp, buf]] of Object.entries(kv)) {
+                    assertBaselineMatch(buf, fp, k, { pendingDir: fdPending })
+                }
+            }), new RegExp(`×${Object.keys(kv).length}/${Object.keys(kv).length}`))
+        }
+        let imgA = png(300, 200, 150)
+        let imgB = png(300, 200, 170)
+
+        //別名之寫法: 皆與 gonePics/<rel> 為同一處
+        let kpAlias = {
+            '懸空連結': (rel) => path.join(links.dang, rel),
+            '連結之連結(末端懸空)': (rel) => path.join(links.dang2, rel),
+        }
+        if (process.platform === 'win32') {
+            kpAlias['懸空連結且大小寫不同'] = (rel) => path.join(links.dang, rel).toUpperCase()
+            kpAlias['資料夾尚不存在而大小寫不同'] = (rel) => path.join(fdGone, rel).toUpperCase()
+        }
+
+        for (let [name, toAlias] of Object.entries(kpAlias)) {
+            for (let rel of ['x.png', path.join('sub', 'x.png')]) {
+                it(`[R15] ${name}(${rel.length > 5 ? '其下尚有不存在之子層' : '直屬'}): 兩標籤不分先後皆拒收, dryRun 與實寫同, 一張都不寫`, async function() {
+                    await collect({ gA: [path.join(fdGone, rel), imgA], gB: [toAlias(rel), imgB] })
+                    let before = snap()
+                    //gA(實際位置)在前: 先建出資料夾, 後者即經連結寫到同一檔而覆蓋; gB 在前者若未先判重則得 ENOENT, 故以訊息確認拒收原因
+                    for (let dryRun of [true, false]) {
+                        await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['gA', 'gB'], dryRun, log: null }), /未採用任何截圖:\n {2}- gB: 與 gA 指向同一標準圖/)
+                        await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['gB', 'gA'], dryRun, log: null }), /未採用任何截圖:\n {2}- gA: 與 gB 指向同一標準圖/)
+                    }
+                    assert.strict.equal(fs.existsSync(fdGone), false, '未建立資料夾, 未寫任何檔')
+                    assert.strict.deepStrictEqual(snap(), before)
+                })
+            }
+        }
+
+        it('[R15b] 對照: 經懸空連結而為不同檔者不誤判為重複, 兩張各自寫入', async function() {
+            await collect({ gA: [path.join(fdGone, 'x.png'), imgA], gB: [path.join(links.dang, 'y.png'), imgB] })
+            let r = await acceptPendingShots({ pendingDir: fdPending, labels: ['gA', 'gB'], log: null })
+            assert.strict.deepStrictEqual(r.map((v) => v.label), ['gA', 'gB'])
+            assert.ok(fs.readFileSync(path.join(fdGone, 'x.png')).equals(imgA))
+            assert.ok(fs.readFileSync(path.join(fdGone, 'y.png')).equals(imgB))
+        })
+
+        it('[R15c] 實際位置取不到者(連結互指成環)不因判重而拋外來錯誤: 以路徑字串比對, 不同字串不誤判為重複', async function() {
+            let c1 = path.join(fdTmp, 'cyc1')
+            let c2 = path.join(fdTmp, 'cyc2')
+            fs.symlinkSync(c2, c1, 'junction')
+            fs.symlinkSync(c1, c2, 'junction')
+            try {
+                await collect({ gA: [path.join(c1, 'x.png'), imgA], gB: [path.join(c1, 'y.png'), imgB], gC: [path.join(c1, 'x.png'), imgB] })
+                let r = await acceptPendingShots({ pendingDir: fdPending, labels: ['gA', 'gB'], dryRun: true, log: null })
+                assert.strict.deepStrictEqual(r.map((v) => v.to), [path.join(c1, 'x.png'), path.join(c1, 'y.png')])
+                await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['gA', 'gC'], dryRun: true, log: null }), /gC: 與 gA 指向同一標準圖/)
+            }
+            finally {
+                fs.rmdirSync(c1)
+                fs.rmdirSync(c2)
+            }
+        })
+
+    })
+
     it('[R11] 並排裁圖排他建立, 永不覆蓋既有檔(cropDir 誤指標準圖目錄亦不改寫; 外審 F21)', async function() {
         let fpAlias = path.join(fdPics, 'chg__side.png')
         fs.writeFileSync(fpAlias, BASE)

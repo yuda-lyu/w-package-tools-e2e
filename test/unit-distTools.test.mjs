@@ -406,8 +406,17 @@ describe('createDistGuard(使用端之回饋)', function() {
             //manifest 各檔之 sha256 欄為 SHA-256(64 位十六進位; wsemi 之預設為 sha512 之 128 位)且等於備份檔內容之雜湊
             assert.strict.ok(m.files.length === 4 && m.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && f.sha256 === sha(path.join(fdSnap, 'files', f.rel))), JSON.stringify(m.files))
             fs.writeFileSync(fpM, JSON.stringify({ ...m, pid: child.pid }))
-            assert.throws(() => createDistGuard({ projRoot: proj, log: null }).start(), new RegExp(`備份由仍在執行之行程 ${child.pid} 持有`))
+            let logs = []
+            let g = createDistGuard({ projRoot: proj, log: (s) => logs.push(s) })
+            assert.throws(() => g.start(), new RegExp(`備份由仍在執行之行程 ${child.pid} 持有`))
             assert.strict.deepStrictEqual(snap(fdDist), mid, '持有者存活時不動 dist')
+            //start 被拒後, cleanup 內照常呼叫之 restore 與 useBuild 皆不動持有者之 dist 與備份
+            let snapBefore = snap(fdSnap)
+            fs.mkdirSync(path.join(proj, 'build'), { recursive: true })
+            assert.strict.deepStrictEqual(g.restore(), { restored: false, nFiles: 0 })
+            assert.strict.ok(logs.length === 1 && logs[0].startsWith('[dist-guard] start() 因他行程持有備份而被拒, 不還原'), logs.join('|'))
+            assert.throws(() => g.useBuild('build'), /useBuild 前須先 start/)
+            assert.strict.deepStrictEqual([snap(fdDist), snap(fdSnap)], [mid, snapBefore])
         }
         finally {
             child.kill()
@@ -417,6 +426,25 @@ describe('createDistGuard(使用端之回饋)', function() {
         assert.strict.equal(g.start().staleRestored, true)
         assert.strict.deepStrictEqual(snap(fdDist), before)
         g.restore()
+    })
+
+    it('[DG-11b] start 被拒後: 另建物件直接呼叫 restore 為明示之人工還原(PID 重用時用), 照常還原; 其後原物件之 start、restore 恢復作用', function() {
+        mkOrig()
+        let before = snap(fdDist)
+        createDistGuard({ projRoot: proj, log: null }).start()
+        mutate()
+        //以父行程之 PID 代表仍存活之他行程
+        let fpM = path.join(fdSnap, 'manifest.json')
+        let m = JSON.parse(fs.readFileSync(fpM, 'utf8'))
+        fs.writeFileSync(fpM, JSON.stringify({ ...m, pid: process.ppid }))
+        let g = createDistGuard({ projRoot: proj, log: null })
+        assert.throws(() => g.start(), /持有/)
+        assert.strict.deepStrictEqual(createDistGuard({ projRoot: proj, log: null }).restore(), { restored: true, nFiles: 4 })
+        assert.strict.deepStrictEqual(snap(fdDist), before)
+        assert.strict.deepStrictEqual(g.start(), { staleRestored: false, existed: true, nFiles: 4 })
+        mutate()
+        assert.strict.deepStrictEqual(g.restore(), { restored: true, nFiles: 4 })
+        assert.strict.deepStrictEqual(snap(fdDist), before)
     })
 
     it('[DG-12] manifest 損毀: start／restore／status 皆拋錯(含 manifest 字樣), 不當成無備份、不動 dist 與備份', function() {

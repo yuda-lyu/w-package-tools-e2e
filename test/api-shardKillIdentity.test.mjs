@@ -158,6 +158,10 @@ function victimsOf(parentPid, startMs) {
 let VICTIM_PIDS = victimsOf(0, 0).map((v) => v.pid)
 
 
+//他行程之鎖檔內容(PID 為 9 位數, 不是真實行程)
+let OTHER_LOCK = JSON.stringify({ pid: 900000900, procCreateMs: 1000, startMs: 2000, root: 'other', known: [] })
+
+
 //本測試行程所起之 mocha(根): 以真實表辨識
 function rootRowOf(rows, tBegin) {
     return rows.find((r) => r.ppid === process.pid && r.startMs >= tBegin && r.image.toLowerCase() === 'node.exe')
@@ -452,6 +456,257 @@ describe('runShardedE2e 之下殺判定(注入行程表與下殺)', function() {
         let { exec: e2 } = overlayExec()
         await assert.rejects(runShardedE2e({ root: fx2.root, ports: [], availMemGb: 64, instances: 1, exec: e2, log: () => {} }), /已有執行者/)
         fs.rmSync(fx2.workDir, { recursive: true, force: true })
+    })
+
+    //鎖檔只刪自己的(帳本 S-K2): 每格於執行中(進入測試且根已入 known, 其後不再取樣)改動鎖檔, 收尾後查鎖檔; 皆不得使流程失敗
+    //  other: 他行程接手後所寫之鎖; same: 同一行程之另一次執行(PID 相同而開跑時刻不同)
+    let kpLockSwap = [
+        { name: '仍為自己者(對照)', swap: () => {}, left: null },
+        { name: '已換為他行程之鎖', swap: (fx) => fs.writeFileSync(fx.fpLock, OTHER_LOCK), left: OTHER_LOCK },
+        {
+            name: '已換為同 PID 而開跑時刻不同之鎖',
+            swap: (fx) => {
+                let lk = readLock(fx)
+                fx.want = JSON.stringify({ ...lk, startMs: lk.startMs + 1 })
+                fs.writeFileSync(fx.fpLock, fx.want)
+            },
+            left: (fx) => fx.want,
+        },
+        { name: '內容無法解析(他行程寫到一半)', swap: (fx) => fs.writeFileSync(fx.fpLock, '{"pid":99'), left: '{"pid":99' },
+        { name: '已不存在', swap: (fx) => fs.rmSync(fx.fpLock), left: null },
+        {
+            name: '讀不到(該名稱為資料夾)',
+            swap: (fx) => {
+                fs.rmSync(fx.fpLock)
+                fs.mkdirSync(fx.fpLock)
+            },
+            left: 'dir',
+        },
+        {
+            name: '讀得到而刪不掉(自己之鎖被他程式開啟而不允許刪除)',
+            swap: (fx) => {
+                fx.want = fs.readFileSync(fx.fpLock, 'utf8')
+                fx.rmSync = fs.rmSync
+                fs.rmSync = (fp, ...a) => {
+                    if (path.resolve(fp) === path.resolve(fx.fpLock)) {
+                        throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+                    }
+                    return fx.rmSync(fp, ...a)
+                }
+            },
+            undo: (fx) => {
+                fs.rmSync = fx.rmSync
+            },
+            left: (fx) => fx.want,
+        },
+    ]
+    if (process.platform === 'win32') {
+        let fd = null
+        kpLockSwap.push({
+            name: '讀不到(自己之鎖被他行程獨占開啟)',
+            swap: (fx) => {
+                fx.want = fs.readFileSync(fx.fpLock, 'utf8')
+                fd = fs.openSync(fx.fpLock, fs.constants.O_RDONLY | 0x10000000) //UV_FS_O_EXLOCK
+                assert.throws(() => fs.readFileSync(fx.fpLock), { code: 'EBUSY' }, '前提: 讀不到')
+            },
+            undo: () => fs.closeSync(fd),
+            left: (fx) => fx.want,
+        })
+    }
+    for (let { name, swap, undo, left } of kpLockSwap) {
+        it(`[S-W13] 收尾釋放鎖: ${name}: ${left === null ? '收尾後無鎖檔、工作目錄已移除' : '不刪, 內容不變'}; 結果與離開碼不受影響`, async function() {
+            let fx = mkProj(waitGateBody)
+            let { exec } = overlayExec()
+            let { pm, logs } = runProj(fx, { exec, treeSampleMs: 3600000 })
+            await until(() => {
+                let lk = readLock(fx)
+                return lk && lk.known && lk.known.length >= 1 && fs.existsSync(fx.fpEnv)
+            }, '根入 known')
+            swap(fx)
+            let r
+            try {
+                fs.writeFileSync(fx.fpGate, 'open')
+                r = await pm
+            }
+            finally {
+                if (undo) {
+                    undo(fx)
+                }
+            }
+            assert.strict.equal(r.exitCode, 0, logs.join('\n'))
+            assert.strict.deepEqual(r.teardownErrors, [])
+            assert.strict.equal(r.totals.passing, 1)
+            assert.strict.deepEqual(logs.filter((s) => s.includes('鎖檔未刪除')), left === null ? [] : [`[shard] 鎖檔未刪除(已屬他行程, 或讀不到、刪不掉): ${fx.fpLock}`])
+            if (left === null) {
+                assert.strict.equal(fs.existsSync(fx.workDir), false)
+                return
+            }
+            assert.strict.deepEqual(fs.readdirSync(fx.workDir), ['shard.lock'], '實例已移除, 只剩他人之鎖')
+            if (left === 'dir') {
+                assert.strict.ok(fs.statSync(fx.fpLock).isDirectory())
+                return
+            }
+            assert.strict.equal(fs.readFileSync(fx.fpLock, 'utf8'), typeof left === 'function' ? left(fx) : left)
+        })
+    }
+
+    //執行中更新鎖檔(寫入 known)亦只寫自己的: 否則他人之鎖先被改寫為自己之內容, 收尾之核對即失效而照樣刪除
+    it('[S-W14] 取樣後更新鎖檔: 已換為他行程之鎖者不改寫, 收尾亦不刪; 鎖檔已不存在者照舊重建為自己之鎖, 收尾刪除', async function() {
+        for (let isGone of [false, true]) {
+            let fx = mkProj(waitGateBody)
+            let tBegin = Date.now()
+            let FAKE = 900000800
+            let stage = 1
+            let rootPid = null
+            let { exec, rec } = overlayExec({
+                //stage 2 起根之下多一個子行程: known 有變, 必更新鎖檔
+                extra: (rows) => {
+                    let root = rootRowOf(rows, tBegin)
+                    if (root) {
+                        rootPid = root.pid
+                    }
+                    return stage === 2 && rootPid ? [{ pid: FAKE, ppid: rootPid, startMs: tBegin + 3600000, image: 'cmd.exe' }] : []
+                },
+            })
+            let { pm, logs } = runProj(fx, { exec, treeSampleMs: 200 })
+            let lkNow = null //放行前之鎖檔
+            let textNow = ''
+            let self = null
+            try {
+                await until(() => {
+                    let lk = readLock(fx)
+                    return lk && lk.known && lk.known.length >= 1 && fs.existsSync(fx.fpEnv)
+                }, '根入 known')
+                self = readLock(fx)
+                if (isGone) {
+                    fs.rmSync(fx.fpLock)
+                }
+                else {
+                    fs.writeFileSync(fx.fpLock, OTHER_LOCK)
+                }
+                stage = 2
+                let n0 = rec.tableCalls
+                await until(() => rec.tableCalls >= n0 + 3, '再取樣數次')
+                lkNow = readLock(fx)
+                textNow = lkNow ? fs.readFileSync(fx.fpLock, 'utf8') : ''
+            }
+            finally {
+                fs.writeFileSync(fx.fpGate, 'open') //等待失敗亦放行, 不留下仍在等待之子行程
+            }
+            let r = await pm
+            if (isGone) {
+                assert.strict.deepEqual([lkNow.pid, lkNow.startMs], [self.pid, self.startMs])
+                assert.strict.ok(lkNow.known.some((k) => k.pid === FAKE), 'known 已更新')
+            }
+            else {
+                assert.strict.equal(textNow, OTHER_LOCK)
+            }
+            assert.strict.equal(r.exitCode, 0, logs.join('\n'))
+            assert.strict.ok(r.knownCount.total >= 2, '前提: 換鎖後之取樣確使 known 有變')
+            assert.strict.equal(fs.existsSync(fx.fpLock) ? fs.readFileSync(fx.fpLock, 'utf8') : null, isGone ? null : OTHER_LOCK)
+        }
+    })
+
+    //更新鎖檔暫時不成(被占用)者, 放開後於下次取樣補寫(known 不再變動亦然): 否則其後被強制結束時, 下次開跑之殘留清除漏掉該子行程
+    let kpLockBusy = [
+        {
+            name: '寫入不成(取代被拒)',
+            hold: (fx) => {
+                let renameSync = fs.renameSync
+                fx.tried = 0
+                fs.renameSync = (a, b) => {
+                    if (path.resolve(b) === path.resolve(fx.fpLock)) {
+                        fx.tried++
+                        throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+                    }
+                    return renameSync(a, b)
+                }
+                return () => {
+                    fs.renameSync = renameSync
+                    assert.strict.ok(fx.tried >= 1, '前提: 確有嘗試寫入')
+                }
+            },
+        },
+    ]
+    if (process.platform === 'win32') {
+        kpLockBusy.push({
+            name: '讀不到(獨占開啟)',
+            hold: (fx) => {
+                let fd = fs.openSync(fx.fpLock, fs.constants.O_RDONLY | 0x10000000) //UV_FS_O_EXLOCK
+                assert.throws(() => fs.readFileSync(fx.fpLock), { code: 'EBUSY' }, '前提: 讀不到')
+                return () => fs.closeSync(fd)
+            },
+        })
+    }
+    for (let { name, hold } of kpLockBusy) {
+        it(`[S-W16] 取樣後更新鎖檔暫時不成: ${name}: 流程不中斷、鎖檔維持原內容; 放開後 known 雖不再變動亦補寫, 收尾照常刪除`, async function() {
+            let fx = mkProj(waitGateBody)
+            let tBegin = Date.now()
+            let FAKE = 900000801
+            let stage = 1
+            let rootPid = null
+            let { exec, rec } = overlayExec({
+                extra: (rows) => {
+                    let root = rootRowOf(rows, tBegin)
+                    if (root) {
+                        rootPid = root.pid
+                    }
+                    return stage === 2 && rootPid ? [{ pid: FAKE, ppid: rootPid, startMs: tBegin + 3600000, image: 'cmd.exe' }] : []
+                },
+            })
+            let { pm, logs } = runProj(fx, { exec, treeSampleMs: 200 })
+            try {
+                await until(() => {
+                    let lk = readLock(fx)
+                    return lk && lk.known && lk.known.length >= 1 && fs.existsSync(fx.fpEnv)
+                }, '根入 known')
+                let before = fs.readFileSync(fx.fpLock, 'utf8')
+                let release = hold(fx)
+                try {
+                    stage = 2
+                    let n0 = rec.tableCalls
+                    await until(() => rec.tableCalls >= n0 + 3, '占用中取樣數次')
+                }
+                finally {
+                    release()
+                }
+                assert.strict.equal(fs.readFileSync(fx.fpLock, 'utf8'), before, '占用中鎖檔維持原內容')
+                await until(() => (readLock(fx)?.known || []).some((k) => k.pid === FAKE), '放開後補寫 known')
+            }
+            finally {
+                fs.writeFileSync(fx.fpGate, 'open') //等待失敗亦放行, 不留下仍在等待之子行程
+            }
+            let r = await pm
+            assert.strict.equal(r.exitCode, 0, logs.join('\n'))
+            assert.strict.equal(fs.existsSync(fx.workDir), false, '鎖檔已刪, 工作目錄已移除(無寫入用之暫存檔殘留)')
+        })
+    }
+
+    //接手守衛(.takeover)之釋放同理: 逾時被他人換掉之守衛不刪
+    it('[S-W15] 接手死鎖時守衛已換為他行程者: 不刪他人之守衛, 仍取得鎖並正常跑完; 未被換掉者照舊刪除', async function() {
+        for (let isSwap of [true, false]) {
+            let fx = mkProj()
+            let fpGuard = `${fx.fpLock}.takeover`
+            //持有者 PID 存活而起始時間不符: 視為已死, 兩次判定(守衛前、守衛內)皆查行程表
+            writeStaleLock(fx, { pid: process.pid, procCreateMs: 1, startMs: 1, root: fx.root, known: [] })
+            let { exec } = overlayExec()
+            let seen = 0
+            let execSwap = (prog, args, opt) => {
+                if (isTableCall(prog, args, opt) && fs.existsSync(fpGuard)) {
+                    seen++
+                    if (isSwap) {
+                        fs.writeFileSync(fpGuard, '999002')
+                    }
+                }
+                return exec(prog, args, opt)
+            }
+            let { pm, logs } = runProj(fx, { exec: execSwap })
+            let r = await pm
+            assert.strict.equal(r.exitCode, 0, logs.join('\n'))
+            assert.strict.ok(seen >= 1, '前提: 守衛內之判定確有執行')
+            assert.strict.equal(fs.existsSync(fpGuard) ? fs.readFileSync(fpGuard, 'utf8') : null, isSwap ? '999002' : null)
+            assert.strict.equal(fs.existsSync(fx.fpLock), false, '自己之鎖已釋放')
+        }
     })
 
     //占埠殘留: 開跑後才起之監聽者不一定是本次的, 無證據不殺(修前以「起始晚於開跑」即下殺)
