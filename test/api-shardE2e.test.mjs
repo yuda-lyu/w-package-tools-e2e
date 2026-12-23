@@ -286,8 +286,13 @@ function spawnCli(fx, args) {
 }
 
 
+//CLI 無 availMemGb 之旗標, 實例數會依子行程當下之 os.freemem() 調降; 以預載固定為 64 GB, 使結果不隨測試機當時之可用記憶體而變
+//(依可用記憶體調降之規則由 unit-planE2eShards、unit-shardInputs 之 SN02 驗)
+let preloadFreeMem = `data:text/javascript,${encodeURIComponent('import os from "node:os"; os.freemem = () => 64 * 2 ** 30')}`
+
+
 function runCliSync(fx, args) {
-    let r = spawnSync(process.execPath, [fpCli, ...args], {
+    let r = spawnSync(process.execPath, ['--import', preloadFreeMem, fpCli, ...args], {
         cwd: fx.root,
         encoding: 'utf8',
         windowsHide: true,
