@@ -4,7 +4,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 /**
  * 截圖就緒條件之一：等頁面上之樣式表(<link rel=stylesheet>)載入完成，並回報仍未載入與載入失敗者(本函數不拋錯，由呼叫端決定)
  *
- * why(排程第 529 項，2026-11-24)：全庫連動高負載下，曾截到 CSS 未載入之素頁(按鈕為瀏覽器預設樣式)——
+ * why(使用端之回饋，2026-11-24)：全庫連動高負載下，曾截到 CSS 未載入之素頁(按鈕為瀏覽器預設樣式)——
  * captureStable 之就緒條件(初始等待、settle、字型、連拍相同)皆不含「樣式表已載入」，未載入之素頁本身穩定，連拍相同即被回傳。
  * 動態插入之 <link>(非同步 chunk 之 CSS)不阻擋 load 與首次繪製；head 內之 <link> 於 page.goto 未等 load 時亦可能未完成。
  * 判定(Chromium 159 實測)：載入中之 <link> 其 sheet 為 null；載入完成者 sheet 非 null；**載入失敗(404、連線重設)者 sheet 亦非 null(空表)

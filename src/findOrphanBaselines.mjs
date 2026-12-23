@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -11,11 +12,11 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 以`_`開頭之貼圖參考片段不符前綴而自然排除。因不依賴執行紀錄，--grep／--names局部執行、案例失敗、knownDefect皆不致誤報。
  * why：改名後重產只寫新名、從不刪舊名，舊圖成為無人產出亦無人比對之孤兒(PERM 2026-09-17 改版留下12張，至09-28才被發現)。
  *
- * @param {Object} opt 輸入設定物件
- * @param {Array} opt.cases 輸入案例宣告陣列[{name,stages,langs}]或案例鍵字串
- * @param {Array} opt.langs 輸入已宣告之語系陣列
- * @param {Function} opt.pathOf 輸入標準圖路徑函數(lang,key)=>路徑字串，須與runBaselineCase之pathOf相同
- * @param {RegExp} [opt.idPattern=/^(E2E-\d+)(?=-|$)/] 輸入自圖鍵取出案例編號之樣式，預設/^(E2E-\d+)(?=-|$)/
+ * @param {Object} opt 輸入設定物件，須為一般物件(非一般物件如陣列、函數、類別實例視為各鍵未給，故必給之cases等缺而拋錯)，只讀其自有屬性
+ * @param {Array} opt.cases 輸入案例宣告陣列[{name,stages,langs}]或案例鍵字串，必給，非陣列即拋錯
+ * @param {Array} opt.langs 輸入已宣告之語系陣列，必給，非非空陣列即拋錯
+ * @param {Function} opt.pathOf 輸入標準圖路徑函數(lang,key)=>路徑字串，須與runBaselineCase之pathOf相同，必給，非函數即拋錯
+ * @param {RegExp} [opt.idPattern=/^(E2E-\d+)(?=-|$)/] 輸入自圖鍵取出案例編號之樣式，非RegExp視為未給，預設/^(E2E-\d+)(?=-|$)/
  * @returns {Array} 回傳孤兒圖路徑陣列(依語系、檔名排序)
  * @example
  *
@@ -27,7 +28,12 @@ import isfun from 'wsemi/src/isfun.mjs'
  *
  */
 function findOrphanBaselines(opt = {}) {
-    let { cases, langs, pathOf, idPattern = /^(E2E-\d+)(?=-|$)/ } = opt
+    let rd = getOptReader('w-package-tools-e2e findOrphanBaselines', opt)
+    let cases = rd.read('cases')
+    let langs = rd.read('langs')
+    let pathOf = rd.read('pathOf')
+    let isreg = (v) => Object.prototype.toString.call(v) === '[object RegExp]'
+    let idPattern = rd('idPattern', /^(E2E-\d+)(?=-|$)/, isreg, 'a RegExp', '/^(E2E-\\d+)(?=-|$)/')
     if (!Array.isArray(cases)) {
         throw new Error('findOrphanBaselines: invalid opt.cases: must be an array')
     }

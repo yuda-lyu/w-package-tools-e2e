@@ -15,7 +15,7 @@ import { psOut, ok, err, THROW, fakeExec } from './tools/portPidsFake.mjs'
 
 //行程原語之單元測試(不需server/browser, 以注入之假依賴執行; 另有[真實]案以本機真實子指令與子程序驗證)
 //isChildAlive/waitChildExit/pidExists/killOwnTree之案例移植自w-web-task test/unit-harnessProc.test.mjs
-//listenerPids/killPortListeners委由wsemi execProcessPortPidsSync查詢(2026-10-30起), 其注入點為spawnSync形(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error };
+//listenerPids/killPortListeners委由wsemi execProcessPortPids(useSync: true)查詢(2026-10-30起), 其注入點為spawnSync形(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error };
 //  規格(任務〈要做的事〉與JSDoc): ①判定不依狀態欄(對外連線之狀態錯置為LISTENING不得誤判); ②Windows先netstat、查無或失敗再以Get-NetTCPConnection確認, 其查無才判無人;
 //  ③查詢失敗回null(非[]); ④useBoth/timeout/onTrace透傳; ⑤killPortListeners查詢傳useBoth:true; ⑥對外之PID為字串
 
@@ -247,7 +247,7 @@ describe('listenerPids [真實] 本機真實子指令與真實監聽', function(
 
     it('[RP01] 起監聽(0.0.0.0): listenerPids查得到自己, useBoth亦然; 關閉後回[](本機走備援, 事件記錄走哪條路)', async function() {
         this.timeout(60000)
-        //規格②: netstat 漏列新起之監聽時, 以 Get-NetTCPConnection 確認; 修前碼在本機連續 5 次查詢前 3 次回 [](e2e01 報告「修前紅」)
+        //規格②: netstat 漏列新起之監聽時, 以 Get-NetTCPConnection 確認; 修前碼在本機連續 5 次查詢前 3 次回 [](使用端之回饋 2026-10-30 之報告「修前紅」)
         let srv = await listenOn('0.0.0.0')
         try {
             let evs = []
@@ -436,7 +436,7 @@ describe('killPortListeners', function() {
     })
 
     it('[KP05] 對外連線之狀態錯置為LISTENING: 不誤判為監聽者, 不誤殺不相干之PID', function() {
-        //規格①: 修前碼對此輸出回 pids:['7000'] 並下殺 taskkill /F /T /PID 7000(e2e01 報告「修前紅」)
+        //規格①: 修前碼對此輸出回 pids:['7000'] 並下殺 taskkill /F /T /PID 7000(使用端之回饋 2026-10-30 之報告「修前紅」)
         let calls = []
         let r = killPortListeners(50000, { exec: fakeExec({ netstat: ok(OUTBOUND), powershell: ok(psOut([])), taskkill: ok('') }, calls), platform: 'win32', exclude: [] })
         assert.strict.deepStrictEqual(r, { pids: [], killed: [] })
@@ -507,9 +507,9 @@ describe('killPortListeners', function() {
 })
 
 
-//第 6 項: 預設(未注入 exec)下殺經 wsemi execProcessKillPidSync, 含行程樹(win32 為 taskkill /T、POSIX 列舉子孫後由深至淺發 SIGKILL)
+//使用端之回饋: 預設(未注入 exec)下殺經 wsemi execProcessKillPid(useSync: true), 含行程樹(win32 為 taskkill /T、POSIX 列舉子孫後由深至淺發 SIGKILL)
 //  以 child_process.spawnSync 與 process.kill 之替身驗, 不殺任何真實行程; process.platform 暫改後必還原
-describe('killPortListeners 預設下殺含行程樹(第 6 項; 替身, 不殺真實行程)', function() {
+describe('killPortListeners 預設下殺含行程樹(使用端之回饋; 替身, 不殺真實行程)', function() {
 
     //spawnSync 替身之結果形(wsemi 以 Buffer 讀 stdout)
     let out = (text, status = 0) => ({ status, stdout: Buffer.from(text), stderr: Buffer.alloc(0), error: undefined })
@@ -661,7 +661,7 @@ describe('killPortListeners [真實] 本機真實子指令與真實子程序', f
                 return this.skip()
             }
             assert.strict.deepStrictEqual(r, { pids: [String(child.pid)], killed: [String(child.pid)] })
-            //預設下殺之選項(經 wsemi execProcessKillPidSync): 不經shell、隱藏視窗、stdin不開、帶逾時(在exit/signal處理器內卡住會使行程無法結束)
+            //預設下殺之選項(經 wsemi execProcessKillPid(useSync: true)): 不經shell、隱藏視窗、stdin不開、帶逾時(在exit/signal處理器內卡住會使行程無法結束)
             //  win32 為絕對路徑之 taskkill.exe(樹殺), POSIX 為 ps(列舉子孫, 其後以 process.kill 發 SIGKILL; 無 spawnSync 之下殺呼叫)
             let killCall = seen.find((a) => (process.platform === 'win32' ? /[\\/]taskkill\.exe$/i.test(String(a[0])) : a[0] === 'ps'))
             assert.strict.ok(killCall, '預設下殺須以spawnSync列舉子孫(POSIX)或呼叫taskkill.exe(win32)')

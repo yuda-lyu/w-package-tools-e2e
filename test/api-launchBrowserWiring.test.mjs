@@ -12,7 +12,7 @@ import withHostLang from './tools/withHostLang.mjs'
 //[LB04]: 替身以 next() 走真路徑, 真啟動 headless shell
 //[LB07]、[LB07c]: 子行程內不掛替身之真路徑, 真啟動 headless shell, 讀 Playwright 之 <launching> 紀錄驗實際命令列(含語系開關恰一個)
 //[LB09]～[LB12]: 語系旗標(--lang=zh-TW)與呼叫端自給語系(opt.args、opt.lang)之合併, 以替身取 w-playwright 合併後之 args(R-LB-6)
-//[LB13]: installTimeout(autoInstall 之整體安裝上限; 排程第 636 項 ⑤)與 w-playwright 自用鍵之原樣傳遞(spy 不啟動; 替身層驗自用鍵不轉傳)
+//[LB13]: installTimeout(autoInstall 之整體安裝上限; 使用端之回饋 ⑤)與 w-playwright 自用鍵之原樣傳遞(spy 不啟動; 替身層驗自用鍵不轉傳)
 //本檔只啟動 headless shell(無頭、未給通道), 不啟動真 Chrome、Edge、完整 Chromium
 
 
@@ -59,15 +59,15 @@ let SIX = [
 ]
 
 
-//LANG_SW, 語系旗標之契約值(固定應用程式語系為 zh-TW; 排程第 585 項; 獨立於 src/chromiumLaunchArgs.mjs)
+//LANG_SW, 語系旗標之契約值(固定應用程式語系為 zh-TW; 使用端之回饋; 獨立於 src/chromiumLaunchArgs.mjs)
 let LANG_SW = '--lang=zh-TW'
 
 
-//SEVEN, 六旗標＋語系旗標(第 585 項時之旗標組全體; 排程第 636 項 ⑦ 於其後附加 SMOOTH, 故為旗標組之前七項)
+//SEVEN, 六旗標＋語系旗標(使用端之回饋時之旗標組全體; 使用端之回饋 ⑦ 於其後附加 SMOOTH, 故為旗標組之前七項)
 let SEVEN = [...SIX, LANG_SW]
 
 
-//SMOOTH, 關閉平滑捲動之旗標(排程第 636 項 ⑦: 鍵盤與滾輪之捲動即時到位, 測試不因動畫相位而時序競賽; 附於旗標組之末, 獨立於 src/chromiumLaunchArgs.mjs)
+//SMOOTH, 關閉平滑捲動之旗標(使用端之回饋 ⑦: 鍵盤與滾輪之捲動即時到位, 測試不因動畫相位而時序競賽; 附於旗標組之末, 獨立於 src/chromiumLaunchArgs.mjs)
 let SMOOTH = '--disable-smooth-scrolling'
 
 
@@ -298,7 +298,7 @@ describe('launchBrowser 經 w-playwright(接線)', function() {
     })
 
     it('[LB13] opt.installTimeout(autoInstall之整體安裝上限)與w-playwright之自用鍵(debug、funLog、onTrace)原樣送給wpw.launchChromium(含0、數字字串、無效值; 不解讀、不補預設、不改寫); 未給時不帶該鍵(預設INSTALL_BUDGET_MS由w-playwright採用); 經w-playwright後不轉傳給BrowserType(為自用鍵)', async function() {
-        //需求(排程第 636 項 ⑤): installTimeout 之傳遞——本函數之 ...opt 本即原樣交出, 以測試釘住, 防日後加入白名單或預設而丟鍵
+        //需求(使用端之回饋 ⑤): installTimeout 之傳遞——本函數之 ...opt 本即原樣交出, 以測試釘住, 防日後加入白名單或預設而丟鍵
         let values = [900000, 12345, 0, '5000', -1, 'abc', null, undefined, NaN, Infinity]
         for (let v of values) {
             await withSpy(async (raw) => {
@@ -523,7 +523,7 @@ describe('launchBrowser 經 w-playwright(接線)', function() {
         }
     })
 
-    //以下為語系旗標(--lang=zh-TW; 排程第 585 項)之接線案 [LB09]～[LB12]: 皆用替身(不啟動瀏覽器), 取 w-playwright 合併後之 args; 真瀏覽器之語系與字型見 e2e-launchBrowserLang.test.mjs
+    //以下為語系旗標(--lang=zh-TW; 使用端之回饋)之接線案 [LB09]～[LB12]: 皆用替身(不啟動瀏覽器), 取 w-playwright 合併後之 args; 真瀏覽器之語系與字型見 e2e-launchBrowserLang.test.mjs
     //langArgs, 合併後 args 之語系開關(依 args 內順序)
     function langArgs(o) {
         return o.args.filter(isLangArg)

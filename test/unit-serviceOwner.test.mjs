@@ -124,7 +124,7 @@ describe('就緒核對(judgePortOwner)', function() {
         let calls = []
         let r = judge(100, [], TABLE, calls)
         assert.strict.equal(r.result, 'none')
-        //訊息寫實際成因: 僅綁定未監聽之 socket; TIME_WAIT 實測不是成因(pe312 查實)
+        //訊息寫實際成因: 僅綁定未監聽之 socket; TIME_WAIT 實測不是成因(使用端之回饋 查實)
         assert.strict.ok(r.owners.includes('查無監聽者') && r.owners.includes('僅綁定未監聽'), r.owners)
         assert.strict.ok(!calls.some((c) => c.src === 'table'))
     })
@@ -155,7 +155,7 @@ describe('就緒核對(judgePortOwner)', function() {
         assert.strict.ok(r.owners.includes('PID 555 (已不在行程表)'), r.owners)
     })
 
-    //查埠逾時(派工第 5 項): 高負載下 PowerShell 啟動本身要數秒, 不可再因此回 null
+    //查埠逾時(使用端之回饋): 高負載下 PowerShell 啟動本身要數秒, 不可再因此回 null
     it('[SU14] describePortOwners 用共用逾時; 共用逾時長於實測之最長(CPU 4 倍超載之查埠 25.5 秒、CPU 2 倍超載退回舊查法之行程表 35 秒)', function() {
         let calls = []
         describePortOwners(PORT, { exec: mkExec([{ listeners: ['777'], table: TABLE }], calls) })
@@ -646,7 +646,7 @@ describe('reselect 用盡之訊息', function() {
         fs.rmSync(fdRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     })
 
-    //派工第 1 項: 補上觸發本次重選之埠與占用者, 行程內監聽者不必再自行補
+    //使用端之回饋: 補上觸發本次重選之埠與占用者, 行程內監聽者不必再自行補
     it('[SU50] 用盡: 訊息與 err.trigger 含觸發之埠與占用者、原因', function() {
         let { h } = mk()
         assert.throws(() => h.reselect('EADDRINUSE'), (err) => {

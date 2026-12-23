@@ -1,6 +1,6 @@
 # 規則帳本: 截圖就緒條件(樣式表、捲動)、`pollUntil` 每次判斷之期限、child_process 隱藏視窗、`dist/` 工具
 
-2026-11-24 twe1(主控排程第 529、504、604 項①～④;需求出處為使用端回報).API 細節見 `README.md` §1.1、§1.3、§2.3、§5 之 2026-11-24 條與各模組 JSDoc.
+2026-11-24 twe1(使用端之回饋～④;需求出處為使用端回報).API 細節見 `README.md` §1.1、§1.3、§2.3、§5 之 2026-11-24 條與各模組 JSDoc.
 
 ## 1. 規則與測試對照
 
@@ -12,9 +12,9 @@
 | R-RD-2b 量框前未就緒告警 | `captureStableWithBox` 量框前之等待仍有載入中或失敗者即印 `[style-not-ready] captureStableWithBox 量框前…`(框可能依素頁版面) | `src/captureStableWithBox.mjs` | `[RS-04]` |
 | R-RD-4 捲入前等捲動結束 | `captureStableWithBox` 有捲入對象(第一個目標非矩形且有 `scroll`)時,於 tall 判定與 `scrollIntoViewIfNeeded` 之前呼叫 `waitScrollIdle`(預設開,`waitScrollIdle:false` 關);逾時(`scrollIdleTimeoutMs`,3000)印 `[box-scroll-busy]` 續行 | `src/captureStableWithBox.mjs` | `[SI-01]`(平滑捲動跑完至 600)、`[SI-02]`(關閉即被截斷)、`[SI-03]`(無捲動時開關之量框相同)、`[SI-04]`、`[SI-05]`(矩形目標不呼叫) |
 | R-RD-5 捲動靜止之判定 | document 之 capture 階段監聽 scroll;連續 `quietFrames`(3)個影格無 scroll 即靜止;硬逾時回 `idle:false`;頁面隱藏(rAF 停擺)而 250ms 內無影格即判靜止,可見而影格晚到者照常等(硬逾時兜底)——不懸置 | `src/waitScrollIdle.mjs` | `[SI-03]`(開關截圖逐位元相同)、`[SI-04]` |
-| R-PU-1 每次判斷之期限 | 每次判斷與 `min(attemptTimeout, 距整體逾時之剩餘)`(未給 `attemptTimeout` 時為剩餘)競賽;整體逾時一到即拋錯,訊息註明「最後一次判斷未於期限內完成」;單次期限先到則續輪詢;`timeout`、`interval`、`attemptTimeout` 限於大於 0 且不超過 2147483647 之數字或十進位數字字串(2026-12-21 起,與其他等待類函數同規則〔N2、K4〕;原「`timeout` 為 Infinity 照常輪詢」為夾上限之副作用,已取消;te1410b 起 Infinity 與超界等給了而無效者視為未給、取預設〔`timeout` 30000、`interval` 200〕,不拋錯,見 R-PU-3),故單次期限不再另夾上限 | `src/pollUntil.mjs` | `unit-harnessHelpers` `[PU-A1]`、`[PU-A2]`、`[PU-A3]`、`[PU-A5]`、`[PU-A8]`、`[PU-A10]`～`[PU-A14]` |
+| R-PU-1 每次判斷之期限 | 每次判斷與 `min(attemptTimeout, 距整體逾時之剩餘)`(未給 `attemptTimeout` 時為剩餘)競賽;整體逾時一到即拋錯,訊息註明「最後一次判斷未於期限內完成」;單次期限先到則續輪詢;`timeout`、`interval`、`attemptTimeout` 限於大於 0 且不超過 2147483647 之數字或十進位數字字串(2026-12-21 起,與其他等待類函數同規則〔N2、K4〕;原「`timeout` 為 Infinity 照常輪詢」為夾上限之副作用,已取消;使用端之回饋 起 Infinity 與超界等給了而無效者視為未給、取預設〔`timeout` 30000、`interval` 200〕,不拋錯,見 R-PU-3),故單次期限不再另夾上限 | `src/pollUntil.mjs` | `unit-harnessHelpers` `[PU-A1]`、`[PU-A2]`、`[PU-A3]`、`[PU-A5]`、`[PU-A8]`、`[PU-A10]`～`[PU-A14]` |
 | R-PU-2 被放棄之判斷 | 被放棄者 `ctx.signal` abort;其後完成之值忽略、其後之 reject 已攔下(不成為 unhandledRejection);期限內完成者 signal 不 abort;被放棄不清除此前之錯誤(逾時訊息兩者並列) | 同上 | `[PU-A1]`、`[PU-A3]`、`[PU-A4]`、`[PU-A9]` |
-| R-PU-3 期限內完成者行為不變 | 回傳值、錯誤訊息格式、`lastErr` 之覆寫規則(拋錯〔含 reject(undefined)〕覆寫、falsy 不清除)與改版前相同;`fn` 同步呼叫(時點同改版前);`timeout`、`interval`、`attemptTimeout` 給了而無效(非正數、非數字、`Infinity`、`NaN`、超界、十六進位字串等)一律視為未給(K3,不拋錯:`timeout` 30000、`interval` 200、`attemptTimeout` 取未給;2026-12-21 te1410b 起,te1410 首版曾令 `timeout`／`interval` 拋 `…must be a positive number not above 2147483647`,已取消),null／undefined 視為未給;`label`、`fn` 為必須參數,無效仍拋錯 | 同上 | 既有 `pollUntil` 6 案、`[PU-A6]`、`[PU-A7]`、`[PU-A10]`、`[PU-A13]`、`[PU-A14]`、「參數檢核」 |
+| R-PU-3 期限內完成者行為不變 | 回傳值、錯誤訊息格式、`lastErr` 之覆寫規則(拋錯〔含 reject(undefined)〕覆寫、falsy 不清除)與改版前相同;`fn` 同步呼叫(時點同改版前);`timeout`、`interval`、`attemptTimeout` 給了而無效(非正數、非數字、`Infinity`、`NaN`、超界、十六進位字串等)一律視為未給(K3,不拋錯:`timeout` 30000、`interval` 200、`attemptTimeout` 取未給;2026-12-21 使用端之回饋 起,使用端之回饋 首版曾令 `timeout`／`interval` 拋 `…must be a positive number not above 2147483647`,已取消),null／undefined 視為未給;`label`、`fn` 為必須參數,無效仍拋錯 | 同上 | 既有 `pollUntil` 6 案、`[PU-A6]`、`[PU-A7]`、`[PU-A10]`、`[PU-A13]`、`[PU-A14]`、「參數檢核」 |
 | R-CP-1 child_process 隱藏視窗 | 本庫 `src/`、`tools/`、`toolg/`、`test/*.test.mjs`、`test/tools/*.mjs` 之每一處起子行程之呼叫(child_process 全家,含別名 `spawnSyncFn = spawnSync`、`exec = execSync` 與命名空間 `cp.spawn`)皆帶 `windowsHide: true`;JSDoc 範例同 | 各檔 | `unit-childProcHide` `[CP-S1]`(盤點器之鑑別力)、`[CP-S2]`(全庫,防空集合:檔數 ≥ 50、呼叫數 ≥ 40、`runIsolatedE2e` 恰 2 處);`unit-harnessHelpers` `[RI-W1]`(注入,兩條路徑兩平台) |
 | R-DS-1 dist 過期告警 | `warnDistStale` 依最新修改時間判斷,印 `[dist-stale]`、不擋不拋;`no-dist` 亦告警;`no-src` 不告警;讀取失敗回 `reason:'error'` 並告警;不跟進目錄連結;`ignore` 之 RegExp 每次歸零 `lastIndex` | `src/warnDistStale.mjs` | `unit-distTools` `[DS-01]`～`[DS-07]` |
 | R-DG-1 原位元組還原 | `restore` 清空 `dist/` 後寫回、還原修改時間,回驗檔案清單、目錄清單、逐檔 sha256 與修改時間,通過才刪備份;不符即拋錯並保留備份 | `src/createDistGuard.mjs` | `[DG-01]`、`[DG-06]`、`[DG-08]` |
@@ -22,7 +22,7 @@
 | R-DG-3 連結與路徑守門 | `dist/`、`buildDir` 內有目錄連結即拋錯不處理(還原前亦檢查); `dist/`、`snapDir`、`buildDir` 本身須為實體資料夾, 連結(含 `lstat` 回報為資料夾之掛載點型目錄連結; `isRealDir` ＝資料夾且非 `isLinkPath`, 判法見 `rulebook_shard.md` S-L2)同樣拒絕;`distDir`、`snapDir` 皆須在 `projRoot` 之內且不得為 `projRoot`(`distDir` 亦不得為磁碟根或 `projRoot` 之祖先);`snapDir`／`distDir`／`buildDir` 不得相同或互為祖孫;刪 `snapDir` 前確認其內只有 `files`、`manifest.json(.tmp)` | 同上 | `[DG-07]`、`[DG-09]`、`[DG-10]`、`[DG-22]`～`[DG-24]` |
 | R-DG-4 暫時覆蓋 | `useBuild` 須先 `start`;`replace` 使 `dist/` 與建置完全相同,`overlay` 只覆蓋同名檔 | 同上 | `[DG-05]` |
 | R-DG-5 持有者 | manifest 記錄持有者 PID;他行程之 `start` 見持有者存活即拋錯(不自癒、不動 dist);PID 重用之誤判只會使其拒絕 | 同上 | `[DG-11]` |
-| R-K3 新 opt 之非預期輸入 | 依 `dspec/輸入參數之檢測機制.md` K3 視為未給、改用預設不拋錯:`pollUntil` 之 `timeout`／`interval`／`attemptTimeout`(`timeout`／`interval` 自 2026-12-21 te1410b 起)、`captureStable` 之 `waitStylesFn`／`styleTimeoutMs`、`captureStableWithBox` 之 `waitScrollIdleFn`／`scrollIdleTimeoutMs`、`waitStyleSheets`／`waitScrollIdle` 之 opt、`warnDistStale` 之全部 opt;**例外**:`createDistGuard` 之路徑類 opt 與 `useBuild` 之 `buildDir`／`mode` 給了而無效即拋錯(遞迴刪除之對象,比照 K3 之安全例外) | 各檔 | `[PU-A6]`、`[RS-12]`、`[SI-05]`、`[DS-06]`、`[DG-09]` |
+| R-K3 新 opt 之非預期輸入 | 依 `dspec/輸入參數之檢測機制.md` K3 視為未給、改用預設不拋錯:`pollUntil` 之 `timeout`／`interval`／`attemptTimeout`(`timeout`／`interval` 自 2026-12-21 使用端之回饋 起)、`captureStable` 之 `waitStylesFn`／`styleTimeoutMs`、`captureStableWithBox` 之 `waitScrollIdleFn`／`scrollIdleTimeoutMs`、`waitStyleSheets`／`waitScrollIdle` 之 opt、`warnDistStale` 之全部 opt;**例外**:`createDistGuard` 之路徑類 opt 與 `useBuild` 之 `buildDir`／`mode` 給了而無效即拋錯(遞迴刪除之對象,比照 K3 之安全例外) | 各檔 | `[PU-A6]`、`[RS-12]`、`[SI-05]`、`[DS-06]`、`[DG-09]` |
 | R-D3 訊息遮罩 | `captureStable` 之 `[style-not-ready]` 告警與拋錯訊息含頁面之網址(外來值),經 wsemi `maskDiagText`(只遮憑證與查詢秘密值,一般網址不變;`dspec/診斷輸出與遮罩.md` D3) | `src/captureStable.mjs` | `[RS-12]` |
 | R-DG-6 manifest 損毀 | 無法解析即拋帶路徑之錯誤,`start`／`restore`／`status` 皆然,不當成無備份、不動 dist 與備份 | 同上 | `[DG-12]` |
 | R-DG-7 路徑內判定 | R-DG-3 之「之內」「祖孫」一律經 wsemi `isPathInside` 以路徑分段判定;「本身亦算」寫為 `path.relative(a,b)===''` 或 `isPathInside(a,b)`(單一擁有者 `isSameOrAncestor`,不另寫分段或字串前綴比對);名稱以 `..` 起首(`..dist`、`...`)屬內;Windows 不分大小寫;含 NUL 之路徑於建立時即拒收;只判字串,不解析連結 | 同上 `isSameOrAncestor` | `[DG-14]`～`[DG-21]` |
@@ -103,7 +103,7 @@
 
 ## 5. 變更紀錄
 
-- 2026-11-30 pte737b:R-DG-3 增「`dist/`、`snapDir`、`buildDir` 本身為掛載點型目錄連結者同樣拒絕」.
-- 2026-11-30 pte737:R-DG-7(路徑內判定改經 wsemi `isPathInside`;README §5 之 2026-11-30 條).
+- 2026-11-30 使用端之回饋:R-DG-3 增「`dist/`、`snapDir`、`buildDir` 本身為掛載點型目錄連結者同樣拒絕」.
+- 2026-11-30 使用端之回饋:R-DG-7(路徑內判定改經 wsemi `isPathInside`;README §5 之 2026-11-30 條).
 - 2026-11-24 twe1:建立本檔(R-RD-1～5、R-PU-1～3、R-CP-1、R-DS-1、R-DG-1～4).修前(HEAD 之 `src/`、`test/` 加本輪新測試)17 failing、`unit-distTools` 模組不存在;修後 `npm test` 883 passing.同輪依獨立複審(sonnet)補:R-PU-1 計時器上限、R-PU-2 不清除此前錯誤、R-RD-3 `sheet` 留 null 之失敗、R-RD-2b、R-RD-5 只於隱藏頁判無影格為靜止、R-DS-1 `lastIndex`、R-DG-3 projRoot 之內與 snapDir 內容核對、R-DG-5、R-DG-6、修改時間回驗;主責自查補 R-K3、R-D3.
 - 變異(2026-11-24,`./tmp` 鏡像根逐項植入、以鏡像根為工作目錄跑對應檔):64 項,擊殺 57、存活 7——等價 3(`file:` 無 Resource Timing 紀錄而 http(s) 限定無從觸發;Dirent 之連結既非目錄亦非檔而「略過連結」拿掉仍不跟進;Windows 之 `copyFileSync` 保留修改時間而 `utimes` 拿掉仍相同〔非 Windows 未驗〕)、缺口 4(等待中之 error 記錄〔Resource Timing 寬限兜底,只縮短等待〕、寬限值〔剖析中之大樣式表〕、可見頁面無影格〔高負載〕、修改時間之回驗〔`utimes` 失敗才觸發〕;皆無可確定重現之案,記為已知).

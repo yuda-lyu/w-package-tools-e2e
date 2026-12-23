@@ -1,4 +1,6 @@
 import assert from 'assert'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 import pageHasText from './pageHasText.mjs'
 import collectDomText from './collectDomText.mjs'
 
@@ -10,8 +12,8 @@ import collectDomText from './collectDomText.mjs'
  *
  * @param {Page} page 輸入Playwright之Page
  * @param {Object} spec 輸入期望物件{mode,value}，mode為'text'或'absentText'
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.label=''] 輸入錯誤訊息用之案例標籤字串，預設''
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {String} [opt.label=''] 輸入錯誤訊息用之案例標籤字串，非字串視為未給，預設''
  * @returns {Promise} 回傳Promise，符合時resolve，不符時reject斷言錯誤
  * @example
  *
@@ -21,7 +23,8 @@ import collectDomText from './collectDomText.mjs'
  *
  */
 async function assertTextSpec(page, spec, opt = {}) {
-    let { label = '' } = opt
+    let rd = getOptReader('w-package-tools-e2e assertTextSpec', opt)
+    let label = rd('label', '', isstr, 'a string', '\'\'')
     if (!spec || (spec.mode !== 'text' && spec.mode !== 'absentText')) {
         throw new Error('assertTextSpec: invalid spec.mode: must be one of text, absentText')
     }

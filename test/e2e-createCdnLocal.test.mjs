@@ -699,7 +699,7 @@ describe('e2e-createCdnLocal', function() {
         }
     })
 
-    it('[CE16c] README 首選寫法 wpw.onBrowserCreated((t) => cdn.routeBrowser(t)) 經真 w-playwright(排程第 636 項 ⑤): launchBrowser() 啟動者已掛路由並由本地副本供應; 自設之 setBrowserTypeForTest 替身直呼 next() 亦生效(鉤子與替身正交, 不同於 [CE16b] 之替換漏接); 持久入口之 BrowserContext 亦然; restore() 後不再掛', async function() {
+    it('[CE16c] README 首選寫法 wpw.onBrowserCreated((t) => cdn.routeBrowser(t)) 經真 w-playwright(使用端之回饋 ⑤): launchBrowser() 啟動者已掛路由並由本地副本供應; 自設之 setBrowserTypeForTest 替身直呼 next() 亦生效(鉤子與替身正交, 不同於 [CE16b] 之替換漏接); 持久入口之 BrowserContext 亦然; restore() 後不再掛', async function() {
         let restoreHook = wpw.onBrowserCreated((t) => cdn.routeBrowser(t))
         hookRestore = restoreHook
         try {
@@ -751,6 +751,87 @@ describe('e2e-createCdnLocal', function() {
 
         //4. restore() 後不再掛(重複呼叫無作用)
         restoreHook()
+        browser = await launchBrowser()
+        assert.strictEqual(cdn.isRouted(browser), false, '還原後啟動者不再經鉤子掛路由')
+    })
+
+    it('[CE19] install / suspendInstall(R-CL-17)經真 w-playwright 與真瀏覽器: 安裝後 launchBrowser() 啟動者已掛路由並由本地副本供應(含自設替身直呼 next() 者與持久入口); restore() 後不再掛; suspendInstall 期間啟動者未掛、之後啟動者又已掛; stats().routed 逐項計數', async function() {
+        let r0 = cdn.stats().routed
+        let restore = cdn.install({ wpw })
+        hookRestore = restore //afterEach 兜底(鉤子為全域清單, 模組層之單一安裝名額亦須釋出; 還原函數可重複呼叫)
+        try {
+            assert.strictEqual(cdn.stats().installed, true)
+
+            //1. 安裝後: launchBrowser() 啟動者已掛路由(await 鉤子後才回傳), 頁面由本地副本供應
+            browser = await launchBrowser()
+            assert.strictEqual(cdn.isRouted(browser), true, '安裝後啟動者應已掛路由')
+            let page = await browser.newPage()
+            await page.setContent(`<script src="${HOST}/pkg-1@1.0.1/dist/f1.js"></script>`, { waitUntil: 'load' })
+            assert.strictEqual(await page.evaluate(() => window.__fx1), 'v1', '由本地副本供應')
+            cdn.assertNoViolation(mark)
+            await browser.close()
+            browser = null
+
+            //2. 自設之替身直呼 next(): 鉤子套在最終回傳者上, 仍生效
+            let restoreFake = wpw.setBrowserTypeForTest({ launch: (o, next) => next() })
+            try {
+                browser = await launchBrowser()
+                assert.strictEqual(cdn.isRouted(browser), true, '自設替身直呼 next() 亦應掛路由')
+                await browser.close()
+                browser = null
+            }
+            finally {
+                restoreFake()
+            }
+
+            //3. 持久入口: 鉤子之 target 為持久 BrowserContext
+            let persistent = await wpw.launchChromiumPersistent('', { headless: true })
+            try {
+                assert.strictEqual(cdn.isRouted(persistent), true, '持久入口之 BrowserContext 應掛路由')
+            }
+            finally {
+                await persistent.close().catch(() => {})
+            }
+
+            //4. 暫停期間: 啟動者未掛路由; 暫停結束後鉤子復裝, 之後啟動者又已掛
+            let during = null
+            let out = await cdn.suspendInstall(async () => {
+                assert.strictEqual(cdn.stats().installed, false, '暫停期間 installed 為 false')
+                let b = await launchBrowser()
+                try {
+                    during = cdn.isRouted(b)
+                }
+                finally {
+                    await b.close().catch(() => {})
+                }
+                return 'fn-result'
+            })
+            assert.strictEqual(out, 'fn-result', '回傳 fn 之結果')
+            assert.strictEqual(during, false, '暫停期間啟動者不應掛路由')
+            assert.strictEqual(cdn.stats().installed, true, '暫停結束後復裝')
+            browser = await launchBrowser()
+            assert.strictEqual(cdn.isRouted(browser), true, '暫停結束後啟動者又已掛路由')
+            let p4 = await browser.newPage()
+            await p4.setContent(`<script src="${HOST}/pkg-2@1.0.2/dist/f2.js"></script>`, { waitUntil: 'load' })
+            assert.strictEqual(await p4.evaluate(() => window.__fx2), 'v2')
+            cdn.assertNoViolation(mark)
+            await browser.close()
+            browser = null
+
+            //5. stats().routed: 啟動 1(步驟 1) + 2(步驟 2) + 持久 1(步驟 3) + 暫停後 1(步驟 4) = 4 次呼叫, 皆新掛; 暫停期間之啟動不經鉤子不計
+            let r1 = cdn.stats().routed
+            assert.deepStrictEqual(
+                { calls: r1.calls - r0.calls, attached: r1.attached - r0.attached, repeated: r1.repeated - r0.repeated, failed: r1.failed - r0.failed },
+                { calls: 4, attached: 4, repeated: 0, failed: 0 },
+            )
+        }
+        finally {
+            restore()
+        }
+
+        //6. restore() 後不再掛(重複呼叫無作用)
+        restore()
+        assert.strictEqual(cdn.stats().installed, false)
         browser = await launchBrowser()
         assert.strictEqual(cdn.isRouted(browser), false, '還原後啟動者不再經鉤子掛路由')
     })

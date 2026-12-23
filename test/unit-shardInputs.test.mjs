@@ -51,7 +51,7 @@ describe('unit-shardInputs', function() {
         fs.rmSync(fdTmp, { recursive: true, force: true })
     })
 
-    describe('availMemGb(第 3 項)', function() {
+    describe('availMemGb', function() {
 
         let root
         before(function() {
@@ -109,7 +109,7 @@ describe('unit-shardInputs', function() {
 
     })
 
-    describe('root 須為資料夾(第 4 項)', function() {
+    describe('root 須為資料夾', function() {
 
         let M_ROOT = 'runShardedE2e: invalid opt.root: must be an existing directory'
 
@@ -140,7 +140,7 @@ describe('unit-shardInputs', function() {
 
     })
 
-    describe('workDir、outDir(第 5 項)', function() {
+    describe('workDir、outDir', function() {
 
         let root
         before(function() {

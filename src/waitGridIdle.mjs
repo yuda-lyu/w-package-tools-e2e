@@ -1,3 +1,9 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
+
+
 /**
  * 【ag-grid】等表格靜止：以「內容簽章＋版面幾何」每intervalMs取樣一次，連續stableMs毫秒完全相同才放行
  *
@@ -7,10 +13,10 @@
  * requireSelector未出現、儲存格數少於minCells或(requireScrollLeftZero時)水平捲動量不為0之取樣視為未就緒並重新計時；逾時拋錯
  *
  * @param {Page} page 輸入Playwright之Page
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.stableMs=1000] 輸入須連續相同之毫秒數，預設1000
- * @param {Number} [opt.intervalMs=100] 輸入取樣間隔毫秒數，預設100
- * @param {Number} [opt.timeout=15000] 輸入逾時毫秒數，預設15000
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性；給了而無效(型別不符、超出範圍)之鍵取預設、不拋錯，預設{}
+ * @param {Number} [opt.stableMs=1000] 輸入須連續相同之毫秒數(0至2147483647)，預設1000
+ * @param {Number} [opt.intervalMs=100] 輸入取樣間隔毫秒數(0至2147483647)，預設100
+ * @param {Number} [opt.timeout=15000] 輸入逾時毫秒數(0至2147483647)，預設15000
  * @param {String} [opt.scope=''] 輸入限定範圍之選擇器前綴字串(例如對話框內之表格)，預設''
  * @param {String} [opt.requireSelector=null] 輸入須已出現之選擇器字串(例如某欄之標頭)，預設null
  * @param {Number} [opt.rowIndex=0] 輸入納入簽章之列row-index，預設0
@@ -25,16 +31,16 @@
  *
  */
 async function waitGridIdle(page, opt = {}) {
-    let {
-        stableMs = 1000,
-        intervalMs = 100,
-        timeout = 15000,
-        scope = '',
-        requireSelector = null,
-        rowIndex = 0,
-        minCells = 0,
-        requireScrollLeftZero = false,
-    } = opt
+    //opt 須為一般物件(非一般物件各鍵視為未給)且只讀自有屬性; 給了而無效(型別不符、超出範圍)之鍵取預設、不拋錯
+    let rd = getOptReader('w-package-tools-e2e waitGridIdle', opt)
+    let stableMs = rd.num('stableMs', 1000, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let intervalMs = rd.num('intervalMs', 100, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let timeout = rd.num('timeout', 15000, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let scope = rd('scope', '', isstr, 'a string', '\'\'')
+    let requireSelector = rd('requireSelector', null, isestr, 'a non-empty string', 'null')
+    let rowIndex = rd.int('rowIndex', 0, { use: 'safe', min: 0 }, 'a non-negative integer')
+    let minCells = rd.int('minCells', 0, { use: 'safe', min: 0 }, 'a non-negative integer')
+    let requireScrollLeftZero = rd('requireScrollLeftZero', false, isbol, 'a boolean', 'false')
     let ok = await page.evaluate(async (o) => {
         let sel = (s) => (o.scope ? `${o.scope} ${s}` : s)
         let rect = (e) => {

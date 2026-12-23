@@ -3,11 +3,13 @@ import path from 'path'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
 import fsGetEntryKind from 'wsemi/src/fsGetEntryKind.mjs'
-import fsGetFileHashSync from 'wsemi/src/fsGetFileHashSync.mjs'
+import fsGetFileHash from 'wsemi/src/fsGetFileHash.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
 import pidExists from './pidExists.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -16,7 +18,7 @@ const SNAP_ENTRIES = ['files', MANIFEST, `${MANIFEST}.tmp`] //snapDir 內只會�
 
 
 //檔案之 sha256(十六進位小寫); 檔案不存在或無法讀取即拋錯
-let sha256 = (fp) => fsGetFileHashSync(fp, { type: 'sha256' })
+let sha256 = (fp) => fsGetFileHash(fp, { type: 'sha256', useSync: true })
 
 
 //遞迴列出 dir 下之檔案與目錄(相對路徑、正斜線、已排序); 遇連結(symlink、junction)或非一般檔案即拋錯(不跟進、不處理)
@@ -66,7 +68,7 @@ function isRealDir(fp) {
  * dist/ 之暫時覆蓋與原位元組還原：測前備份 dist/(逐檔原位元組＋sha256)，測試期間可由建置或 useBuild 覆蓋，
  * 測後 restore 清空 dist/ 並寫回、逐檔 sha256 回驗、確認無多餘檔與目錄；崩潰(被強制結束)後下次 start 自動先還原(自癒)
  *
- * why(排程第 604 項④，2026-11-24)：以後端 serve 已建置之 dist/ 開頁之 e2e，要驗現行 src/ 時須以新建置暫時覆蓋入版控之 dist/，
+ * why(使用端之回饋，2026-11-24)：以後端 serve 已建置之 dist/ 開頁之 e2e，要驗現行 src/ 時須以新建置暫時覆蓋入版控之 dist/，
  * 測後須回到原位元組(否則 git status 多出刪改與未追蹤之雜湊檔，每次連動跟跑都要人工還原)。各使用端原各自手寫(備份＋還原＋回驗)，
  * 收斂為本函數(參考使用端之 distGuard 與 swap-dist 兩種作法)。
  * 崩潰安全：備份之 manifest 最後才寫(先寫暫存名再改名)，存在即代表備份完整；備份於 restore 回驗通過後才刪除。
@@ -82,7 +84,7 @@ function isRealDir(fp) {
  * 比照輸入參數檢測規格之「安全相關 opt 為 K3 之例外」，不改用預設；log、onStep 非函數者視為未給。
  * manifest 無法解析時拋錯並保留備份(不當成無備份)。只還原檔案之位元組與修改時間(兩者皆回驗)；目錄之修改時間不還原(git 不追蹤)。
  *
- * @param {Object} [opt={}] 輸入設定物件，預設{}
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}，只讀其自有屬性；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件即拋錯invalid opt: must be a readable object，先於任何備份與刪除)，預設{}
  * @param {String} [opt.projRoot=process.cwd()] 輸入專案根目錄字串，預設process.cwd()
  * @param {String} [opt.distDir='dist'] 輸入建置輸出目錄字串(相對projRoot或絕對)，預設'dist'
  * @param {String} [opt.snapDir='test/_tmp/dist-guard'] 輸入備份目錄字串(相對projRoot或絕對；測試中介資料之落點，應已被gitignore)，預設'test/_tmp/dist-guard'
@@ -101,18 +103,28 @@ function isRealDir(fp) {
  *
  */
 function createDistGuard(opt = {}) {
-    let {
-        projRoot = process.cwd(),
-        distDir = 'dist',
-        snapDir = path.join('test', '_tmp', 'dist-guard'),
-        log = console.log,
-        onStep = null,
-    } = opt
-    for (let [k, v] of [['projRoot', projRoot], ['distDir', distDir], ['snapDir', snapDir]]) {
-        if (typeof v !== 'string' || v === '') {
-            throw new Error(`createDistGuard: invalid opt.${k}: must be a non-empty string`)
+    //opt 須為一般物件(undefined、null 為未給)且只讀自有屬性
+    //  projRoot、distDir、snapDir 為遞迴刪除之對象(K3 之例外): 給了而無效(非字串、空字串、null 等)或 opt 非一般物件(V4)即拒絕(先於任何備份、刪除與寫入); log、onStep 非函數者視為未給
+    //  含 NUL 之字串維持改版前之處置(字串型別檢測通過, 隨後於路徑內判定以固定訊息拒絕, 見 unit-distTools DG-18), 故不用 rd.strictPath(其 NUL 專用訊息會改變既有訊息)
+    let rd = getOptReader('w-package-tools-e2e createDistGuard', opt)
+    let readPath = (key, def) => {
+        try {
+            let v = rd.strict(key, def, isestr, 'a non-empty string')
+            if (rd.read(key) === null) { //null 於此亦拒(同改版前: 給了 null 即拋 invalid opt.<key>), 不悄悄改用預設
+                throw new Error(`invalid opt.${key}: must be a non-empty string`)
+            }
+            return v
+        }
+        catch (err) {
+            throw new Error(`createDistGuard: ${err.message}`)
         }
     }
+    let projRoot = readPath('projRoot', process.cwd())
+    let distDir = readPath('distDir', 'dist')
+    let snapDir = readPath('snapDir', path.join('test', '_tmp', 'dist-guard'))
+    let logRaw = rd.read('log')
+    let log = logRaw === undefined ? console.log : logRaw
+    let onStep = rd.read('onStep') ?? null
     let fdProj = path.resolve(projRoot)
     let fdDist = path.resolve(projRoot, distDir)
     let fdSnap = path.resolve(projRoot, snapDir)
@@ -294,9 +306,17 @@ function createDistGuard(opt = {}) {
     }
 
     let useBuild = (buildDir, uopt = {}) => {
-        let { mode = 'replace' } = uopt || {}
-        if (mode !== 'replace' && mode !== 'overlay') {
-            throw new Error('createDistGuard: invalid opt.mode: must be one of replace, overlay')
+        //mode 決定是否清空 dist(K3 之例外): 給了而無效或 uopt 非一般物件(V4)即拋錯, 不改用預設
+        let mode = 'replace'
+        try {
+            let rdu = getOptReader('w-package-tools-e2e createDistGuard.useBuild', uopt)
+            mode = rdu.strictEnum('mode', 'replace', ['replace', 'overlay'], 'one of replace, overlay')
+            if (rdu.read('mode') === null) { //null 亦拒(同改版前), 不悄悄改用預設
+                throw new Error('invalid opt.mode: must be one of replace, overlay')
+            }
+        }
+        catch (err) {
+            throw new Error(`createDistGuard: ${err.message}`)
         }
         if (!fs.existsSync(fpM)) {
             throw new Error('createDistGuard: useBuild 前須先 start()(備份 dist)')

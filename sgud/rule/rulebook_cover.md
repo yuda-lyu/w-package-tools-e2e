@@ -1,6 +1,6 @@
 # 規則帳本:被蓋住檢查(`captureStableWithBox` 之 `coverCheck`)
 
-編列依據:排程第 476 項(pte1107,2026-12-12;Gitea #151 之延伸:紅框目標之上緣被固定標題帶、黏性表頭、浮出面板等蓋住而中心未蓋住者,過去照樣通過,紅框落在蓋住者上);全域技能 role-coder-for-test-e2e §7.3 第 5 條(目標須完整在可視範圍內).API 與行為變更見 `README.md` §1.1 `captureStableWithBox` 列、§2.6 `E2E_COVER_CHECK`、§5 之 2026-12-12 條.
+編列依據:使用端之回饋(使用端之回饋,2026-12-12;Gitea #151 之延伸:紅框目標之上緣被固定標題帶、黏性表頭、浮出面板等蓋住而中心未蓋住者,過去照樣通過,紅框落在蓋住者上);全域技能 role-coder-for-test-e2e §7.3 第 5 條(目標須完整在可視範圍內).API 與行為變更見 `README.md` §1.1 `captureStableWithBox` 列、§2.6 `E2E_COVER_CHECK`、§5 之 2026-12-12 條.
 
 ## 1. 規則
 

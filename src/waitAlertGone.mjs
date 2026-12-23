@@ -1,3 +1,6 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+
+
 /**
  * 等提示浮窗(wsemi domAlert，即 w-component-vue WAlert／vo.$alert；元素 id 以 alt- 開頭)全部消失
  *
@@ -7,9 +10,9 @@
  * 反應目標即為提示浮窗者不可用本函數(應等其滑入定位後截圖，技能 §8.1)。
  *
  * @param {Object} page 輸入Playwright Page
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.sel='[id^="alt-"]'] 輸入提示浮窗之選擇器字串，預設'[id^="alt-"]'(wsemi domAlert)
- * @param {Number} [opt.timeout=30000] 輸入等待上限毫秒數，預設30000
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {String} [opt.sel='[id^="alt-"]'] 輸入提示浮窗之選擇器字串，給了而非非空字串即拋錯，預設'[id^="alt-"]'(wsemi domAlert)
+ * @param {Number} [opt.timeout=30000] 輸入等待上限毫秒數(0至2147483647)，非預期視為未給，預設30000
  * @returns {Promise} 回傳Promise，浮窗全部消失時resolve；逾時reject(含仍在之浮窗數)
  * @example
  *
@@ -21,7 +24,10 @@
  *
  */
 async function waitAlertGone(page, opt = {}) {
-    let { sel = '[id^="alt-"]', timeout = 30000 } = opt
+    let rd = getOptReader('w-package-tools-e2e waitAlertGone', opt)
+    let selRaw = rd.read('sel')
+    let sel = selRaw === undefined || selRaw === null ? '[id^="alt-"]' : selRaw //未給取預設; 給了而非非空字串即拋錯(維持既有行為)
+    let timeout = rd.num('timeout', 30000, { use: 'timer' }, 'a number from 0 to 2147483647')
     if (typeof sel !== 'string' || sel.trim() === '') {
         throw new Error('waitAlertGone: invalid opt.sel: must be a non-empty selector string')
     }

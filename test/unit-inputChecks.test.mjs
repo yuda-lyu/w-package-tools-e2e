@@ -34,7 +34,7 @@ import { psOut, ok, fakeExec } from './tools/portPidsFake.mjs'
 import { isTableCall, procTableOk } from './tools/procTableFake.mjs'
 
 
-//輸入參數之檢測(主控規格〈輸入參數之檢測機制〉K3、K4、K9、O1、V4; 排程第 896 項、第 1146 項⑫之本套件部分)之單元測試:
+//輸入參數之檢測(主控規格〈輸入參數之檢測機制〉K3、K4、K9、O1、V4; 使用端之回饋之本套件部分)之單元測試:
 //  TE2 pidExists(無效 pid 一律 false, 不得讓 0、負數、空值到達 kill)、TE3 計時毫秒(上限 2147483647, 超過視為未給; 超過即被 Node 改以 1ms 觸發)、
 //  TE9 埠(1 至 65535 之整數, 數字字串轉換一次; 訊息不回顯輸入值)、
 //  TE19～TE21 手寫之 opt 解析與數值檢查(killPortListeners、planE2eShards、waitScrollIdle、waitStyleSheets、waitColResizeOverlay、captureStableWithBox、
@@ -1226,7 +1226,7 @@ describe('unit-inputChecks', function() {
 
     })
 
-    //變異檢查(排程第 896 項)存活者之補案: 各檢查之邊界值、固定詞彙、睡眠之引數與是否被等候
+    //變異檢查(使用端之回饋)存活者之補案: 各檢查之邊界值、固定詞彙、睡眠之引數與是否被等候
     describe('邊界與固定詞彙之補案(變異檢查存活者; TE2、TE3、TE9、TE19、K3、K4、K9)', function() {
 
         it('[IC34] resolveE2ePort: env 須為物件、offsetEnv 須為非空字串, 非預期者取預設; 只在讀預設之 process.env 與預設變數名時登記已取過實際埠之基準埠; 變數名非識別字時訊息不回顯名稱; 超過 65535 之訊息帶變數名', function() {
@@ -1307,6 +1307,24 @@ describe('unit-inputChecks', function() {
             calls = []
             let r2 = killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: [0] })
             assert.deepStrictEqual(r2.killed, ['321'], 'exclude [0] 為合格元素, 其餘照殺')
+        })
+
+        it('[IC49] killPortListeners: port 為必給, 須為 1 至 65535 之整數或其十進位數字字串; 其餘先於任何查詢與下殺拋 invalid port(固定詞彙, 不回顯輸入值); 有效者進入查詢(listenerPids 之無效埠仍回 null 見 [US04])', function() {
+            let M = 'killPortListeners: invalid port: must be an integer from 1 to 65535'
+            //無效: 未給、null、0、負數、超過 65535、小數、NaN、Infinity、空字串、非數字字串、十六進位字串、超界之數字字串、布林、陣列、物件
+            let bads = [undefined, null, 0, -1, 65536, 1.5, NaN, Infinity, '', 'abc', '0x10', '65536', true, [80], {}]
+            for (let bad of bads) {
+                let calls = []
+                assert.throws(() => killPortListeners(bad, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: [] }), (e) => e.message === M, `port=${String(bad)}`)
+                assert.deepStrictEqual(calls, [], `port=${String(bad)}: 先於任何查詢與下殺(不起任何子指令)`)
+            }
+            //有效: 最小、最大、十進位數字字串(皆進入查詢; 無人監聽即不下殺)
+            for (let good of [1, 65535, '11007']) {
+                let calls = []
+                let r = killPortListeners(good, { exec: fakeExec({ lsof: ok(''), kill: ok('') }, calls), platform: 'linux', exclude: [] })
+                assert.deepStrictEqual(r.killed, [], `port=${String(good)}: 無人監聽不下殺`)
+                assert.ok(calls.length >= 1, `port=${String(good)}: 有進入查詢`)
+            }
         })
 
         it('[IC37] planE2eShards: 耗時為 0 或負數視為缺(以已知檔之平均值估算); instances 之 1 為有效(要求 1 個), 4294967296 以上視為未給(取預設 5)', function() {

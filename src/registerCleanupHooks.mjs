@@ -1,4 +1,10 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+
+
+let isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+let isRef = (v) => v !== null && (typeof v === 'object' || typeof v === 'function')
+
 
 /**
  * 註冊e2e收尾之兩條觸發來源與中斷備援：mocha root after(框架環境)、process之exit與中斷訊號
@@ -8,12 +14,12 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 處理器內只能同步收尾(非同步spawn不會被等待)，故cleanup須為同步函數；teardown(可非同步，例如殺後回驗)只用於root after
  *
  * @param {Function} cleanup 輸入同步收尾函數
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.afterTimeoutMs=20000] 輸入root after之逾時毫秒數，預設20000
- * @param {Function} [opt.teardown=null] 輸入root after改呼叫之收尾函數(可回傳Promise)，預設null代表呼叫cleanup
- * @param {Object} [opt.signals={SIGINT:130,SIGTERM:143}] 輸入要處理之訊號與結束碼物件，預設{SIGINT:130,SIGTERM:143}
- * @param {Object} [opt.proc=process] 輸入process物件(供測試注入)，預設process
- * @param {Object} [opt.globals=globalThis] 輸入全域物件(供測試注入)，預設globalThis
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {Number} [opt.afterTimeoutMs=20000] 輸入root after之逾時毫秒數(0至2147483647)，非預期視為未給，預設20000
+ * @param {Function} [opt.teardown=null] 輸入root after改呼叫之收尾函數(可回傳Promise)，非函數視為未給，預設null代表呼叫cleanup
+ * @param {Object} [opt.signals={SIGINT:130,SIGTERM:143}] 輸入要處理之訊號與結束碼物件，非物件或為陣列視為未給，預設{SIGINT:130,SIGTERM:143}
+ * @param {Object} [opt.proc=process] 輸入process物件(供測試注入)，非物件視為未給，預設process
+ * @param {Object} [opt.globals=globalThis] 輸入全域物件(供測試注入)，非物件視為未給，預設globalThis
  * @returns {Object} 回傳物件{mochaAfter}，mochaAfter代表是否已註冊root after
  * @example
  *
@@ -23,13 +29,12 @@ import isfun from 'wsemi/src/isfun.mjs'
  *
  */
 function registerCleanupHooks(cleanup, opt = {}) {
-    let {
-        afterTimeoutMs = 20000,
-        teardown = null,
-        signals = { SIGINT: 130, SIGTERM: 143 },
-        proc = process,
-        globals = globalThis,
-    } = opt
+    let rd = getOptReader('w-package-tools-e2e registerCleanupHooks', opt)
+    let afterTimeoutMs = rd.num('afterTimeoutMs', 20000, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let teardown = rd('teardown', null, isfun, 'a function', 'null')
+    let signals = rd('signals', { SIGINT: 130, SIGTERM: 143 }, isObj, 'an object', '{ SIGINT: 130, SIGTERM: 143 }')
+    let proc = rd('proc', process, isRef, 'an object', 'process')
+    let globals = rd('globals', globalThis, isRef, 'an object', 'globalThis')
 
     let mochaAfter = false
     if (isfun(globals.after)) {

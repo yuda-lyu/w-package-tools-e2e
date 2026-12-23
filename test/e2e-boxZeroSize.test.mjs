@@ -3,7 +3,7 @@ import launchBrowser, { LAUNCH_HOOK_TIMEOUT_MS } from '../src/launchBrowser.mjs'
 import captureStableWithBox from '../src/captureStableWithBox.mjs'
 
 
-//captureStableWithBox 紅框聯集排除尺寸為 0 之目標: 真實 DOM 之 display:none(第 2 項; 無伺服器, 真 Chromium; 頁面替身版見 unit-boxZeroSize)
+//captureStableWithBox 紅框聯集排除尺寸為 0 之目標: 真實 DOM 之 display:none(使用端之回饋; 無伺服器, 真 Chromium; 頁面替身版見 unit-boxZeroSize)
 //spec 句: display:none 之目標 getBoundingClientRect 為 {0,0,0,0}, 不得把聯集框拉向視窗原點; ['#a','#h'] 之框須等同只給 '#a'
 //頁面為 setContent 之純 HTML(無外連); 比對方式: 兩次截圖(['#a','#h'] 與 '#a')逐位元相同
 

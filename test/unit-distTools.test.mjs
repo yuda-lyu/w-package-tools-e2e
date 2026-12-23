@@ -7,7 +7,7 @@ import createDistGuard from '../src/createDistGuard.mjs'
 import { makeMountLink, removeMountLinks } from './tools/mountLink.mjs'
 
 
-//排程第 604 項③(dist 舊於 src 之告警)、④(dist 暫時覆蓋與原位元組還原); 中介資料落 ./test/_tmp/distTools(gitignore), 測完刪除
+//使用端之回饋(dist 舊於 src 之告警)、④(dist 暫時覆蓋與原位元組還原); 中介資料落 ./test/_tmp/distTools(gitignore), 測完刪除
 let fdTmp = path.resolve('./test/_tmp/distTools')
 
 let write = (fp, s, mtimeSec = null) => {
@@ -52,7 +52,7 @@ let snap = (dir) => {
 }
 
 
-describe('warnDistStale(排程第 604 項③)', function() {
+describe('warnDistStale(使用端之回饋)', function() {
 
     let proj = null
     beforeEach(function() {
@@ -180,7 +180,7 @@ describe('warnDistStale(排程第 604 項③)', function() {
 })
 
 
-describe('createDistGuard(排程第 604 項④)', function() {
+describe('createDistGuard(使用端之回饋)', function() {
 
     let proj = null
     let fdDist = null
@@ -447,9 +447,9 @@ describe('createDistGuard(排程第 604 項④)', function() {
 })
 
 
-//R-DG-3 之路徑內判定(排程第 737 項; sgud/rule/rulebook_ready.md): 以路徑分段判定, 名稱以 '..' 起首之子項(..foo、...)在內;
+//R-DG-3 之路徑內判定(使用端之回饋; sgud/rule/rulebook_ready.md): 以路徑分段判定, 名稱以 '..' 起首之子項(..foo、...)在內;
 //每列 [輸入, 預期], 預期為 'ok'(useBuild 為 'ok:<檔數>')或固定訊息全文
-describe('createDistGuard 之路徑內判定(排程第 737 項)', function() {
+describe('createDistGuard 之路徑內判定(使用端之回饋)', function() {
 
     let E_ANC = M_DG_DIST_ANCESTOR
     let E_DIN = M_DG_DIST_INSIDE

@@ -423,7 +423,7 @@ describe('opt 讀取改用 getOptReader(pollUntil、killPortListeners、planE2eS
             try {
                 delete process.env.E2E_PORT_OFFSET
                 process.env.E2E_PORT_REG_DIR = dirEnv
-                process.env.E2E_PORT_HOLD = 'te1182b-upper-hold'
+                process.env.E2E_PORT_HOLD = 'upper-hold'
                 //給了而非一般物件: 拒, 環境變數(含 E2E_PORT_HOLD 與位移)、登錄目錄、有效預約皆不動
                 //(先驗拒絕: 沿用上層保留之未給案會建出登錄目錄, 故排在其後)
                 let before = envAll()

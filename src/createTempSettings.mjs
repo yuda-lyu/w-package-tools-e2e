@@ -1,6 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import JSON5 from 'json5'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 
 
 /**
@@ -10,11 +13,11 @@ import JSON5 from 'json5'
  * 檔名為`settings-e2e-<pid>-<序號>.json`；cleanupTempSettings逐一刪除本產生器建立之檔案，目錄空了再刪目錄。
  * forbiddenKeys內之鍵不可覆寫(例如測試實例固定之port與log目錄)，覆寫即拋錯
  *
- * @param {Object} opt 輸入設定物件
- * @param {String} opt.basePath 輸入基底設定檔路徑字串(JSON5)，於每次產生時讀取；相對路徑以當下工作目錄解析
- * @param {String} opt.tmpDir 輸入臨時設定檔目錄字串
- * @param {Array} [opt.forbiddenKeys=[]] 輸入不可覆寫之鍵陣列，預設[]
- * @param {String} [opt.prefix='settings-e2e'] 輸入檔名前綴字串，預設'settings-e2e'
+ * @param {Object} opt 輸入設定物件，須為一般物件(只讀其自有屬性)；非一般物件(含陣列、函數、類別實例、已撤銷之Proxy)因含嚴格鍵而拋錯`createTempSettings: invalid opt: must be a readable object`，先於任何寫入或刪除
+ * @param {String} opt.basePath 輸入基底設定檔路徑字串(JSON5)，於每次產生時讀取；相對路徑以當下工作目錄解析；必給，缺或非非空字串即拋錯
+ * @param {String} opt.tmpDir 輸入臨時設定檔目錄字串，為寫入與刪除目標，必給；缺即拋錯，給了而非非空字串或含NUL即拋錯(嚴格)
+ * @param {Array} [opt.forbiddenKeys=[]] 輸入不可覆寫之鍵陣列(保護清單)，給了而非陣列即拋錯(嚴格，不得靜默退為不保護)，預設[]
+ * @param {String} [opt.prefix='settings-e2e'] 輸入檔名前綴字串，非字串視為未給，預設'settings-e2e'
  * @returns {Object} 回傳物件{genTempSettings(overrides),cleanupTempSettings(),files()}
  * @example
  *
@@ -27,11 +30,25 @@ import JSON5 from 'json5'
  *
  */
 function createTempSettings(opt = {}) {
-    let { basePath, tmpDir, forbiddenKeys = [], prefix = 'settings-e2e' } = opt
-    if (!basePath) {
+    let rd = getOptReader('w-package-tools-e2e createTempSettings', opt)
+
+    //嚴格鍵先讀: tmpDir為寫入與刪除目標之路徑(給了而無效即拒), forbiddenKeys為保護清單(給了而無效即拒, 不得靜默退為不保護); 非一般物件之opt亦拒, 先於任何寫入
+    let tmpDir
+    let forbiddenKeys
+    try {
+        tmpDir = rd.strictPath('tmpDir', undefined)
+        forbiddenKeys = rd.strict('forbiddenKeys', [], Array.isArray, 'an array')
+    }
+    catch (err) {
+        throw new Error(`createTempSettings: ${err.message}`)
+    }
+
+    let basePath = rd('basePath', undefined, isestr, 'a non-empty string')
+    let prefix = rd('prefix', 'settings-e2e', isstr, 'a string', '\'settings-e2e\'')
+    if (!isestr(basePath)) {
         throw new Error('createTempSettings: invalid opt.basePath: must be a non-empty string')
     }
-    if (!tmpDir) {
+    if (!isestr(tmpDir)) {
         throw new Error('createTempSettings: invalid opt.tmpDir: must be a non-empty string')
     }
     let seq = 0

@@ -6,9 +6,9 @@ import reserveE2ePorts from '../src/reserveE2ePorts.mjs'
 import { spawnOccupant, assertOccupantIntact, stopChild } from './tools/portOccupant.mjs'
 
 
-//試綁定偵測五種占用形式之實機測試(pe316): 真實監聽行程與真實占用者, 占用者 PID 不變、仍回應。
+//試綁定偵測五種占用形式之實機測試(使用端之回饋): 真實監聽行程與真實占用者, 占用者 PID 不變、仍回應。
 //規格〈e2e埠與多套件同跑〉E1、E4、E5; 帳本 sgud/rule/rulebook_port.md R-26。
-//背景: Windows 下每種位址只和同一形式之占用者衝突; ipv6Only 之 :: 與雙棧 :: 是兩種形式, 只試雙棧 :: 偵測不到 ipv6Only 者(pe312 實測)。
+//背景: Windows 下每種位址只和同一形式之占用者衝突; ipv6Only 之 :: 與雙棧 :: 是兩種形式, 只試雙棧 :: 偵測不到 ipv6Only 者(使用端之回饋 實測)。
 //固定埠(不隨機; 避開其他測試之 19200～19500、19620～19640、19650 起、19711～19716、19800、19801、19901): 19960 起, 每案遞增; 位移 100 後為 20060 起。
 
 

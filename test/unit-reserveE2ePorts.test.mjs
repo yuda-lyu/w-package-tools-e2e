@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
 import { mock } from 'node:test'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import reserveE2ePorts, { assertE2eBasePort, getActiveE2ePortReservation, createE2ePortClaimer } from '../src/reserveE2ePorts.mjs'
 import { PORT_QUERY_TIMEOUT_MS } from '../src/listenerPids.mjs'
 import resolveE2ePort from '../src/resolveE2ePort.mjs'
@@ -333,7 +334,7 @@ describe('reserveE2ePorts', function() {
             assert.strict.deepEqual(h.ports, [8080])
         })
 
-        //pe316 第 2 項: 殺殘留後等待釋放時, 偵測失敗(null)不是「全部可用」。8080 之偵測: 第 1 次(殺殘留前)占用, 其後 seq 依序回應
+        //使用端之回饋: 殺殘留後等待釋放時, 偵測失敗(null)不是「全部可用」。8080 之偵測: 第 1 次(殺殘留前)占用, 其後 seq 依序回應
         function probeSeq(seq) {
             let n = 0
             let calls = []
@@ -349,7 +350,7 @@ describe('reserveE2ePorts', function() {
             return { probe, calls8080: () => calls.filter((c) => c[0] === 8080).length }
         }
 
-        //對應 pe316 第 2 項「null 視為仍忙, 換下一個位移; 訊息寫明查詢失敗」
+        //對應使用端之回饋「null 視為仍忙, 換下一個位移; 訊息寫明查詢失敗」
         it('[PR15d] 殺殘留後等待釋放時偵測一直失敗(null): 視為仍忙, 換下一個位移, 訊息寫明偵測失敗; 不當成全部可用', function() {
             let root = path.resolve('C:\\proj')
             let fx = mk([], { exists: () => false, listeners: [8080], table: [{ pid: 7777, ppid: 1, startMs: 1000, image: 'srv.exe' }] })
@@ -1338,20 +1339,105 @@ describe('reserveE2ePorts', function() {
             }
         })
 
-        it('[NO13b] 間隔與逾時之上限夾在計時器可用範圍內(超過 2^31-1 毫秒不得被計時器改為 1 毫秒)', async function() {
-            let fx = mk()
-            let src = mkTableSource()
+        it('[NO13b] 間隔與逾時超過計時器上限 2^31-1 毫秒者視為未給而取預設(不夾至上限, 亦不得被計時器改為 1 毫秒); 恰為上限者有效', async function() {
+            //一律失敗(回 null)之行程表來源; count() 為嘗試次數
+            let mkFailing = () => {
+                let n = 0
+                return {
+                    count: () => n,
+                    fn: (cb) => {
+                        n++
+                        cb(null)
+                    },
+                }
+            }
+            let LIMIT = 2147483647
             let n0 = warnings.length
-            let h = reserve(fx, [8080], { tableAsync: src.fn, noteTimeoutMs: 1e12, noteRetryMs: 1e12 })
-            let p = h.noteOwn(childOf(700))
-            await src.reached(1)
-            src.calls[0](null)
-            //讓出, 使 process.emitWarning(nextTick)有機會送達
-            await new Promise((resolve) => setImmediate(resolve))
+            //noteRetryMs 超過上限(含 1e12) → 預設 1000: 999 毫秒時尚未重試, 1000 毫秒時重試(不是夾至上限而等 24 天, 也不是被計時器改為 1 毫秒而立即重試)
+            for (let bad of [LIMIT + 1, 1e12]) {
+                let fx = mk()
+                let src = mkFailing()
+                mock.timers.enable({ apis: ['setTimeout'] })
+                let h = reserve(fx, [8080], { tableAsync: src.fn, noteRetryMs: bad })
+                let p = h.noteOwn(childOf(700))
+                assert.strict.equal(src.count(), 1)
+                mock.timers.tick(999)
+                assert.strict.equal(src.count(), 1, `noteRetryMs=${String(bad)} 未到預設 1000`)
+                mock.timers.tick(1)
+                assert.strict.equal(src.count(), 2, `noteRetryMs=${String(bad)} 到預設 1000(非夾至上限、非 1 毫秒)`)
+                mock.timers.tick(1000)
+                assert.strict.deepEqual(await p, { ok: false, attempts: 3, reason: 'table-failed' })
+                mock.timers.reset()
+                handles.splice(0).forEach((x) => x.release())
+            }
+            //noteRetryMs 恰為上限 → 有效: 預設之 1000 毫秒時不重試, 差 1 毫秒不重試, 到上限才重試
+            {
+                let fx = mk()
+                let src = mkFailing()
+                mock.timers.enable({ apis: ['setTimeout'] })
+                let h = reserve(fx, [8080], { tableAsync: src.fn, noteRetryMs: LIMIT })
+                let p = h.noteOwn(childOf(700))
+                mock.timers.tick(1000)
+                assert.strict.equal(src.count(), 1, 'noteRetryMs 恰為上限者有效, 不取預設 1000')
+                mock.timers.tick(LIMIT - 1000 - 1)
+                assert.strict.equal(src.count(), 1, 'noteRetryMs 差 1 毫秒未到')
+                mock.timers.tick(1)
+                assert.strict.equal(src.count(), 2, 'noteRetryMs 到上限即重試')
+                mock.timers.tick(LIMIT)
+                assert.strict.deepEqual(await p, { ok: false, attempts: 3, reason: 'table-failed' })
+                mock.timers.reset()
+                handles.splice(0).forEach((x) => x.release())
+            }
+            //noteTimeoutMs 超過上限(含 1e12) → 預設 PORT_QUERY_TIMEOUT_MS: 差 1 毫秒未逾時, 到點判 table-timeout
+            for (let bad of [LIMIT + 1, 1e12]) {
+                let fx = mk()
+                let ev = []
+                mock.timers.enable({ apis: ['setTimeout'] })
+                let h = reserve(fx, [8080], { tableAsync: () => {}, noteTimeoutMs: bad, noteTries: 1, onTrace: (e) => ev.push(e) })
+                let p = h.noteOwn(childOf(700))
+                mock.timers.tick(PORT_QUERY_TIMEOUT_MS - 1)
+                assert.strict.equal(noteEvs(ev).length, 0, `noteTimeoutMs=${String(bad)} 未到預設逾時`)
+                mock.timers.tick(1)
+                assert.strict.deepEqual(await p, { ok: false, attempts: 1, reason: 'table-timeout' })
+                mock.timers.reset()
+                handles.splice(0).forEach((x) => x.release())
+            }
+            //noteTimeoutMs 恰為上限 → 有效: 預設逾時之時間點仍未逾時, 到上限才判 table-timeout
+            {
+                let fx = mk()
+                let ev = []
+                mock.timers.enable({ apis: ['setTimeout'] })
+                let h = reserve(fx, [8080], { tableAsync: () => {}, noteTimeoutMs: LIMIT, noteTries: 1, onTrace: (e) => ev.push(e) })
+                let p = h.noteOwn(childOf(700))
+                mock.timers.tick(PORT_QUERY_TIMEOUT_MS)
+                assert.strict.equal(noteEvs(ev).length, 0, 'noteTimeoutMs 恰為上限者有效, 不取預設逾時')
+                mock.timers.tick(LIMIT - PORT_QUERY_TIMEOUT_MS)
+                assert.strict.deepEqual(await p, { ok: false, attempts: 1, reason: 'table-timeout' })
+                mock.timers.reset()
+                handles.splice(0).forEach((x) => x.release())
+            }
+            //計時器未收到超過上限之延時(收到時 Node 會發 TimeoutOverflowWarning 並改為 1 毫秒)
             await new Promise((resolve) => setImmediate(resolve))
             assert.strict.deepEqual(warnings.slice(n0).filter((w) => w.name === 'TimeoutOverflowWarning').map((w) => w.message), [])
-            assert.strict.equal(await isPending(p), true, '重試間隔夾在上限, 不得立即重試')
-            assert.strict.equal(src.calls.length, 1)
+        })
+
+        it('[NO13c] 間隔與逾時為無效值時, debug 以 funLog 輸出一則不含值之警告(詞彙含有效範圍與預設值); 有效值與未給 debug 不輸出', function() {
+            let secret = 'sEcRet-値'
+            let tag = '[w-package-tools-e2e reserveE2ePorts]'
+            let run = (o) => {
+                getOptReader.resetWarned()
+                let msgs = []
+                let fx = mk()
+                let h = reserve(fx, [8080], { funLog: (m) => msgs.push(m), ...o })
+                h.release()
+                return msgs
+            }
+            assert.strict.deepEqual(run({ debug: true, noteRetryMs: 2147483648 }), [`${tag} invalid opt.noteRetryMs: must be a number from 0 to 2147483647, using default 1000`], 'noteRetryMs 超過上限')
+            assert.strict.deepEqual(run({ debug: true, noteRetryMs: `x${secret}` }), [`${tag} invalid opt.noteRetryMs: must be a number from 0 to 2147483647, using default 1000`], 'noteRetryMs 為字串(訊息不含傳入之值)')
+            assert.strict.deepEqual(run({ debug: true, noteTimeoutMs: 2147483648 }), [`${tag} invalid opt.noteTimeoutMs: must be an integer from 1 to 2147483647, using default ${PORT_QUERY_TIMEOUT_MS}`], 'noteTimeoutMs 超過上限')
+            assert.strict.deepEqual(run({ debug: true, noteTimeoutMs: 0 }), [`${tag} invalid opt.noteTimeoutMs: must be an integer from 1 to 2147483647, using default ${PORT_QUERY_TIMEOUT_MS}`], 'noteTimeoutMs 為 0')
+            assert.strict.deepEqual(run({ debug: true, noteRetryMs: 0, noteTimeoutMs: 2147483647 }), [], '有效值不輸出')
+            assert.strict.deepEqual(run({ noteRetryMs: 2147483648, noteTimeoutMs: 0 }), [], '未給 debug 不輸出')
         })
 
         it('[NO14] 不等待者(fire-and-forget): 取樣失敗、tableAsync 同步拋錯皆不拋錯、不產生 unhandled rejection; 事件仍告知', async function() {

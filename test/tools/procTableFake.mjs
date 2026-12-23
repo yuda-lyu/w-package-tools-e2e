@@ -1,9 +1,9 @@
 import { Buffer } from 'buffer'
-import execProcessListSync from 'wsemi/src/execProcessListSync.mjs'
+import execProcessList from 'wsemi/src/execProcessList.mjs'
 import { toProcessTable } from '../../src/reapShardProcesses.mjs'
 
 
-//測試輔助: 行程表查詢(wsemi execProcessListSync / execProcessList)之替身輸出與辨識。
+//測試輔助: 行程表查詢(wsemi execProcessList, 同步模式為 opt.useSync: true)之替身輸出與辨識。
 //取行程表由 wsemi 執行, 注入之 opt.exec 收到 src 為 'powershell'(win32)或 'ps'(其他平台), 須回 wsemi 所定之輸出格式:
 //  Windows: 'WSEMI-PROCLIST-BEGIN api' 起、'WSEMI-PROCLIST-END <筆數>' 止, 其間每列 '<pid> <ppid> <起始FILETIME> <工作集> <CPU> <映像名之UTF-16碼元逗號分隔>'
 //  其他:   ps -A -o pid= -o ppid= -o rss= -o time= -o lstart= -o comm= 之輸出(lstart 以 UTC, 只到秒)
@@ -64,6 +64,12 @@ export function procTableFail() {
 
 //把 opt.exec 回傳之行程表查詢結果(spawnSync 形)解析為本套件之行程表{pid,ppid,startMs,image}; 失敗或查無回傳 null(與 listProcessTable 同判定)
 export function parseTableResult(r, platform = process.platform) {
-    let rows = execProcessListSync({ exec: () => r, platform })
+    let rows
+    try {
+        rows = execProcessList({ exec: () => r, platform, useSync: true })
+    }
+    catch (err) {
+        rows = null //同步模式查詢失敗拋錯(與 listProcessTable 之失敗回 null 同判定)
+    }
     return rows === null ? null : toProcessTable(rows)
 }

@@ -184,7 +184,7 @@ describe('unit-createCdnLocal', function() {
                 assert.strictEqual(cdn.lookup('https://nope.invalid/x.js'), null)
                 assert.deepStrictEqual(evs.map((e) => e.type).filter((t) => t !== 'downloaded'), ['lock-acquired', 'ready'])
                 assert.ok(evs.every((e) => Object.isFrozen(e)), '事件物件應為凍結(wsemi getTrace 規格)')
-                assert.deepStrictEqual(cdn.stats(), { files: 6, contents: 6, ready: true, downloaded: 6, sourced: 0, stubs: 0, served: { browser: 0, fetch: 0 }, violations: 0, offline: false, cacheDir: cache })
+                assert.deepStrictEqual(cdn.stats(), { files: 6, contents: 6, ready: true, downloaded: 6, sourced: 0, stubs: 0, served: { browser: 0, fetch: 0 }, violations: 0, offline: false, cacheDir: cache, routed: { calls: 0, attached: 0, repeated: 0, failed: 0 }, installed: false })
 
                 //第二個實例(同快取): 備妥即就緒, 不取鎖、不連網
                 let evs2 = []

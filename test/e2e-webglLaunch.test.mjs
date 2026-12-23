@@ -5,7 +5,7 @@ import chromiumLaunchArgs from '../src/chromiumLaunchArgs.mjs'
 import captureStable from '../src/captureStable.mjs'
 
 
-//WebGL 頁(three.js 等)於無頭 Chromium 之啟動(README〈WebGL 頁之啟動旗標〉; 排程第 385 項之本套件部分; 帳本 sgud/rule/rulebook_launch.md R-LB-9)
+//WebGL 頁(three.js 等)於無頭 Chromium 之啟動(README〈WebGL 頁之啟動旗標〉; 使用端之回饋之本套件部分; 帳本 sgud/rule/rulebook_launch.md R-LB-9)
 //  本檔核對 README 之三項主張, 皆經 launchBrowser 啟動受管 headless shell(無頭; 不啟動安裝版或有頭瀏覽器; 頁面為 setContent, 不連網):
 //  ①旗標組(八項, 含 --disable-gpu)下 WebGL、WebGL2 照常可用, 走軟體(SwiftShader), 不必另加旗標;
 //  ②WebGL 畫布之截圖(captureStable)取得之像素正確(預設 preserveDrawingBuffer:false 亦然, 截圖走合成器、不靠 readPixels);

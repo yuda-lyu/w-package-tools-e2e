@@ -3,7 +3,7 @@ import launchBrowser from '../src/launchBrowser.mjs'
 import withHostLang from './tools/withHostLang.mjs'
 
 
-//launchBrowser 之語系旗標(--lang=zh-TW)之真瀏覽器驗證(本套件帳本 sgud/rule/rulebook_launch.md R-LB-6; 排程第 585 項)
+//launchBrowser 之語系旗標(--lang=zh-TW)之真瀏覽器驗證(本套件帳本 sgud/rule/rulebook_launch.md R-LB-6; 使用端之回饋)
 //背景: Chromium 159(headless shell revision 1255)起不再繼承主機系統語系(應用程式語系預設 en-US), generic 字族(sans-serif)之字型隨語系改變:
 //      Windows 繁中主機上拉丁字由微軟正黑體變 Arial、中文字由微軟正黑體變 Microsoft YaHei(簡體字形)。旗標組固定 --lang=zh-TW 後字型不隨主機語系而變
 //作法: 以 Intl.DateTimeFormat 替身模擬不同之主機系統語系(w-playwright 於呼叫端未自給語系時依其補入--lang; 其每次合併時才讀取、不快取), 經 launchBrowser 真啟動 headless shell,

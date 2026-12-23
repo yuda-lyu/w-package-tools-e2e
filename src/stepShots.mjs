@@ -1,4 +1,9 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+
+
+let isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
 
 /**
  * 「每步兩張」之單步：操作前框住將被操作之元素整顆 → 執行操作 → 等反應就緒 → 框住有反應之內容
@@ -9,14 +14,14 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 泛化自 w-web-perm 之 setDialogModeWithShots／openChipsAllWithShots／setChipsAllModeWithShots 與 w-web-sso tokens 之 capturePermsChangeSave。
  *
  * @param {Page} page 輸入Playwright之Page
- * @param {Object} opt 輸入設定物件
- * @param {Function} opt.capture 輸入框圖截圖函數(page,target,opt)=>Promise<Buffer>，通常為專案之captureStableWithBox(已帶settle與strict組態)
- * @param {*} opt.before 輸入操作前之框選目標(選擇器、Locator、矩形或其陣列)；null代表由前一步之後圖兼任、不另拍
- * @param {Function} opt.act 輸入執行操作之函數async()=>{}(真滑鼠／鍵盤，技能 §4)
- * @param {Function} [opt.ready=null] 輸入等待反應就緒之函數async()=>{}(偵測driven，技能 §4.4)，預設null
- * @param {*} opt.after 輸入操作後之框選目標；為函數時於ready之後呼叫取得(目標於操作後才出現者)
- * @param {Object} [opt.beforeOpt={}] 輸入操作前截圖之設定物件(透傳capture)，預設{}
- * @param {Object} [opt.afterOpt={}] 輸入操作後截圖之設定物件(透傳capture)，預設{}
+ * @param {Object} opt 輸入設定物件，須為一般物件(非一般物件如陣列、函數、類別實例視為各鍵未給，故必給之capture等缺而拋錯)，只讀其自有屬性
+ * @param {Function} opt.capture 輸入框圖截圖函數(page,target,opt)=>Promise<Buffer>，通常為專案之captureStableWithBox(已帶settle與strict組態)，必給，非函數即拋錯
+ * @param {*} opt.before 輸入操作前之框選目標(選擇器、Locator、矩形或其陣列)；null代表由前一步之後圖兼任、不另拍；必給(undefined即拋錯)
+ * @param {Function} opt.act 輸入執行操作之函數async()=>{}(真滑鼠／鍵盤，技能 §4)，必給，非函數即拋錯
+ * @param {Function} [opt.ready=null] 輸入等待反應就緒之函數async()=>{}(偵測driven，技能 §4.4)，非函數視為未給，預設null
+ * @param {*} opt.after 輸入操作後之框選目標；為函數時於ready之後呼叫取得(目標於操作後才出現者)；必給(undefined與null即拋錯)
+ * @param {Object} [opt.beforeOpt={}] 輸入操作前截圖之設定物件(透傳capture)，非物件或為陣列視為未給，預設{}
+ * @param {Object} [opt.afterOpt={}] 輸入操作後截圖之設定物件(透傳capture)，非物件或為陣列視為未給，預設{}
  * @returns {Promise} 回傳Promise，resolve回傳{before,after}，before為Buffer或null(兼任)，after為Buffer
  * @example
  *
@@ -34,7 +39,14 @@ import isfun from 'wsemi/src/isfun.mjs'
  *
  */
 async function stepShots(page, opt = {}) {
-    let { capture, before, act, ready = null, after, beforeOpt = {}, afterOpt = {} } = opt
+    let rd = getOptReader('w-package-tools-e2e stepShots', opt)
+    let capture = rd.read('capture')
+    let before = rd.read('before') //null為「由前一步之後圖兼任」之有意義值, 與未給(undefined)不同, 故取原值
+    let act = rd.read('act')
+    let ready = rd('ready', null, isfun, 'a function', 'null')
+    let after = rd.read('after')
+    let beforeOpt = rd('beforeOpt', {}, isObj, 'an object', '{}')
+    let afterOpt = rd('afterOpt', {}, isObj, 'an object', '{}')
     if (!isfun(capture)) {
         throw new Error('stepShots: invalid opt.capture: must be a function')
     }

@@ -5,7 +5,7 @@ import { spawnOccupant, assertOccupantIntact, stopChild } from './tools/portOccu
 import getJson from './tools/httpGetJson.mjs'
 
 
-//占用者回驗(assertOccupantIntact)不得因連線池之過期連線而 ECONNRESET(排程第 1047 項; 帳本 sgud/rule/rulebook_port.md R-37)
+//占用者回驗(assertOccupantIntact)不得因連線池之過期連線而 ECONNRESET(使用端之回饋; 帳本 sgud/rule/rulebook_port.md R-37)
 //背景: 占用者(http.createServer)之 keepAliveTimeout 預設 5 秒, 閒置連線於伺服端逾時即被關閉; fetch 之全域連線池以計時器於逾時前淘汰該連線,
 //  但事件迴圈被擋住(spawnSync、同步等待)超過該時限時計時器與關閉事件皆未被處理, 其後之 fetch 取到已被關閉之連線即 ECONNRESET, 占用者並未異常(api-serviceOwner [SA21] 於負載下偶發轉紅)。
 //作法: [PK01] 以占用者記錄之連線資訊斷言回驗不重用連線(確定性); [PK02] 於測試內注入延遲(縮短占用者之 keepAliveTimeout 並以 Atomics.wait 擋住事件迴圈), 不加壓、不依負載。

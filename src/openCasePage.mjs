@@ -1,4 +1,9 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+
+
+let isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
 
 /**
  * 為單一案例開新的瀏覽器context與頁面，並掛上對話框(alert/confirm/prompt)處理器
@@ -7,9 +12,9 @@ import isfun from 'wsemi/src/isfun.mjs'
  * (viewport、locale、timezoneId等確定性參數依專案給定，不給即沿用Playwright預設)
  *
  * @param {Browser} browser 輸入Playwright之Browser
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Object} [opt.contextOptions={}] 輸入browser.newContext之參數物件，預設{}
- * @param {String|Function|null} [opt.onDialog='accept'] 輸入對話框處理方式，'accept'自動接受、'dismiss'自動取消、函數則自行處理(傳入dialog)、null不掛，預設'accept'
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {Object} [opt.contextOptions={}] 輸入browser.newContext之參數物件，非物件或為陣列視為未給，預設{}
+ * @param {String|Function|null} [opt.onDialog='accept'] 輸入對話框處理方式，'accept'自動接受、'dismiss'自動取消、函數則自行處理(傳入dialog)、null不掛，未給(undefined)取'accept'，其餘值不掛處理器(同本版之前)，預設'accept'
  * @returns {Promise} 回傳Promise，resolve回傳Playwright之Page
  * @example
  *
@@ -20,7 +25,10 @@ import isfun from 'wsemi/src/isfun.mjs'
  *
  */
 async function openCasePage(browser, opt = {}) {
-    let { contextOptions = {}, onDialog = 'accept' } = opt
+    let rd = getOptReader('w-package-tools-e2e openCasePage', opt)
+    let contextOptions = rd('contextOptions', {}, isObj, 'an object', '{}')
+    let onDialogRaw = rd.read('onDialog')
+    let onDialog = onDialogRaw === undefined ? 'accept' : onDialogRaw //未給取'accept'；明給null為不掛處理器
     let context = await browser.newContext(contextOptions)
     let page = await context.newPage()
     if (onDialog === 'accept') {

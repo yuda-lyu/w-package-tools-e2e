@@ -1,5 +1,5 @@
 //listenerPids/killPortListeners之單元測試共用: netstat/PowerShell/lsof之固定輸出與spawnSync形之注入替身
-//  替身形狀同wsemi execProcessPortPidsSync之opt.exec: (prog, args, { src, timeout, maxBuffer }) => { status, stdout, error }
+//  替身形狀同wsemi execProcessPortPids(useSync: true)之opt.exec: (prog, args, { src, timeout, maxBuffer }) => { status, stdout, error }
 //  PowerShell輸出為wsemi內部格式(標記行與`R <本地埠> <遠端位址> <遠端埠> <PID>`列), 取自wsemi test/tools/portPidsKit.mjs之ps(); wsemi改版時僅此處同步
 
 

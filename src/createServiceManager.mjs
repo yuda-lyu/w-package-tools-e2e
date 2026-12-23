@@ -314,7 +314,8 @@ function createServiceManager(opt = {}) {
     }
 
     async function startServersOnce(o = {}) {
-        let { only = null } = o
+        //o 須為一般物件(undefined、null 為未給; 非一般物件視為未給, 不拋錯)且只讀自有屬性; only 給了而非陣列取預設 null(全部服務)
+        let only = getOptReader('w-package-tools-e2e createServiceManager.startServersOnce', o)('only', null, Array.isArray, 'an array', 'null')
         let list = only ? svcs.filter((s) => only.includes(s.name)) : svcs
         for (let svc of list) {
             let st = states[svc.name]
@@ -367,7 +368,11 @@ function createServiceManager(opt = {}) {
     }
 
     async function restart(name, o = {}) {
-        let { args = [], env = null, hookArg = null } = o
+        //o 須為一般物件(undefined、null 為未給; 非一般物件各鍵視為未給, 不拋錯)且只讀自有屬性; args、env 給了而型別不符取預設
+        let ro = getOptReader('w-package-tools-e2e createServiceManager.restart', o)
+        let args = ro('args', [], Array.isArray, 'an array', '[]')
+        let env = ro('env', null, (v) => v !== null && typeof v === 'object' && !Array.isArray(v), 'an object', 'null')
+        let hookArg = ro.read('hookArg') ?? null
         let svc = byName(name)
         let st = states[name]
         if (st.proc) {

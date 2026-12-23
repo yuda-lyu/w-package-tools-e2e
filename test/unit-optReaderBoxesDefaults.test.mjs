@@ -187,9 +187,12 @@ describe('紅框類函數之預設值、界線與警告詞彙(mutcheck 補案)',
                 num('preWaitMs', 300),
                 num('styleTimeoutMs', 30000),
             ]
-            assert.deepStrictEqual(logs.map((l) => l[0]), want)
-            assert.deepStrictEqual(logs.map((l) => l[1].reason), want.map(() => 'invalid'))
-            assert.ok(logs.every((l) => l[1].fn === FN('captureStableWithBox')))
+            //captureStable 亦以 getOptReader 讀選項(2026-12-21 起): 與 captureStableWithBox 共用之 styleTimeoutMs(照常透傳)於其讀取時再警告一次(另一個 tag), 位於本函數之警告之後
+            let wantCapture = `${P('captureStable')}invalid opt.styleTimeoutMs: must be a number from 0 to 2147483647, using default 30000`
+            assert.deepStrictEqual(logs.map((l) => l[0]), [...want, wantCapture])
+            assert.deepStrictEqual(logs.map((l) => l[1].reason), [...want, wantCapture].map(() => 'invalid'))
+            assert.ok(logs.slice(0, want.length).every((l) => l[1].fn === FN('captureStableWithBox')))
+            assert.strictEqual(logs[want.length][1].fn, FN('captureStable'))
             assert.ok(logs.every((l) => !l[0].includes('SECRET')))
         })
 

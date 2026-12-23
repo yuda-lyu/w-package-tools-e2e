@@ -8,7 +8,7 @@ import runShardedE2e from '../src/runShardedE2e.mjs'
 import { makeMountLink, removeMountLinks } from './tools/mountLink.mjs'
 
 
-//runShardedE2e 之路徑內判定(排程第 737 項; 規格 sgud/rule/rulebook_shard.md S-D1): workDir 守門與 workDir／outDir 之複製排除,
+//runShardedE2e 之路徑內判定(使用端之回饋; 規格 sgud/rule/rulebook_shard.md S-D1): workDir 守門與 workDir／outDir 之複製排除,
 //以路徑分段判定(名稱以 '..' 起首之子項在內)。中介資料落 ./test/_tmp/shardPaths(gitignore), 測完刪除(junction 先拆, 不跟進)。
 //寫入類之案: 單案 30 秒、組上限 25 秒、夾具總大小 200MB 上限(超過即送 SIGTERM 收尾並判失敗);
 //workDir 之案一律在 workDir 內放一個探測 junction: 判定一旦把 workDir 當成不在專案樹內, 來源樹連結檢查即於複製之前拋錯, 不會自我複製。
@@ -131,7 +131,7 @@ async function guardOf(fx, workDir) {
 }
 
 
-describe('runShardedE2e 之路徑內判定(排程第 737 項; S-D1)', function() {
+describe('runShardedE2e 之路徑內判定(使用端之回饋; S-D1)', function() {
 
     this.timeout(30000)
 

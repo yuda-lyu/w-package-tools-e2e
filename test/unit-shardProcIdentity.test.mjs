@@ -36,7 +36,7 @@ let VICTIMS = [
 
 
 //注入之 spawnSync 形執行函數: 查表、下殺皆只記錄, 不碰真實行程; 未預期之 src 拋錯(不靜默略過; 不得再有讀其他行程環境區塊之呼叫)
-//取行程表之呼叫(wsemi execProcessListSync 發出, src 為 'powershell'; 以 isTableCall 辨識)回 wsemi 所定之輸出格式(被測呼叫皆帶 SELF_OPT 之 platform: 'win32')
+//取行程表之呼叫(wsemi execProcessList(useSync: true) 發出, src 為 'powershell'; 以 isTableCall 辨識)回 wsemi 所定之輸出格式(被測呼叫皆帶 SELF_OPT 之 platform: 'win32')
 function fakeExec(o = {}) {
     let { table = [], tableFail = false, killFail = false, killResult = 'killed' } = o
     let calls = { table: 0, kill: [] }
@@ -293,7 +293,7 @@ describe('reapShardProcesses', function() {
         assert.strict.deepEqual(r.skipped.map((v) => [v.pid, v.reason, v.port]), [[9604, 'no-evidence', 19200]])
     })
 
-    //pe309: 只殺指定之監聽者(restart、殘留清除); 其餘身分已確認者不動
+    //使用端之回饋: 只殺指定之監聽者(restart、殘留清除); 其餘身分已確認者不動
     it('[S-V19] only: 身分已確認者中只殺所列; 所列而身分未確認者不殺; 空陣列不殺任何行程', function() {
         let table = [...SELF, { pid: 9800, ppid: DEAD_P, startMs: T0 + 6, image: 'back.exe' }, { pid: 9804, ppid: 9800, startMs: T0 + 7, image: 'backChild.exe' }, { pid: 9808, ppid: DEAD_P, startMs: T0 + 8, image: 'front.exe' }, { pid: 9812, ppid: 5000, startMs: T0 + 9, image: 'other.exe' }]
         let known = [{ pid: 9800, startMs: T0 + 6 }, { pid: 9808, startMs: T0 + 8 }]
@@ -448,7 +448,7 @@ describe('listProcessTable', function() {
 })
 
 
-//pe309: 不讀其他行程之環境區塊與工作目錄(可能碰到金鑰, 又依賴未公開之 PEB 偏移)
+//使用端之回饋: 不讀其他行程之環境區塊與工作目錄(可能碰到金鑰, 又依賴未公開之 PEB 偏移)
 describe('不讀其他行程之環境區塊', function() {
 
     it('[S-V17] src 與 tools 內沒有讀環境區塊、工作目錄之程式; 下殺依據只留 identity、chain、own-child-handle', function() {

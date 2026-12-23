@@ -4,7 +4,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 /**
  * 等頁面上進行中之捲動(平滑捲動動畫、JS逐格捲動)結束：連續quietFrames個動畫影格內任何元素(含文件本身)皆無scroll事件即視為靜止；本函數不拋錯
  *
- * why(排程第 504 項，2026-11-24)：captureStableWithBox 於量框前以 Playwright 之 scrollIntoViewIfNeeded 把目標捲入，
+ * why(使用端之回饋，2026-11-24)：captureStableWithBox 於量框前以 Playwright 之 scrollIntoViewIfNeeded 把目標捲入，
  * 其底層為 CDP DOM.scrollIntoViewIfNeeded(瞬間捲動)；平滑捲動進行中呼叫時，進行中之動畫被截斷於中途
  * (使用端實測：scrollTop 停在 254 而非動畫終點 267，標準圖差約 13px 位移)，即使目標本已完整可見(被截斷者可為目標之外之捲動容器)。
  * 先等捲動靜止再呼叫，動畫跑完、終點確定；無捲動進行時只多等 quietFrames 個影格(約 50ms)，畫面不變。

@@ -1,6 +1,6 @@
 # 規則帳本:瀏覽器之啟動(經 w-playwright)
 
-編列依據:排程第 442 項之遷移輪(2026-11-13,pm-pte);w-playwright 之設計報告 §5.1 本套件之列、§5.2;w-playwright 帳本 R-PW-ONLY、R-PW-WIRING.API 與行為變更見 `README.md`〈Installation〉之〈瀏覽器之取得與啟動〉、§1.1 `launchBrowser`、§5 之 2026-11-13 條.
+編列依據:使用端之回饋之遷移輪(2026-11-13);w-playwright 之設計報告 §5.1 本套件之列、§5.2;w-playwright 帳本 R-PW-ONLY、R-PW-WIRING.API 與行為變更見 `README.md`〈Installation〉之〈瀏覽器之取得與啟動〉、§1.1 `launchBrowser`、§5 之 2026-11-13 條.
 
 ## 1. 規則
 
@@ -24,7 +24,7 @@ rg -n "(from\s+|import\(\s*|require\(\s*)['\"\`]playwright(-core)?['\"\`/]" <w-p
 - 啟動點全集:`rg -n "wpw\.(launchChromium|launchChromiumPersistent)\(" src` 只有 `src/launchBrowser.mjs` 一處.
 - `test/api-launchBrowserWiring.test.mjs` 以 `wpw.setBrowserTypeForTest` 斷言替身被呼叫(次數 >0)、收到之合併選項 `args` 末元素為唯一之 `--disable-features` 且含 `AutofillAiWalletPrivatePasses`;以包住 `wpw.launchChromium` 之 spy 斷言送出之原始選項(`headless`、`autoInstall`、`installDeps`、六旗標＋`opt.args`).
 - 真路徑兩案:`[LB04]` 替身以 `next()` 真啟動 headless shell(頁面可用);`[LB07]` 子行程內**不掛替身**經 `launchBrowser` 真啟動,以 `DEBUG=pw:browser` 收 Playwright 之 `<launching>` 紀錄驗實際命令列(執行檔為 headless shell;恰一個 `--disable-features`,集合＝Playwright 預設∪守門;六旗標皆在).CDP `Browser.getBrowserCommandLine`(headless shell 回「--enable-automation not set」)與 Playwright 之 `logger` 選項(收不到 `<launching>`)皆不可用(2026-11-13 實測).
-- 變異:`launchBrowser` 改回不經 wpw 之寫法(直呼 playwright-core 之 `chromium.launch`)時,除不涉啟動之 `[LB00]`、`[LB07b]` 外全數須轉紅;其餘變異(刪 `autoInstall`／`installDeps` 之預設或非布林正規化、正規化只認 null、漏 `headless`、`...opt` 置前、漏附 `opt.args`、`opt.args` 置於六旗標前)各有案例轉紅(pm-pte 10 個全數擊殺).
+- 變異:`launchBrowser` 改回不經 wpw 之寫法(直呼 playwright-core 之 `chromium.launch`)時,除不涉啟動之 `[LB00]`、`[LB07b]` 外全數須轉紅;其餘變異(刪 `autoInstall`／`installDeps` 之預設或非布林正規化、正規化只認 null、漏 `headless`、`...opt` 置前、漏附 `opt.args`、`opt.args` 置於六旗標前)各有案例轉紅(10 個全數擊殺).
 - **變異之安全程序**(必守;外審 terra F11):「不經 wpw」之變異體屬未經 w-playwright 之啟動,不得真的啟動任何瀏覽器.執行該變異體時須設 `PLAYWRIGHT_BROWSERS_PATH` 為**空目錄**(直呼路徑缺檔即 reject、且不自動安裝;`[LB07]` 之子行程繼承此環境),事後回驗該目錄仍為空;不得以 `SELENIUM_REMOTE_URL` 代替(`[LB07]` 之子行程會刪除此變數).變異一律在 `./tmp/` 之副本上植入(`src/launchBrowser.mjs`、`src/chromiumLaunchArgs.mjs`、本測試檔與 `test/tools/launchBrowserCmdline.mjs`),不改 repo;仍經 wpw 之變異體照常執行(只起 headless shell).修前版本(舊 `launchChromium` 會自動安裝)不可用空目錄法,其對照只跑不啟動之案例或以 `SELENIUM_REMOTE_URL` 使之連線失敗.
 
 ### R-LB-4 行為變更之守門(README §5 2026-11-13 條)
@@ -40,7 +40,7 @@ rg -n "(from\s+|import\(\s*|require\(\s*)['\"\`]playwright(-core)?['\"\`/]" <w-p
 - 本套件之測試只啟動 headless shell(無頭、未給通道);不得啟動真 Chrome、Edge、完整 Chromium.每個 e2e 檔以 `before` 起一個瀏覽器、`after` 關,案例各開 context/page;`before` 起瀏覽器者掛 `this.timeout(LAUNCH_HOOK_TIMEOUT_MS)`(R-LB-8,`[LH06]` 盤點守門).
 - 本套件無「以真啟動探測可用性」或「改寫 `chromium.launch`」之測試(2026-11-13 盤點:`rg -n "channel|headless:\s*false|chromium\." test` 無啟動用之命中);新增時依 w-playwright 設計 §5.2 改用 `findSystemChrome`／`setBrowserTypeForTest`.
 
-### R-LB-6 語系旗標 `--lang=zh-TW`(排程第 585 項,2026-11-21;使用者裁示「甲」)
+### R-LB-6 語系旗標 `--lang=zh-TW`(使用端之回饋,2026-11-21;使用者裁示「甲」)
 - 背景:Chromium 159(headless shell revision 1255)不再繼承主機系統語系,應用程式語系預設 en-US(156 繼承);generic 字族與 CJK 後備字型隨語系而定(Windows 繁中主機:拉丁字微軟正黑體 → Arial、中文字微軟正黑體 → Microsoft YaHei,14px 行高 19 → 16);context `locale` 只改 `navigator.language`、不改字型.w-playwright 1.0.3 於呼叫端 args 無語系開關時補主機系統語系,結果仍隨主機而變,故由本套件之旗標組固定.
 - 規則(唯一實作 `src/launchBrowser.mjs`:`isLangSwitch`、`isLangStr`、`callerLang`):
 
@@ -60,13 +60,13 @@ rg -n "(from\s+|import\(\s*|require\(\s*)['\"\`]playwright(-core)?['\"\`/]" <w-p
 - 已知限制:`opt.args` 任一元素無效使整個 `args` 被 w-playwright 捨棄時(R-LB-4),`--lang=zh-TW` 隨旗標組一併失去,w-playwright 改補主機語系(`[LB03]`);未驗真 Chrome、Edge、完整 Chromium、有頭、非 Windows.
 - 變異(`./tmp` 副本,2026-11-21;腳本與結果見本輪報告):不去重、辨識只認 `--lang=`、不處理 `opt.lang`、不處理 `false`、`isLangStr` 放寬／無長度上限／允許底線、辨識放寬為前綴、捨棄整個旗標組、語系旗標置首、語系值改 en-US、args 非陣列仍判自給、就地改寫呼叫端陣列、旗標組不含語系(修前);須各有案例轉紅.
 
-### R-LB-7 旗標組加 `--disable-smooth-scrolling`(排程第 636 項 ⑦,2026-11-25;需求出處:使用端回報)
+### R-LB-7 旗標組加 `--disable-smooth-scrolling`(使用端之回饋 ⑦,2026-11-25;需求出處:使用端回報)
 - 背景:使用端 e2e 於「讀到捲動位置後 1～3ms 內按 PageDown」時,Chromium 之鍵盤捲動若為平滑動畫,動畫進行中之按鍵可能被吞(時序競賽,使用端已自行處理);關閉平滑捲動使鍵盤與滾輪之捲動即時到位,結果不依賴預設值與主機作業系統之動畫設定.
 - 規則:`chromiumLaunchArgs` 為八項:前七項(六旗標、`--lang=zh-TW`)與順序不變,**`--disable-smooth-scrolling` 附於末尾**(恰一個);`launchBrowser` 呼叫端未自給語系時送出之 args 為八旗標＋`opt.args`;呼叫端自給語系時為「六旗標＋`--disable-smooth-scrolling`＋`opt.args`」(旗標組去語系之七項);呼叫端以 `opt.args` 給 `--enable-smooth-scrolling`(附加於旗標組之後)可開啟.
 - 實測(本機 Chromium 159、headless shell):預設即非平滑(Ctrl+End、Ctrl+Home、PageDown、滾輪、`scrollTo({behavior:'smooth'})`、CSS `scroll-behavior:smooth` 皆即時到位,有無本旗標之位置序列相同);加 `--enable-smooth-scrolling` 才出現中間位置(同 `e2e-launchBrowserScroll` 之對照組).故於本機**無行為差異**,標準圖預期 0 改變;旗標之作用是使確定性不依賴預設值與主機設定(使用端環境曾實測動畫為開).
 - 測試:`[LB00]`(契約值 `FULL`、順序、恰一個、凍結)、`[LB01]`、`[LB02]`、`[LB02b]`、`[LB02d]`、`[LB07]`(真命令列含該旗標)、`[LB07c]`、`[LB09]`、`[LB09c]`、`[LB10]`、`[LB12]`;`e2e-launchBrowserScroll` `[SS01]`(預設啟動之鍵盤捲動無中間位置)、`[SS02]`(對照組:開啟平滑捲動時量測得到中間位置,證明 `[SS01]` 之量測有鑑別力).**`[SS01]` 於旗標有無下皆綠(本機預設已為非平滑),旗標之存在由 `[LB00]`、`[LB07]` 守住**——不宣稱 `[SS01]` 為此旗標之修前紅.
 
-### R-LB-8 安裝預算與 `before` 時限之轉出、`installTimeout` 之傳遞、本庫測試之 `before` 時限(排程第 636 項 ⑤,2026-11-26;w-playwright 1.0.6〔t636w〕提供 `INSTALL_BUDGET_MS`、`LAUNCH_HOOK_TIMEOUT_MS`、`installTimeout`、`onBrowserCreated`;需求出處:使用端)
+### R-LB-8 安裝預算與 `before` 時限之轉出、`installTimeout` 之傳遞、本庫測試之 `before` 時限(使用端之回饋 ⑤,2026-11-26;w-playwright 1.0.6〔使用端之回饋〕提供 `INSTALL_BUDGET_MS`、`LAUNCH_HOOK_TIMEOUT_MS`、`installTimeout`、`onBrowserCreated`;需求出處:使用端)
 - 背景:w-playwright 1.0.6 起 `autoInstall` 之安裝有真實整體上限(`opt.installTimeout`,預設 `INSTALL_BUDGET_MS`＝15 分鐘,0 表不限;兩次安裝共用一個預算),並提供使用端 `before`(內含可能遇首次安裝之啟動)之建議時限 `LAUNCH_HOOK_TIMEOUT_MS`(＝預算＋結束安裝子行程樹之等待 10 秒＋啟動逾時預設 3 分鐘＋餘裕 1 分鐘,約 19.2 分鐘).本庫為使用端之測試啟動出口,轉出兩常數並以其校正本庫測試之 `before` 時限;常數只有 w-playwright 一份(主控已定).
 - 規則:
 
@@ -83,8 +83,8 @@ rg -n "(from\s+|import\(\s*|require\(\s*)['\"\`]playwright(-core)?['\"\`/]" <w-p
 - 已知限制:①`[LH06]` 只及 `before` 內**直接**呼叫 `launchBrowser(` 者;經輔助函數間接啟動者、`beforeEach` 與 `it` 內之啟動(`e2e-readyWaits` 之 `beforeEach`、`e2e-createCdnLocal` 與 `api-launchBrowserWiring` 之 `it`、`e2e-launchBrowserLang`／`e2e-launchBrowserScroll` 之 `it`)不在盤點範圍,沿用 describe 層時限(首次安裝只落在第一個啟動者;本機已備妥瀏覽器)——若使用者要求 `beforeEach`／`it` 亦納入,另派.②`LAUNCH_HOOK_TIMEOUT_MS` 之 `before` 時限為「單一 hook」之上限,hook 內另含其他耗時工作(如 `e2e-portInImage` 之 `before` 另建暫存夾與截圖)須自行加計(現皆為秒級).
 - 變異(`./tmp` 鏡像,只複製檔案、無目錄連結,2026-11-26,37 個全數擊殺,另 2 個預期存活之對照,與預期不符 0):常數寫成字面值(`[LH02]`、`[LH03]` 各自單獨皆擊殺)、取錯屬性、備援值 `?? 9e5`(`[LH02]`、`[LH03b]` 各自單獨皆擊殺)、入口少一鍵、主檔寫成字面值(M19:僅 `[LH03]` 之主檔鏡像擊殺,M19a 對照:`unit-WPackageToolsE2e` 與 `[LH01]` 存活)、以計算屬性名改寫 `wpw` 副本(M18:靜態與同值比對皆不抓,僅 `[LH03]` 擊殺,M18a 對照:`[LH01]`、`[LH02]` 存活)、`installTimeout` 丟掉／補預設／丟非數字／轉 Number、自用鍵被丟、`createCdnLocal` 系列五檔各加 `w-playwright` 之 import／require／動態 import／字串／工具腳本、經相對匯入之閉包帶入(M20)、`before` 時限被拿掉／改回 120000／同檔第二處被拿掉、盤點器誤含 `beforeEach`／時限判定恆真／不核對時限在啟動之前／只認 `launchBrowser(`／字串判準不含路徑分隔字元／閉包不走相對匯入／不剝註解、`[CE16c]` 鉤子不掛路由／不還原／持久入口未經鉤子.修前(改前 src)之紅:新測試與 6 個 e2e 檔皆因 import 具名匯出而 LOAD-ERROR;`[LB13]`、`[LH04]`、`[CE16c]` 於修前亦綠(守門測試,以上列變異證其鑑別力);`[LH06]` 於改前之 6 個 e2e 檔(最終 src ＋ 改前測試)為紅,列出 7 處未掛.
 
-### R-LB-9 WebGL 頁於無頭 Chromium:不必另加旗標(排程第 385 項之本套件部分,2026-12-12,pte1107;只動文件與測試,`src/` 不變)
-- 背景:使用端之 3D 頁(three.js 等)截圖腳本於 `launchBrowser` 之外另帶四個 SwiftShader 相關旗標(`--use-angle=swiftshader`、`--use-gl=angle`、`--enable-unsafe-swiftshader`、`--ignore-gpu-blocklist`);排程第 385 項要求本套件 README 說明 WebGL 頁於無頭 Chromium 之啟動旗標.以本套件之 `launchBrowser`/`chromiumLaunchArgs` 現況實測(Windows 11、受管 Chromium 159.0.8154.6 headless shell〔w-playwright `^1.0.15`〕、頁面 `setContent`、不連網).
+### R-LB-9 WebGL 頁於無頭 Chromium:不必另加旗標(使用端之回饋之本套件部分,2026-12-12,使用端之回饋;只動文件與測試,`src/` 不變)
+- 背景:使用端之 3D 頁(three.js 等)截圖腳本於 `launchBrowser` 之外另帶四個 SwiftShader 相關旗標(`--use-angle=swiftshader`、`--use-gl=angle`、`--enable-unsafe-swiftshader`、`--ignore-gpu-blocklist`);使用端之回饋要求本套件 README 說明 WebGL 頁於無頭 Chromium 之啟動旗標.以本套件之 `launchBrowser`/`chromiumLaunchArgs` 現況實測(Windows 11、受管 Chromium 159.0.8154.6 headless shell〔w-playwright `^1.0.15`〕、頁面 `setContent`、不連網).
 - 規則(README §2.15 之主張,各附測試):
 
 | # | 規則 | 測試 |

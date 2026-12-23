@@ -4,7 +4,7 @@ import captureStableWithBox from '../src/captureStableWithBox.mjs'
 import itemsUnionBox from '../src/itemsUnionBox.mjs'
 
 
-//captureStableWithBox 之被蓋住檢查加驗「上緣一帶」(帳本 sgud/rule/rulebook_cover.md R-CV-1～R-CV-8; 排程第 476 項, Gitea #151 之延伸)
+//captureStableWithBox 之被蓋住檢查加驗「上緣一帶」(帳本 sgud/rule/rulebook_cover.md R-CV-1～R-CV-8; 使用端之回饋, Gitea #151 之延伸)
 //背景: 原只以目標中心點 elementFromPoint 檢查遮蔽; 目標上緣一帶被固定標題帶蓋住而中心未蓋住時照樣通過, 紅框落在標題帶上(全域技能 role-coder-for-test-e2e §7.3 第 5 條)。
 //作法: 另取「上緣往下 6px 之水平中點」做同一判定(擇此而不取捲動容器之可視上緣: 後者只認得捲動容器之裁切, 認不得固定覆蓋層、黏性標題、浮出面板等任何蓋在上緣之元素;
 //      且須先找到捲動容器, 與使用端之捲入輔助重複)。大於其可視區之目標(多為整個檢視面板, 上緣可能合法地位於標題帶之下; 漏報見帳本 §3)與上緣不在視窗內者不判上緣。

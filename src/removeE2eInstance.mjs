@@ -2,7 +2,9 @@ import fs from 'fs'
 import path from 'path'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import listDirLinks, { isLinkPath } from './listDirLinks.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -24,13 +26,15 @@ function stepError(step, instRoot, msg) {
  * 取連結目標之快照(不跟進連結)，供拆除前後比對目標是否完好
  *
  * @param {String} dir 輸入目標目錄字串
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.depth=Infinity] 輸入遞迴深度，1為只列第一層，預設Infinity
- * @param {Boolean} [opt.meta=true] 輸入檔案是否記錄大小與修改時間布林值，預設true
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {Number} [opt.depth=Infinity] 輸入遞迴深度(不小於1之整數或Infinity)，1為只列第一層，非預期視為未給，預設Infinity
+ * @param {Boolean} [opt.meta=true] 輸入檔案是否記錄大小與修改時間布林值，非布林視為未給，預設true
  * @returns {Object} 回傳物件{dir,exists,entries}，entries之鍵為相對路徑，值為'd'(目錄)、'l'(連結)或檔案之`大小:修改時間`(meta為false時為'f')
  */
 export function snapshotLinkTarget(dir, opt = {}) {
-    let { depth = Infinity, meta = true } = opt
+    let rd = getOptReader('w-package-tools-e2e snapshotLinkTarget', opt)
+    let depth = rd('depth', Infinity, (v) => v === Infinity || (Number.isInteger(v) && v >= 1), 'a positive integer or Infinity', 'Infinity')
+    let meta = rd('meta', true, isbol, 'a boolean', 'true')
     let abs = path.resolve(dir)
     if (!fs.existsSync(abs)) {
         return { dir: abs, exists: false, entries: {} }
@@ -184,13 +188,13 @@ function moveFilesNoOverwrite(from, to) {
  * 任一步失敗即拋錯(err.step標明停在哪一步)，其後各步皆不執行，不繼續刪除；已拆除連結之實例留待下次執行清除。
  * 呼叫前須已停止實例之服務並回驗(本函數不殺行程)。
  *
- * @param {Object} opt 輸入設定物件
- * @param {String} opt.instRoot 輸入實例目錄字串，須位於workDir之直屬下且名稱為inst<N>，否則拋錯
- * @param {String} opt.workDir 輸入實例所在之工作目錄字串
- * @param {Array} [opt.pendingMoves=[]] 輸入失敗證據之搬移陣列，元素為{from,to}，搬移不覆蓋(撞名加序號)，須先於拆連結與刪除，失敗即不刪除
- * @param {Array} [opt.targets=[]] 輸入連結目標陣列，元素為{path,depth,meta,allowAdded,expect}，depth、meta同snapshotLinkTarget，allowAdded為true時多出之項不算不完好，expect為先前之快照(未給則以拆連結前當下之快照為準)
- * @param {Function} [opt.rmDir] 輸入遞迴刪除函數(dir)，預設為wsemi之fsDeleteFolderSafe(占用類錯誤重試33次、總等待約28秒，失敗以chkFsResult拋錯)，僅供測試注入
- * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
+ * @param {Object} opt 輸入設定物件，須為一般物件(只讀其自有屬性)；非一般物件(陣列、函數、類別實例、已撤銷之Proxy等)因含嚴格鍵而拋錯`removeE2eInstance: invalid opt: must be a readable object`，先於任何搬移、拆除與刪除
+ * @param {String} opt.instRoot 輸入實例目錄字串(刪除目標，嚴格)，須位於workDir之直屬下且名稱為inst<N>，必給，缺、非非空字串或含NUL即拋錯，不符守門亦拋錯
+ * @param {String} opt.workDir 輸入實例所在之工作目錄字串(嚴格)，必給，缺、非非空字串或含NUL即拋錯
+ * @param {Array} [opt.pendingMoves=[]] 輸入失敗證據之搬移陣列(搬移與刪除對象，嚴格)，元素為{from,to}，搬移不覆蓋(撞名加序號)，須先於拆連結與刪除，失敗即不刪除；給了而非陣列即拋錯
+ * @param {Array} [opt.targets=[]] 輸入連結目標陣列(保護清單，嚴格；靜默改為[]會略過連結目標之回驗)，元素為{path,depth,meta,allowAdded,expect}，depth、meta同snapshotLinkTarget，allowAdded為true時多出之項不算不完好，expect為先前之快照(未給則以拆連結前當下之快照為準)；給了而非陣列即拋錯
+ * @param {Function} [opt.rmDir] 輸入遞迴刪除函數(dir)，預設為wsemi之fsDeleteFolderSafe(占用類錯誤重試33次、總等待約28秒，失敗以chkFsResult拋錯)，僅供測試注入，非函數視為未給
+ * @param {Function} [opt.log=console.log] 輸入輸出函數，非函數視為未給，預設console.log
  * @returns {Object} 回傳物件{instRoot,links,moved}，links為已拆除之連結相對路徑陣列，moved為已搬回之檔案路徑陣列
  * @example
  *
@@ -205,16 +209,29 @@ function moveFilesNoOverwrite(from, to) {
  *
  */
 function removeE2eInstance(opt = {}) {
-    let { instRoot, workDir, pendingMoves = [], targets = [], rmDir, log } = opt
-    if (typeof instRoot !== 'string' || instRoot === '') {
+    //刪除與搬移之對象(instRoot、workDir、pendingMoves)與保護清單(targets: 連結目標完好之回驗)一律嚴格讀取: 給了而無效、或opt非一般物件即拒, 先於任何搬移、拆除與刪除
+    //(無效之targets若靜默改為[]會略過連結目標之回驗; 無效之instRoot若改走預設會刪到非預期之夾)
+    let rd = getOptReader('w-package-tools-e2e removeE2eInstance', opt)
+    let rdStrict = (fn) => {
+        try {
+            return fn()
+        }
+        catch (err) {
+            throw new Error(`removeE2eInstance: ${err.message}`)
+        }
+    }
+    let instRoot = rdStrict(() => rd.strictPath('instRoot', undefined))
+    if (instRoot === undefined) {
         throw new Error('removeE2eInstance: invalid opt.instRoot: must be a non-empty string')
     }
-    if (typeof workDir !== 'string' || workDir === '') {
+    let workDir = rdStrict(() => rd.strictPath('workDir', undefined))
+    if (workDir === undefined) {
         throw new Error('removeE2eInstance: invalid opt.workDir: must be a non-empty string')
     }
-    if (!isfun(log)) {
-        log = console.log
-    }
+    let pendingMoves = rdStrict(() => rd.strict('pendingMoves', [], Array.isArray, 'an array'))
+    let targets = rdStrict(() => rd.strict('targets', [], Array.isArray, 'an array'))
+    let rmDir = rd.read('rmDir')
+    let log = rd('log', console.log, isfun, 'a function', 'console.log')
     if (!isfun(rmDir)) {
         //預設遞迴刪除(占用類錯誤有上限重試, 失敗拋錯由下方 step 'rm' 攔下; 標的須為實體資料夾或不存在, 其內連結只移除連結本身)
         //retries 取 33: 其總等待 25*33*34=28050ms, 對齊改版前 fs.rmSync(maxRetries 10、retryDelay 500)之線性退避總等待 27500ms

@@ -1,4 +1,4 @@
-# 規則帳本:輸入無效時之失敗訊息格式(V19)與逐條舊新對照(排程第 1182 項;2026-12-14 單輪,代號 te1182)
+# 規則帳本:輸入無效時之失敗訊息格式(V19)與逐條舊新對照(使用端之回饋;2026-12-14 單輪,代號 使用端之回饋)
 
 編列依據:主控跨套件規格〈輸入參數之檢測機制〉V19(失敗訊息為 `invalid <名稱>: must be <種類描述>`,英文、固定詞彙)與 V20(不回顯輸入值).README.md §5 之 2026-12-14 第二輪條目為對使用端之說明;本檔為逐條對照與判準.測試:各 `test/unit-*.test.mjs`、`test/api-*.test.mjs` 以完整訊息釘住(`assert.throws(fn, { message })`),`test/unit-inputChecks.test.mjs` 釘住 `runShardedE2e` 之 debug 警告列;`test/unit-messageFormat.test.mjs`(`[MF01]`～`[MF13]`)補釘其餘測試未逐字比對之訊息(含 `loadCdnManifest` 診斷欄位 `err.url`、`createBaselineGate` 之 compare-only 兩路、`tools/reviewPending.mjs`、`tools/shardE2e.mjs` 之命令列訊息〔以子行程取 stderr 首行與離開碼 2〕),並對每案之無效輸入夾帶可辨識值而斷言訊息不含該值(V20);`runShardedE2e` 設定檔非物件之訊息由 `test/api-shardE2e.test.mjs` `[S-I5]` 釘住,`mochaArgs`／`exclude` 之 debug 警告列由 `unit-inputChecks` `[IC09c]` 釘住.mutcheck 對 33 檔之訊息行植 `throw-del`／`arg-undef` 共 405 個變異,全數被殺(首輪存活 42 個,逐個補案後重跑被殺),為「每則訊息皆有逐字斷言」之依據.
 
@@ -114,8 +114,8 @@
 | 90 | src/planE2eShards.mjs | planE2eShards: together 須為檔名陣列之陣列 | planE2eShards: invalid opt.together: must be an array of arrays of file names |
 | 91 | src/pollUntil.mjs | pollUntil: label 須為非空字串 | pollUntil: invalid label: must be a non-empty string |
 | 92 | src/pollUntil.mjs | pollUntil: fn 須為函數 | pollUntil: invalid fn: must be a function |
-| 93 | src/pollUntil.mjs | pollUntil: timeout 須為正數 | (已移除,2026-12-21 te1410b:`timeout` 給了而無效者視為未給、取 30000,不再拋錯;原 `pollUntil: invalid opt.timeout: must be a positive number`,te1410 首版曾改為 `…must be a positive number not above 2147483647`) |
-| 94 | src/pollUntil.mjs | pollUntil: interval 須為正數 | (已移除,2026-12-21 te1410b:`interval` 給了而無效者視為未給、取 200,不再拋錯;原 `pollUntil: invalid opt.interval: must be a positive number`,te1410 首版曾改為 `…must be a positive number not above 2147483647`) |
+| 93 | src/pollUntil.mjs | pollUntil: timeout 須為正數 | (已移除,2026-12-21 使用端之回饋:`timeout` 給了而無效者視為未給、取 30000,不再拋錯;原 `pollUntil: invalid opt.timeout: must be a positive number`,使用端之回饋 首版曾改為 `…must be a positive number not above 2147483647`) |
+| 94 | src/pollUntil.mjs | pollUntil: interval 須為正數 | (已移除,2026-12-21 使用端之回饋:`interval` 給了而無效者視為未給、取 200,不再拋錯;原 `pollUntil: invalid opt.interval: must be a positive number`,使用端之回饋 首版曾改為 `…must be a positive number not above 2147483647`) |
 | 95 | src/removeE2eInstance.mjs | throw new Error('removeE2eInstance: instRoot 與 workDir 為必填字串') | throw new Error('removeE2eInstance: invalid opt.instRoot: must be a non-empty string') / throw new Error('removeE2eInstance: invalid opt.workDir: must be a non-empty string') |
 | 96 | src/reserveE2ePorts.mjs | reserveE2ePorts: basePorts 須為基準埠陣列 | reserveE2ePorts: invalid basePorts: must be an array |
 | 97 | src/reserveE2ePorts.mjs | reserveE2ePorts: basePorts 含不合法之埠(須為 1 至 65535 之整數) | reserveE2ePorts: invalid basePorts: must be an array of integers from 1 to 65535 |

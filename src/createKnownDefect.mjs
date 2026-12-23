@@ -1,3 +1,7 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
+
+
 /**
  * 建立「已知缺陷」錯誤：案例走到已登錄於spec〈已知落差〉之產品缺陷徵狀時拋出，
  * 產製端跳過缺陷畫面不寫圖(壞掉的畫面不得凍結為標準圖)，比對端交由測試框架標為pending
@@ -9,8 +13,8 @@
  * 帶shots之已知缺陷僅能由run拋出；1.0.8及之前shots被靜默忽略，此後生效
  *
  * @param {String} message 輸入徵狀描述字串
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.ref=''] 輸入已知落差條目識別字串(例如spec檔名與日期)，預設''
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {String} [opt.ref=''] 輸入已知落差條目識別字串(例如spec檔名與日期)，非字串視為未給，預設''
  * @param {Buffer|Object|Array} [opt.shots] 輸入缺陷之前已取得之截圖，格式同run之回傳(Buffer、{圖鍵:Buffer}、[{name,buf}]、{shots,page})，預設不帶(整案已知缺陷)；給定時須為物件，否則拋錯
  * @returns {Error} 回傳帶knownDefect標記之錯誤物件，有給shots時另帶shots
  * @example
@@ -27,7 +31,9 @@
  *
  */
 function createKnownDefect(message, opt = {}) {
-    let { ref = '', shots } = opt
+    let rd = getOptReader('w-package-tools-e2e createKnownDefect', opt)
+    let ref = rd('ref', '', isstr, 'a string', '\'\'')
+    let shots = rd.read('shots')
     let err = new Error(`[已知缺陷] ${message}${ref ? ` (${ref})` : ''}`)
     err.knownDefect = true
     err.ref = ref

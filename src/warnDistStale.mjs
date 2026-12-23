@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -41,14 +42,14 @@ function newestFile(root, rel, ignore) {
 /**
  * e2e 啟動輔助：dist/ 舊於 src/ 時印清楚之告警(不擋、不拋錯；回傳判定供呼叫端使用)
  *
- * why(排程第 604 項③，2026-11-24)：以後端 serve 已建置之 dist/ 開頁之 e2e 案例讀的是 dist/，src/ 改動未建置進 dist/ 時
+ * why(使用端之回饋，2026-11-24)：以後端 serve 已建置之 dist/ 開頁之 e2e 案例讀的是 dist/，src/ 改動未建置進 dist/ 時
  * e2e 看不到改動(不會紅)，要到重建後才紅。本函數比對兩者之「最新修改時間」：src/ 內最新之一般檔案晚於 dist/ 內最新者即判 dist 過期。
  * opt 之非預期輸入(型別不符、空字串、空陣列、非 RegExp)視為未給、改用預設，不拋錯。
  * 判定只依修改時間(建置把 dist/ 寫在 src/ 之後)；git checkout／pull 同時改到兩者時兩者之時間相近、先後不定，可能誤報或漏報(告警不擋即為此)；
  * 要以內容判定者須由建置另寫戳記，不在本函數範圍。不跟進目錄連結；讀取失敗不拋錯，回傳 reason:'error' 並告警。
  * 使用端於 e2e 啟動輔助(例如 startServersOnce 起後端之前)呼叫一次即可；本函數不建置、不改任何檔。
  *
- * @param {Object} [opt={}] 輸入設定物件，預設{}
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性，預設{}
  * @param {String} [opt.projRoot=process.cwd()] 輸入專案根目錄字串，預設process.cwd()
  * @param {String|Array} [opt.srcDirs=['src']] 輸入原始碼目錄字串或其陣列(相對projRoot或絕對)，預設['src']，不存在者略過
  * @param {String} [opt.distDir='dist'] 輸入建置輸出目錄字串(相對projRoot或絕對)，預設'dist'
@@ -65,13 +66,13 @@ function newestFile(root, rel, ignore) {
  *
  */
 function warnDistStale(opt = {}) {
-    let {
-        projRoot = process.cwd(),
-        srcDirs = ['src'],
-        distDir = 'dist',
-        ignore = [],
-        log = console.warn,
-    } = opt
+    //opt 須為一般物件(非一般物件視為未給)且只讀自有屬性; 各鍵取原值後於下列逐項檢查, 無效者改用預設
+    let rd = getOptReader('w-package-tools-e2e warnDistStale', opt)
+    let projRoot = rd.read('projRoot')
+    let srcDirs = rd.read('srcDirs')
+    let distDir = rd.read('distDir')
+    let ignore = rd.read('ignore')
+    let log = rd.read('log')
     //opt 之非預期輸入視為未給、改用預設(依輸入參數檢測規格 K3; 本函數不擋測試, 亦不因參數拋錯)
     if (typeof projRoot !== 'string' || projRoot.trim() === '') {
         projRoot = process.cwd()

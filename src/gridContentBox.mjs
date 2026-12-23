@@ -1,3 +1,5 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import { INK_PAD } from './inkRect.mjs'
 
 
@@ -14,9 +16,9 @@ import { INK_PAD } from './inkRect.mjs'
  * (無可見邊界之文字一律外擴 INK_PAD)，訊息矩形四周外擴 noRowsPad 後再取聯集。noRowsPad:0 可重現舊行為(供等價對照)。
  *
  * @param {String} gridSel 輸入表格外框之選擇器字串，例如'.ag-root-wrapper'或'.dlg .ag-root-wrapper'，取第一個命中者
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.noRowsSel='.ag-overlay-no-rows-center'] 輸入「無資料」訊息之選擇器字串(於表格框內查找)，預設'.ag-overlay-no-rows-center'
- * @param {Number} [opt.noRowsPad=INK_PAD] 輸入「無資料」訊息矩形之外擴像素，預設INK_PAD(4)
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {String} [opt.noRowsSel='.ag-overlay-no-rows-center'] 輸入「無資料」訊息之選擇器字串(於表格框內查找)，非非空字串視為未給，預設'.ag-overlay-no-rows-center'
+ * @param {Number} [opt.noRowsPad=INK_PAD] 輸入「無資料」訊息矩形之外擴像素，非有效數字視為未給，預設INK_PAD(4)
  * @returns {Object} 回傳量測型目標物件{label,scroll,measure}
  * @example
  *
@@ -26,7 +28,9 @@ import { INK_PAD } from './inkRect.mjs'
  *
  */
 function gridContentBox(gridSel, opt = {}) {
-    let { noRowsSel = '.ag-overlay-no-rows-center', noRowsPad = INK_PAD } = opt
+    let rd = getOptReader('w-package-tools-e2e gridContentBox', opt)
+    let noRowsSel = rd('noRowsSel', '.ag-overlay-no-rows-center', isestr, 'a non-empty string', '\'.ag-overlay-no-rows-center\'')
+    let noRowsPad = rd.num('noRowsPad', INK_PAD, undefined, 'a valid number')
     return {
         label: `gridContentBox(${gridSel})`,
         scroll: gridSel,

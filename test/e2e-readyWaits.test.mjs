@@ -12,8 +12,8 @@ import waitScrollIdle from '../src/waitScrollIdle.mjs'
 
 
 //截圖就緒條件(真 Chromium):
-//排程第 529 項: 截圖前等 <link rel=stylesheet> 載入(高負載下曾截到 CSS 未載入之素頁)
-//排程第 504 項: captureStableWithBox 捲入前先等進行中之捲動結束(scrollIntoViewIfNeeded 會截斷平滑捲動)
+//使用端之回饋: 截圖前等 <link rel=stylesheet> 載入(高負載下曾截到 CSS 未載入之素頁)
+//使用端之回饋: captureStableWithBox 捲入前先等進行中之捲動結束(scrollIntoViewIfNeeded 會截斷平滑捲動)
 //夾具: 本機 HTTP 服務(作業系統配發之埠), 頁面與樣式表同源; 樣式表可延遲、暫扣(由測試放行)、404
 
 
@@ -52,7 +52,7 @@ async function redBounds(buf) {
 }
 
 
-describe('截圖就緒: 樣式表載入(排程第 529 項)', function() {
+describe('截圖就緒: 樣式表載入(使用端之回饋)', function() {
     this.timeout(120000)
 
     let srv = null
@@ -351,7 +351,7 @@ describe('截圖就緒: 樣式表載入(排程第 529 項)', function() {
 })
 
 
-describe('截圖就緒: 捲入前等進行中之捲動結束(排程第 504 項)', function() {
+describe('截圖就緒: 捲入前等進行中之捲動結束(使用端之回饋)', function() {
     this.timeout(120000)
 
     //Chromium 159 之 headless 預設無平滑捲動動畫(programmatic smooth 即時完成); --enable-smooth-scrolling 重現使用端於 Chromium 156 所見之動畫

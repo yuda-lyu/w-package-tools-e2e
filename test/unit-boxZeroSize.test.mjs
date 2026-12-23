@@ -3,7 +3,7 @@ import { PNG } from 'pngjs'
 import captureStableWithBox from '../src/captureStableWithBox.mjs'
 
 
-//captureStableWithBox 紅框聯集排除尺寸為 0 之目標(第 2 項; 頁面替身, 不啟動瀏覽器)
+//captureStableWithBox 紅框聯集排除尺寸為 0 之目標(使用端之回饋; 頁面替身, 不啟動瀏覽器)
 //spec 句: 紅框框「有內容之元素」(技能 §7.3-2); display:none 等寬或高為 0 之目標不可把聯集框拉向原點(量得 {0,0,0,0})
 //  ['#a','#h'](#h 為 display:none)之框須與只給 '#a' 者相同; 目標皆為 0 者依 allowNoBox 語意: 預設拋錯, allowNoBox:true 回無框圖(不在零尺寸處畫小框)
 //其餘同型聯集函數之盤點: itemsUnionBox 與 gridContentBox 本就濾掉零尺寸/隱藏者(見各自之測試), 只有本函數之聯集直接取全部 rects

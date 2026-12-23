@@ -570,7 +570,7 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
         assert.ok(!fs.existsSync(dirS), '無效 opt 不得寫任何檔(含類別實例與繼承鍵所帶之 sideBySideDir)')
     })
 
-    it('[CI18] opt.threshold、opt.maxDiffPixels(dspec K3): 給了而無效(超出範圍、非數字、非十進位寫法之字串、NaN、Infinity 等)取預設且不拋錯; 有效值(含邊界 0、1 與 maxDiffPixels 之 Infinity)照用; 十進位數字字串之有效情形見 [CI23]', function() {
+    it('[CI18] opt.threshold、opt.maxDiffPixels(dspec K3): 給了而無效(超出範圍、非數字、非十進位寫法之字串、NaN、Infinity 等)取預設且不拋錯; 有效值(含邊界 0、1)照用; maxDiffPixels 之 Infinity 屬非預期取預設 100(dspec §11 第 20 項); 十進位數字字串之有效情形見 [CI23]', function() {
         let g = [100, 100, 100]
         //thr.png: 一個大差異點(黑對灰, 預設 0.1 即計入)與一個小差異點(R +30, 僅 threshold 小於約 0.07 才計入)
         write(dirA, 'thr.png', enc(solid(12, 12, g, [[3, 3, [0, 0, 0]], [8, 8, [130, 100, 100]]])))
@@ -600,7 +600,8 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
             assert.strictEqual(at({ maxDiffPixels: v }, 'mx.png').withinTolerance, true, `maxDiffPixels ${lab(v)} 無效, 取預設 100`)
         }
         //大圖(numDiff 400 > 預設 100)以無效之字串給大容差: 仍取預設 100 而超出(不得誤當有效值或 Infinity 而放行)
-        for (let v of ['Infinity', '0x1000', 'abc', '1e400']) {
+        //數字型 Infinity 亦屬非預期(dspec §11 第 20 項: 不可把「永不超出」當有效值), 同取預設 100: 大圖超出(舊行為為永不超出, 見 README 之破壞性變更)
+        for (let v of [Infinity, 'Infinity', '0x1000', 'abc', '1e400']) {
             assert.strictEqual(at({ maxDiffPixels: v }, 'big.png').withinTolerance, false, `maxDiffPixels ${lab(v)} 無效, 取預設 100(大圖超出)`)
         }
         assert.strictEqual(at({ maxDiffPixels: 0 }, 'mx.png').withinTolerance, false, '0 為有效值')
@@ -608,8 +609,8 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
         assert.strictEqual(at({ maxDiffPixels: 3 }, 'mx.png').withinTolerance, true)
         assert.strictEqual(at({ maxDiffPixels: 399 }, 'big.png').withinTolerance, false)
         assert.strictEqual(at({ maxDiffPixels: 400 }, 'big.png').withinTolerance, true)
-        assert.strictEqual(at({ maxDiffPixels: Infinity }, 'big.png').withinTolerance, true, 'Infinity 為有效值(永不超出, 既有行為)')
-        assert.strictEqual(compareImageDirs(dirA, dirB, { maxDiffPixels: Infinity }).summary.exceeded, 0, 'exceeded 隨之')
+        assert.strictEqual(at({ maxDiffPixels: Infinity }, 'big.png').withinTolerance, false, 'Infinity 非預期取預設 100(大圖超出)')
+        assert.deepStrictEqual(compareImageDirs(dirA, dirB, { maxDiffPixels: Infinity }).summary, compareImageDirs(dirA, dirB).summary, 'Infinity 與未給之 summary 全同(exceeded 隨之)')
         //預設值 100 之界線(mutcheck 補案: 預設 100 → 101、99 之變異): 恰 100 個不同像素在容差內, 101 個超出; 取預設與給 100 同結果
         write(dirA, 'e100.png', enc(solid(100, 1, [0, 0, 0])))
         write(dirB, 'e100.png', enc(solid(100, 1, [255, 255, 255])))
@@ -810,10 +811,9 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
             assert.strictEqual(within(s, 'big.png'), within(n, 'big.png'), `maxDiffPixels ${lab(s)} 應同數字 ${n}(big.png)`)
         }
         assert.deepStrictEqual(['2', '3', '399', '400'].map((s) => within(s, s === '2' || s === '3' ? 'mx.png' : 'big.png')), [false, true, false, true], '界線: 2<3、399<400 兩側')
-        //數字型之 Infinity 為 maxDiffPixels 之有效值(既有行為); 字串 'Infinity'、包裝物件、超出範圍之 threshold 字串仍無效(取預設)
-        assert.strictEqual(within(Infinity, 'big.png'), true, '數字型 Infinity 有效')
+        //數字型之 Infinity 與字串 'Infinity'、包裝物件、超出範圍之 threshold 字串皆無效(取預設; dspec §11 第 20 項, 數字型 Infinity 自本輪起亦屬非預期)
         // eslint-disable-next-line no-new-wrappers
-        for (let v of ['Infinity', '+Infinity', 'infinity', '1e400', '0x1000', new Number(400), new String('400'), ['400'], { valueOf: () => 400 }]) {
+        for (let v of [Infinity, 'Infinity', '+Infinity', 'infinity', '1e400', '0x1000', new Number(400), new String('400'), ['400'], { valueOf: () => 400 }]) {
             assert.strictEqual(within(v, 'big.png'), false, `maxDiffPixels ${lab(v)} 無效, 取預設 100(big.png 超出)`)
         }
         for (let v of ['-1', '-0.5', ' -1 ']) {

@@ -1,6 +1,13 @@
 import fs from 'fs'
 import path from 'path'
 import { spawnSync } from 'child_process'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
+
+
+//RegExp 判定(wsemi 無 isregex)
+let isreg = (v) => Object.prototype.toString.call(v) === '[object RegExp]'
 
 
 /**
@@ -19,7 +26,7 @@ import { spawnSync } from 'child_process'
  * mocha執行檔之路徑一律以projRoot解析為絕對路徑(spawn之cwd為projRoot，相對路徑會被重複疊加)；明確給定之mochaBin不存在即拋錯，不默默改用npx。
  * 起子行程一律帶windowsHide:true(2026-11-24起)：由無主控台之背景行程(detached、排程)呼叫時，未帶者Windows會為每個mocha行程開一個新視窗；由前景主控台呼叫時子行程沿用該主控台，輸出不變。
  *
- * @param {Object} opt 輸入設定物件
+ * @param {Object} opt 輸入設定物件，須為一般物件(陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，必給之projRoot與testDir因此缺漏而拋錯)，只讀其自有屬性；選配之鍵給了而無效(型別不符)取預設、不拋錯，mochaBin給了而非字串或檔案不存在即拋錯
  * @param {String} opt.projRoot 輸入專案根目錄字串(mocha之工作目錄)
  * @param {String} opt.testDir 輸入測試檔目錄字串
  * @param {RegExp} [opt.pattern=/^e2e-.*\.test\.mjs$/] 輸入測試檔名樣式，預設/^e2e-.*\.test\.mjs$/，有給targets時不使用
@@ -53,25 +60,29 @@ import { spawnSync } from 'child_process'
  *
  */
 async function runIsolatedE2e(opt = {}) {
-    let {
-        projRoot,
-        testDir,
-        pattern = /^e2e-.*\.test\.mjs$/,
-        targets = null,
-        beforeEachFile = async () => {},
-        afterAll = async () => {},
-        mochaArgs = ['--reporter', 'list', '--timeout', '300000'],
-        mochaBin = null,
-        spawnSyncFn = spawnSync,
-        platform = process.platform,
-        log = console.log,
-    } = opt
-    if (!projRoot) {
+    //opt 須為一般物件(非一般物件各鍵視為未給, 必給之 projRoot 與 testDir 因此缺漏而拋錯)且只讀自有屬性
+    let rd = getOptReader('w-package-tools-e2e runIsolatedE2e', opt)
+    let projRoot = rd.read('projRoot')
+    let testDir = rd.read('testDir')
+    if (typeof projRoot !== 'string' || projRoot === '') {
         throw new Error('runIsolatedE2e: invalid opt.projRoot: must be a non-empty string')
     }
-    if (!testDir) {
+    if (typeof testDir !== 'string' || testDir === '') {
         throw new Error('runIsolatedE2e: invalid opt.testDir: must be a non-empty string')
     }
+    let pattern = rd('pattern', /^e2e-.*\.test\.mjs$/, isreg, 'a RegExp', '/^e2e-.*\\.test\\.mjs$/')
+    let targets = rd.read('targets') ?? null
+    let beforeEachFile = rd('beforeEachFile', async () => {}, isfun, 'a function', 'a no-op')
+    let afterAll = rd('afterAll', async () => {}, isfun, 'a function', 'a no-op')
+    let mochaArgs = rd('mochaArgs', ['--reporter', 'list', '--timeout', '300000'], Array.isArray, 'an array', '[\'--reporter\', \'list\', \'--timeout\', \'300000\']')
+    //mochaBin: 給了(非 undefined、null)而非字串即拒絕(同給了而檔案不存在之訊息)
+    let mochaBin = rd.read('mochaBin') ?? null
+    if (mochaBin !== null && typeof mochaBin !== 'string') {
+        throw new Error('runIsolatedE2e: invalid opt.mochaBin: must be an existing file')
+    }
+    let spawnSyncFn = rd('spawnSyncFn', spawnSync, isfun, 'a function', 'spawnSync')
+    let platform = rd('platform', process.platform, isestr, 'a non-empty string', 'process.platform')
+    let log = rd('log', console.log, isfun, 'a function', 'console.log')
     let isWin = platform === 'win32'
     let rel = path.relative(projRoot, testDir)
 
@@ -110,7 +121,7 @@ async function runIsolatedE2e(opt = {}) {
         await beforeEachFile(file)
         log(`\n=== [run-e2e-isolated] 執行 ${file}${grep ? ` --grep ${grep}` : ''}（全新後端）===`)
         let args = [path.join(rel, file), ...mochaArgs, ...(grep ? ['--grep', grep, '--fail-zero'] : [])]
-        //windowsHide: 本函數常由背景(detached、排程)之腳本呼叫, 無主控台之父行程起子行程時 Windows 會為其開新視窗(排程第 604 項①)
+        //windowsHide: 本函數常由背景(detached、排程)之腳本呼叫, 無主控台之父行程起子行程時 Windows 會為其開新視窗(使用端之回饋)
         let r = useNode
             ? spawnSyncFn(process.execPath, [bin, ...args], { cwd: projRoot, stdio: 'inherit', shell: false, windowsHide: true })
             : spawnSyncFn('npx', ['mocha', ...args], { cwd: projRoot, stdio: 'inherit', shell: isWin, windowsHide: true })

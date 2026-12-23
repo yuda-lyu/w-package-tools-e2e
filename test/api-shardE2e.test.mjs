@@ -629,7 +629,7 @@ describe('runShardedE2e', function() {
             assertTargetsIntact(fx)
         })
 
-        //pe309: 改寫。原為「依環境變數標記確認身分後下殺」; 拿掉環境區塊與工作目錄證據後, 未曾被取樣之孤兒(不論工作目錄在實例內外)一律不殺, 占埠者大聲報錯
+        //使用端之回饋: 改寫。原為「依環境變數標記確認身分後下殺」; 拿掉環境區塊與工作目錄證據後, 未曾被取樣之孤兒(不論工作目錄在實例內外)一律不殺, 占埠者大聲報錯
         it('[S-I12b] 根被硬殺且服務未曾被取樣(工作目錄在實例內): 不下殺, 大聲報錯、實例保留、離開碼非 0; 停掉後重跑清除', async function() {
             let fx = mkFixture({ a: 'hardkill' })
             let { pm, logs } = await runApi(fx, { instances: 1, exec: execNoSample(fx.records) })
@@ -876,7 +876,7 @@ exit $LASTEXITCODE
             return out
         }
 
-        //pe309: 改寫。刪除讀環境區塊與工作目錄之部分, 保留身分比對之前提
+        //使用端之回饋: 改寫。刪除讀環境區塊與工作目錄之部分, 保留身分比對之前提
         it('[S-I28] 起始時間每次相同(身分比對之前提, 容差為 0); 映像名與父 PID 取得到', async function() {
             let a = await spawnHolder()
             try {
@@ -1161,7 +1161,7 @@ describe('look', function() {
 
     })
 
-    //pe309: 多開與自動換埠之關係。占用者由測試自建(獨立行程、真實監聽), 回驗毫髮無傷
+    //使用端之回饋: 多開與自動換埠之關係。占用者由測試自建(獨立行程、真實監聽), 回驗毫髮無傷
     describe('埠被占用與預約', function() {
 
         let occupants = []

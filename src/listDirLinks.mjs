@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -53,7 +54,7 @@ export function isLinkPath(p) {
  * 枚舉失敗(權限、路徑過長、目錄不存在)一律拋錯，不得視為沒有連結。root本身為連結時(以isLinkPath判定)只回傳該連結(rel為空字串)，不往下走
  *
  * @param {String} root 輸入根目錄字串，相對路徑以當下工作目錄解析
- * @param {Object} [opt={}] 輸入設定物件，預設{}
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，skip視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {Function} [opt.skip=null] 輸入略過判斷函數(rel, abs)=>Boolean，rel為相對root之路徑(以/分隔)，回傳true者不記錄也不往下走(供略過不複製之路徑)，預設null
  * @returns {Array} 回傳連結陣列，依rel排序，元素為{path,rel,target}，path為絕對路徑，target為連結內容字串(讀取失敗為null，掛載點型目錄連結即讀不出)
  * @example
@@ -69,7 +70,8 @@ function listDirLinks(root, opt = {}) {
     if (typeof root !== 'string' || root === '') {
         throw new Error('listDirLinks: invalid root: must be a non-empty string')
     }
-    let skip = opt && isfun(opt.skip) ? opt.skip : null
+    //opt 須為一般物件(undefined、null 為未給; 非一般物件視為未給, 不拋錯)且只讀自有屬性; skip 給了而非函數取預設 null
+    let skip = getOptReader('w-package-tools-e2e listDirLinks', opt)('skip', null, isfun, 'a function', 'null')
     let abs = path.resolve(root)
     let readTarget = (p) => {
         try {

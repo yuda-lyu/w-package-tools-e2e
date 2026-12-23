@@ -98,6 +98,9 @@ let WRAPPED = Symbol.for('w-package-tools-e2e.createCdnLocal.fetch')
 
 let seqInst = 0
 
+//目前已經 install 安裝(啟動後鉤子與選配之 fetch 補丁)之實例編號(模組層狀態，同一行程內只容許一個實例安裝；restore 與 suspendInstall 期間釋出)，無者為 null
+let installedId = null
+
 
 function mkErr(code, msg, extra = {}) {
     let err = new Error(msg)
@@ -251,11 +254,24 @@ let canonOf = (u) => {
  * 只覆寫全域fetch：先於patchFetch保存之fetch參考、http／https模組、undici、全域WebSocket等其他出口不攔。清單之網址亦先正規化再比對，故不因寫法不同(大小寫主機、預設埠)而漏判。
  * 兩者不綁定w-playwright之內部接縫，只用Playwright公開之route(本模組與createDirLock、loadCdnManifest、genCdnManifest只依wsemi，不依賴w-playwright，故可獨立抽出)；isRouted(target)供使用端之啟動出口斷言「沒有漏接」。
  *
- * 啟動出口之接線(首選)：已用w-playwright(1.0.6起)者於測試共用處一行掛上其啟動後鉤子：wpw.onBrowserCreated((t) => cdn.routeBrowser(t))(wpw為import wpw from 'w-playwright'；回傳還原函數，於after呼叫)。
+ * 啟動出口之接線(首選)：已用w-playwright(1.0.6起)者於測試共用處一行安裝：let restore = cdn.install({ wpw })(wpw為import wpw from 'w-playwright'，由呼叫端注入，本模組不匯入w-playwright；回傳還原函數，於after呼叫)。
+ * install把w-playwright之啟動後鉤子(wpw.onBrowserCreated)與選配之Node端fetch補丁(opt.patchFetch)合為一次安裝，取代使用端各自手寫之「掛鉤子、選配補fetch、任一步失敗全部撤回、重複呼叫不重複掛」接線；
  * 鉤子套在「最終回傳給呼叫端之瀏覽器」上(Browser或launchChromiumPersistent之持久BrowserContext，routeBrowser皆接受)，與setBrowserTypeForTest(替換、非疊放)正交：不論各處如何啟動(含使用端自設之setBrowserTypeForTest替身內直接next())皆生效，
- * 使用端不必在各替身內自行包路由。鉤子失敗(routeBrowser拋錯)時w-playwright先關閉該瀏覽器再reject E_LAUNCH_HOOK(固定詞彙，原錯誤只交其funLog)；
- * 鉤子套在替身之回傳值上，替身若回傳非Playwright物件(測試用假瀏覽器)，routeBrowser拋E_CDN_ARG而啟動reject E_LAUNCH_HOOK，故載入時即全域掛鉤子者，以假物件替身驗接線之測試須先還原鉤子(或只在需要路由之describe內才掛)。
+ * 使用端不必在各替身內自行包路由；鉤子內await routeBrowser(target, { failOnClose })後斷言已掛(isRouted)，失敗之處置與routeLaunch同一份(發'route-launch-failed'事件、把遮蔽後之原因印到stderr、原錯誤照拋；stderr前綴為createCdnLocal.install)，鉤子不關閉瀏覽器，由w-playwright先關閉該瀏覽器再reject E_LAUNCH_HOOK(固定詞彙，原錯誤只交其funLog)；
+ * 鉤子套在替身之回傳值上，替身若回傳非Playwright物件(測試用假瀏覽器)，routeBrowser拋E_CDN_ARG而啟動reject E_LAUNCH_HOOK，故載入時即全域安裝者，以假物件替身驗接線之測試須先還原(或以suspendInstall暫停，或只在需要路由之describe內才安裝)。
+ * mocha：cdn.useMocha({ install: () => cdn.install({ wpw }) })(useMocha之install收routeLaunch而不使用它，其回傳之還原函數於after呼叫)，無新增選項；巢狀describe可各自呼叫，沿用已完成之安裝者(外層describe或他處所裝)其after不撤回，由安裝者自己還原。
  * 不依w-playwright者(或要在單一啟動出口以斷言保證)用下列選項：routeLaunch(next)與useMocha({ install })，或啟動後自行routeBrowser。
+ *
+ * install(opt)同步執行，回傳還原函數：opt須為一般物件，opt.wpw必給(須為具函數onBrowserCreated之物件，無效即拋E_CDN_ARG，不靜默略過鉤子；opt非一般物件亦拋)，
+ * opt.patchFetch(布林值，預設false)為true時另呼叫patchFetch()，opt.failOnClose(布林值，預設true)傳給routeBrowser，二者非布林值視為未給。先掛鉤子、後補fetch；補fetch拋錯時撤回鉤子、回到未安裝並照拋原錯誤(之後可重試)。
+ * 冪等：已安裝時以相同之wpw、patchFetch與failOnClose再呼叫回傳同一個還原函數(不重複掛)，任一不同拋E_CDN_ARG且不動既有安裝(同一個還原函數，任一處呼叫即全部撤回，故自行接線者只由最先安裝處還原)；還原函數重複呼叫無作用，還原後可再install，舊之還原函數對其後之新安裝無作用。
+ * 同一行程內只容許一個createCdnLocal實例處於安裝狀態(模組層狀態，否則同一瀏覽器被兩個實例各包一層而違規記到錯的實例)：另一實例已安裝時install拋E_CDN_ARG，還原或暫停時釋出。
+ * 還原順序為先鉤子後fetch補丁；還原函數拋錯只把遮蔽後之原因印到stderr、不跳過其餘項目。若使用端在install({ patchFetch: true })之前已自行呼叫patchFetch()，patchFetch對同一實例冪等(同一個補丁)，install之還原亦會撤回該補丁。
+ * 復裝(暫停後)之鉤子重新註冊於w-playwright之鉤子清單之末(註冊次序即執行次序)；w-playwright於啟動當下取鉤子清單之快照，暫停或還原前已開始之啟動仍依其快照。
+ *
+ * suspendInstall(fn)為async：於fn執行期間暫時撤回本實例之安裝(鉤子與fetch補丁)，fn結束(含拋錯)後以原選項復裝，回傳fn之結果或照拋其錯誤；
+ * 用途：同一程序內改由另一實例(例如第二份清單)接管同一個瀏覽器，或要啟動一個完全不經路由之瀏覽器。未安裝、fn非函數、已在暫停中(巢狀或並行)皆拋E_CDN_ARG且不動任何狀態；暫停期間install拋E_CDN_ARG；
+ * 暫停期間呼叫還原函數者fn結束後不復裝；復裝失敗(例如fn內另一實例仍安裝著)拋錯並回到未安裝，fn自身亦拋錯者以fn之錯誤為準、復裝之失敗(含code與遮蔽後之原因)印到stderr(不置於cause)。
  *
  * 本機檔來源(opt.sources)與空腳本(opt.stubs)：清單內之網址可改取自本機檔(不下載)，未釘版之外部腳本可改以0位元組之空內容供應。
  * 本機檔照清單之sha256與大小校驗後才入內容定址快取(邊讀邊算、與清單不符即拒收並清除暫存檔，E_CDN_SOURCE，不改走下載)，故不產生「清單有、檔來自他處而不校驗」之缺口；
@@ -275,9 +291,9 @@ let canonOf = (u) => {
  * 違規之判定：violationMark()於測試前取標記、assertNoViolation(mark)於測試後斷言「自標記起無新增違規」，涵蓋close()未被呼叫或其錯誤被呼叫端吞掉者；
  * 以事件(onTrace)而非延時同步。事件(凍結物件{ type, ... }，同wsemi getTrace)：'lock-acquired'(取得鎖)、'lock-wait'(首次發現鎖被占用)、'lock-poll'(每輪等候)、'lock-stale-judged'(判定鎖殘留，尚未回收，
  * 此時同步呼叫之回調可進行檔案操作以重現交錯)、'lock-stale-reclaimed'、'swept'(含n，清除之殘留項數)、'downloaded'(含url)、'sourced'(含kind、url，自本機來源補入之一個內容，kind為'file'或'empty')、'ready'、'served'(含kind、url)、'violation'(含kind、url、reason)、
- * 'route-launch-failed'(含code，routeLaunch掛路由失敗)。
+ * 'route-launch-failed'(含code，routeLaunch與install之鉤子掛路由失敗，同一份處置)。
  *
- * 錯誤(皆帶code)：E_CDN_ARG(參數無效：未給manifest、cacheDir、allow、sources、stubs或loopbackPorts無效或互相矛盾、routeLaunch與useMocha之參數不符、routeBrowser與assertNoViolation之參數不符)、E_CDN_MANIFEST(清單不合法，或正規化後相同之網址內容矛盾)、
+ * 錯誤(皆帶code)：E_CDN_ARG(參數無效：未給manifest、cacheDir、allow、sources、stubs或loopbackPorts無效或互相矛盾、routeLaunch與useMocha之參數不符、routeBrowser與assertNoViolation之參數不符、install之wpw無效或與既有安裝之選項不同、另一實例已安裝、暫停中install、suspendInstall之未安裝／fn非函數／已暫停／復裝時另一實例已安裝)、E_CDN_MANIFEST(清單不合法，或正規化後相同之網址內容矛盾)、
  * E_CDN_OFFLINE_MISSING(離線缺檔，err.missing為[{url,sha256,size,cachePath}]，只列須連網者，訊息只含檔名)、E_CDN_ACQUIRE_TIMEOUT(下載逾預算或等候他行程逾時)、E_CDN_VERIFY(回驗仍缺)、
  * E_CDN_SOURCE(opt.sources之本機檔或空腳本無法補入快取，err.reason為'missing'、'not-file'、'unreadable'、'size-mismatch'、'sha256-mismatch'、'cache-write'(寫入快取失敗，不是來源檔之問題，原錯誤置於err.cause)，訊息只含網址不含本機路徑與sha256)、
  * E_CDN_ROUTE(routeLaunch：啟動之瀏覽器未掛路由)、E_CDN_EXTERNAL(清單外之外部請求，err.violations為違規陣列)、E_CDN_UNAVAILABLE(清單內之網址而本地副本不可用，Node端fetch)、E_CDN_DOWNLOAD(無可用之fetch等)，
@@ -311,14 +327,17 @@ let canonOf = (u) => {
  * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，格式為(e)=>{}，e為凍結之事件物件{ type, ... }，預設null；非函數視為未給
  * @param {Boolean} [opt.debug=false] 輸入是否於非安全相關之opt無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
- * @returns {Object} 回傳物件{ensure,routeBrowser,routeLaunch,useMocha,isRouted,patchFetch,violationMark,assertNoViolation,getViolations,lookup,fileOf,stats,cacheDir,lockDir,journalFp,timeouts,hookTimeoutMs}；
+ * @returns {Object} 回傳物件{ensure,routeBrowser,routeLaunch,useMocha,install,suspendInstall,isRouted,patchFetch,violationMark,assertNoViolation,getViolations,lookup,fileOf,stats,cacheDir,lockDir,journalFp,timeouts,hookTimeoutMs}；
+ * install({wpw,patchFetch,failOnClose})同步回傳還原函數(見上述「啟動出口之接線(首選)」)；suspendInstall(fn)回傳Promise，resolve為fn之結果；
  * ensure()回傳Promise(本實例內只做一次)；routeBrowser(target,{failOnClose})回傳Promise，resolve為傳入之browser或context，傳入page者為其context；第二參數須為一般物件(非一般物件視為未給)，failOnClose預設true，非布林值視為未給；
  * routeLaunch(next,...args)回傳Promise，resolve為next(...args)啟動並掛好路由之browser，掛失敗時先關閉瀏覽器再reject原錯誤；
  * useMocha({hooks,ensure,guard,install})於mocha環境註冊掛鉤，無回傳(參數須為一般物件，非一般物件視為未給；hooks為{before,beforeEach,afterEach,after}，預設取globalThis之mocha全域，非物件視為未給，缺掛鉤拋E_CDN_ARG；ensure與guard預設true，非布林值視為未給；install為函數，收routeLaunch，回傳還原函數，非函數視為未給)；
  * isRouted(target)回傳該browser、context或page之context是否已經本實例routeBrowser；
  * patchFetch()回傳還原函數；violationMark()回傳標記；assertNoViolation(mark)無違規無回傳、有違規拋E_CDN_EXTERNAL；
  * getViolations()回傳全部違規之複本；lookup(url)回傳清單項目{sha256,size,type?}或null(網址先正規化並去片段)；fileOf(url)回傳快取檔路徑(不在清單即拋E_CDN_EXTERNAL)；
- * stats()回傳{files,contents,ready,downloaded,sourced,stubs,served:{browser,fetch},violations,offline,cacheDir}之快照(sourced為自本機來源補入之內容數，stubs為空腳本網址數)；
+ * stats()回傳{files,contents,ready,downloaded,sourced,stubs,served:{browser,fetch},violations,offline,cacheDir,routed:{calls,attached,repeated,failed},installed}之快照(sourced為自本機來源補入之內容數，stubs為空腳本網址數；
+ * routed為routeBrowser之計數，calls為目標有效之呼叫數(含經install與routeLaunch者)，attached為新掛成功、repeated為對已掛之目標再呼叫、failed為掛失敗，全部完成後calls＝attached＋repeated＋failed；
+ * installed為本實例是否處於install之安裝狀態，暫停期間為false)；
  * timeouts為{budgetMs,fileTimeoutMs,staleMs,waitMs,hookTimeoutMs}，hookTimeoutMs為建議之before時限
  * @example
  *
@@ -331,12 +350,12 @@ let canonOf = (u) => {
  *
  * describe('demo', function() {
  *     cdn.useMocha() //before取得(時限對齊下載預算)、每案前後夾violationMark／assertNoViolation(自標記起有清單外之外部請求即失敗)
- *     let restoreHook = null
+ *     let restore = null
  *     before(function() {
- *         restoreHook = wpw.onBrowserCreated((t) => cdn.routeBrowser(t)) //首選：一行，其後任何經w-playwright啟動之瀏覽器(含launchBrowser、使用端自設setBrowserTypeForTest之替身)皆已掛路由
+ *         restore = cdn.install({ wpw }) //首選：一行，其後任何經w-playwright啟動之瀏覽器(含launchBrowser、使用端自設setBrowserTypeForTest之替身)皆已掛路由；要連Node端fetch一併攔則加patchFetch: true
  *     })
  *     after(function() {
- *         restoreHook()
+ *         restore()
  *     })
  *     it('page', async function() {
  *         let browser = await launchBrowser() //經鉤子掛好routeBrowser，其newContext/newPage之頁面導向本地副本
@@ -345,6 +364,11 @@ let canonOf = (u) => {
  *         await browser.close() //有違規則於關閉後拋E_CDN_EXTERNAL
  *     })
  * })
+ *
+ * //mocha接線合為一行：cdn.useMocha({ install: () => cdn.install({ wpw }) }) //before取得並安裝、after還原，每案前後夾違規斷言
+ *
+ * //暫停安裝(同一程序內啟動一個不經路由之瀏覽器；fn結束後自動復裝)：
+ * //let raw = await cdn.suspendInstall(async () => launchBrowser())
  *
  * //不依w-playwright者：let browser = await cdn.routeLaunch(() => launchBrowser()) //啟動後掛routeBrowser並斷言已掛
  *
@@ -1063,25 +1087,18 @@ function createCdnLocal(opt) {
         return target
     }
 
-    let routeBrowser = async (target, ropt) => {
-        let rr = getOptReader('w-package-tools-e2e createCdnLocal.routeBrowser', ropt, { keys: ['failOnClose'] })
-        let failOnClose = rr('failOnClose', true, isbol, 'a boolean', 'true')
-        target = pageToContext(target)
-        let isBrowser = !!target &amp;&amp; isfun(target.newContext) &amp;&amp; isfun(target.contexts)
-        let isContext = !!target &amp;&amp; isfun(target.route) &amp;&amp; isfun(target.newPage)
-        if (!isBrowser &amp;&amp; !isContext) {
-            throw argErr('invalid target: must be a Playwright browser, context or page')
-        }
-        if (routedBy.has(target)) {
-            return target
-        }
+    //掛路由之呼叫統計(stats().routed)：calls 為目標有效之 routeBrowser 呼叫數(含經 install、routeLaunch)，attached 為新掛成功，repeated 為對已掛者之呼叫，failed 為掛失敗；全部完成後 calls = attached + repeated + failed
+    let routed = { calls: 0, attached: 0, repeated: 0, failed: 0 }
+
+    //對尚未掛過之 context 或 browser 掛路由(目標已驗證)；掛失敗拋錯
+    let attachTarget = async (target, isContext, failOnClose) => {
         let bucket = []
         if (isContext) {
             await attachContext(target, bucket)
             if (failOnClose &amp;&amp; isfun(target.close)) {
                 wrapClose(target, bucket)
             }
-            return target
+            return
         }
 
         //browser：先(同步)包裝 newContext／newPage，使其後建立者必掛路由，再掛已存在之 context；掛失敗則還原包裝與標記(可重試)
@@ -1120,6 +1137,30 @@ function createCdnLocal(opt) {
         if (failOnClose) {
             wrapClose(target, bucket)
         }
+    }
+
+    let routeBrowser = async (target, ropt) => {
+        let rr = getOptReader('w-package-tools-e2e createCdnLocal.routeBrowser', ropt, { keys: ['failOnClose'] })
+        let failOnClose = rr('failOnClose', true, isbol, 'a boolean', 'true')
+        target = pageToContext(target)
+        let isBrowser = !!target &amp;&amp; isfun(target.newContext) &amp;&amp; isfun(target.contexts)
+        let isContext = !!target &amp;&amp; isfun(target.route) &amp;&amp; isfun(target.newPage)
+        if (!isBrowser &amp;&amp; !isContext) {
+            throw argErr('invalid target: must be a Playwright browser, context or page')
+        }
+        routed.calls++
+        if (routedBy.has(target)) {
+            routed.repeated++
+            return target
+        }
+        try {
+            await attachTarget(target, isContext, failOnClose)
+        }
+        catch (err) {
+            routed.failed++
+            throw err
+        }
+        routed.attached++
         return target
     }
 
@@ -1133,15 +1174,11 @@ function createCdnLocal(opt) {
         }
     }
 
-    //啟動出口之接線：呼叫 next(...a) 啟動瀏覽器，啟動後掛 routeBrowser 並斷言已掛(isRouted)；掛路由失敗時先關閉已啟動之瀏覽器(免 Playwright 子行程使 mocha 不結束)再拋原錯誤。
-    //  啟動函數之替身(例如 w-playwright 之 setBrowserTypeForTest)內拋出之錯誤常被改寫為固定訊息而隱藏原因，故失敗時先把原因(經遮蔽)印到 stderr
-    let routeLaunch = async (next, ...a) => {
-        if (!isfun(next)) {
-            throw argErr('invalid next: must be a function')
-        }
-        let browser = await next(...a)
+    //掛路由並斷言已掛(isRouted；routeLaunch 與 install 之鉤子共用)：失敗時發 'route-launch-failed' 事件、把原因(經遮蔽)印到 stderr(啟動函數之替身內拋出之錯誤常被改寫為固定訊息而隱藏原因)，原錯誤照拋
+    //  who 為呼叫端名稱('routeLaunch' 或 'install')，只用於 stderr 之前綴
+    let routeChecked = async (browser, ropt, who) => {
         try {
-            await routeBrowser(browser)
+            await routeBrowser(browser, ropt)
             if (!isRouted(browser)) {
                 throw mkErr('E_CDN_ROUTE', 'createCdnLocal: 啟動之瀏覽器未掛 CDN 本地副本路由(漏接)')
             }
@@ -1149,7 +1186,21 @@ function createCdnLocal(opt) {
         catch (err) {
             let code = err &amp;&amp; typeof err.code === 'string' ? err.code : 'unknown'
             emit('route-launch-failed', { code })
-            console.error(`createCdnLocal.routeLaunch: 掛路由失敗(code ${code}): ${maskDiagText(getErrorMessage(err))}`)
+            console.error(`createCdnLocal.${who}: 掛路由失敗(code ${code}): ${maskDiagText(getErrorMessage(err))}`)
+            throw err
+        }
+    }
+
+    //啟動出口之接線：呼叫 next(...a) 啟動瀏覽器，啟動後掛 routeBrowser 並斷言已掛(isRouted)；掛路由失敗時先關閉已啟動之瀏覽器(免 Playwright 子行程使 mocha 不結束)再拋原錯誤(處置見 routeChecked)
+    let routeLaunch = async (next, ...a) => {
+        if (!isfun(next)) {
+            throw argErr('invalid next: must be a function')
+        }
+        let browser = await next(...a)
+        try {
+            await routeChecked(browser, undefined, 'routeLaunch')
+        }
+        catch (err) {
             try {
                 if (browser &amp;&amp; isfun(browser.close)) {
                     await browser.close()
@@ -1195,8 +1246,9 @@ function createCdnLocal(opt) {
                     await ensure()
                 }
                 if (install) {
+                    let had = cur ? cur.restore : null
                     let r = await install(routeLaunch)
-                    if (isfun(r)) {
+                    if (isfun(r) &amp;&amp; r !== had) { //沿用他處已完成之安裝者(巢狀 describe 之外層、橋接檔載入時)不屬於此處，after 不撤回，否則其後之啟動漏接
                         restore = r
                     }
                 }
@@ -1275,6 +1327,156 @@ function createCdnLocal(opt) {
         return me.restore
     }
 
+    //啟動出口之一行安裝(install)：把 w-playwright 之啟動後鉤子(onBrowserCreated，掛路由並斷言已掛)與選配之 Node 端 fetch 補丁合為一次安裝，回傳還原函數；wpw 由呼叫端注入(本模組不匯入 w-playwright)。
+    //  cur 為本實例目前之安裝紀錄(未安裝為 null；暫停期間仍指向該紀錄，供復裝，並使「舊 restore 是否仍有效」以 cur === 該紀錄判定)，suspending 為 suspendInstall 之 fn 是否正在執行；
+    //  同一行程內只容許一個實例安裝(模組層之 installedId；否則同一瀏覽器被兩個實例各包一層，違規記到錯的實例)，restore 與暫停期間釋出
+    let cur = null
+    let suspending = false
+
+    //撤回一份安裝紀錄之全部項目(先鉤子、後 fetch 補丁)；已撤回者為空操作；還原函數拋錯只印到 stderr、不拋出且不跳過其餘項目，使 restore 與暫停不因替身之錯誤而留下殘局
+    let tearDown = (rec) => {
+        let offs = [rec.unhook, rec.unpatch]
+        rec.unhook = null
+        rec.unpatch = null
+        for (let off of offs) {
+            if (off) {
+                try {
+                    off()
+                }
+                catch (err) {
+                    console.error(`createCdnLocal.install: 還原失敗: ${maskDiagText(getErrorMessage(err))}`)
+                }
+            }
+        }
+    }
+
+    //掛上一份安裝紀錄之全部項目：先掛鉤子、後攔 fetch(選配)；後者拋錯時撤回前者(狀態回到未掛)，原錯誤照拋
+    let setUp = (rec) => {
+        let unhook = rec.reg.call(rec.wpw, rec.hook)
+        if (!isfun(unhook)) {
+            throw argErr('invalid opt.wpw: onBrowserCreated must return a restore function')
+        }
+        rec.unhook = unhook
+        if (rec.patchFetchOn) {
+            try {
+                rec.unpatch = patchFetch()
+            }
+            catch (err) {
+                tearDown(rec)
+                throw err
+            }
+        }
+    }
+
+    let install = (iopt) => {
+        let ri = getOptReader('w-package-tools-e2e createCdnLocal.install', iopt, { keys: ['wpw', 'patchFetch', 'failOnClose'] })
+
+        //wpw 為安全相關鍵(未掛即等於沒有保護)：必給，給了而無效(含 opt 非一般物件、存取器讀取拋錯)即拋 E_CDN_ARG，不靜默不掛；onBrowserCreated 只讀一次(檢測之值即使用之值)
+        let reg = null
+        let wpw = null
+        try {
+            wpw = ri.strict('wpw', null, (v) => {
+                if (v === null || typeof v !== 'object') {
+                    return false
+                }
+                reg = v.onBrowserCreated
+                return isfun(reg)
+            }, 'an object with an onBrowserCreated function')
+        }
+        catch (err) {
+            throw argErr(err.message)
+        }
+        if (wpw === null) {
+            throw argErr('invalid opt.wpw: must be an object with an onBrowserCreated function')
+        }
+        let patchFetchOn = ri('patchFetch', false, isbol, 'a boolean', 'false')
+        let failOnClose = ri('failOnClose', true, isbol, 'a boolean', 'true')
+        if (suspending) {
+            throw argErr('install: cannot install while suspendInstall is running')
+        }
+        if (cur) {
+            if (cur.wpw === wpw &amp;&amp; cur.patchFetchOn === patchFetchOn &amp;&amp; cur.failOnClose === failOnClose) {
+                return cur.restore //冪等：相同選項再呼叫不重複掛
+            }
+            throw argErr('install: already installed with different opt (wpw, patchFetch or failOnClose); call restore() first')
+        }
+        if (installedId !== null) {
+            throw argErr('install: another createCdnLocal instance is already installed in this process; call its restore() first')
+        }
+        let rec = { wpw, reg, patchFetchOn, failOnClose, hook: null, restore: null, unhook: null, unpatch: null }
+        rec.hook = async (target) => {
+            await routeChecked(target, { failOnClose }, 'install') //關閉瀏覽器由 w-playwright 負責(鉤子拋錯時其先關閉再 reject)，此處不關
+        }
+        rec.restore = () => {
+            if (cur !== rec) {
+                return //已還原，或已被其後之安裝取代之舊 restore：無作用
+            }
+            cur = null
+            if (installedId === id) {
+                installedId = null
+            }
+            tearDown(rec)
+        }
+        setUp(rec)
+        cur = rec
+        installedId = id
+        return rec.restore
+    }
+
+    //於 fn 執行期間暫時撤回本實例之安裝(鉤子與 fetch 補丁)，fn 結束(含拋錯)後以原選項復裝；回傳 fn 之結果或照拋其錯誤
+    //  暫停期間 restore 者 fn 結束後不復裝；復裝失敗(例如 fn 內另一實例仍安裝著)時拋錯，fn 自身亦拋錯者以 fn 之錯誤為準，復裝之失敗印到 stderr；復裝失敗後狀態為未安裝
+    let suspendInstall = async (fn) => {
+        if (!isfun(fn)) {
+            throw argErr('invalid fn: must be a function')
+        }
+        if (suspending) {
+            throw argErr('suspendInstall: already suspended (nested or concurrent calls are not allowed)')
+        }
+        if (!cur) {
+            throw argErr('suspendInstall: not installed')
+        }
+        let rec = cur
+        suspending = true
+        if (installedId === id) {
+            installedId = null
+        }
+        tearDown(rec)
+        let ok = true
+        let out
+        try {
+            out = await fn()
+        }
+        catch (err) {
+            ok = false
+            out = err
+        }
+        let backErr = null
+        try {
+            if (cur === rec) { //暫停期間被 restore 者(cur 已為 null)不復裝
+                if (installedId !== null) {
+                    throw argErr('suspendInstall: cannot reinstall because another createCdnLocal instance is installed')
+                }
+                setUp(rec)
+                installedId = id
+            }
+        }
+        catch (err) {
+            cur = null
+            backErr = err
+        }
+        suspending = false
+        if (!ok) {
+            if (backErr) {
+                console.error(`createCdnLocal.suspendInstall: 復裝失敗(code ${typeof backErr.code === 'string' ? backErr.code : 'unknown'}): ${maskDiagText(getErrorMessage(backErr))}`)
+            }
+            throw out
+        }
+        if (backErr) {
+            throw backErr
+        }
+        return out
+    }
+
     let violationMark = () => Object.freeze({ id, n: violations.length })
 
     let assertNoViolation = (mark) => {
@@ -1302,6 +1504,8 @@ function createCdnLocal(opt) {
         violations: violations.length,
         offline,
         cacheDir,
+        routed: { ...routed },
+        installed: cur !== null &amp;&amp; !suspending,
     })
 
     return {
@@ -1309,6 +1513,8 @@ function createCdnLocal(opt) {
         routeBrowser,
         routeLaunch,
         useMocha,
+        install,
+        suspendInstall,
         isRouted,
         patchFetch,
         violationMark,
@@ -1341,7 +1547,7 @@ export default createCdnLocal
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 21 2026 18:52:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 19:48:08 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

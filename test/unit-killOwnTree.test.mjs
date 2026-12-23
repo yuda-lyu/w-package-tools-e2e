@@ -9,7 +9,7 @@ import pollUntil from '../src/pollUntil.mjs'
 import isChildAlive from '../src/isChildAlive.mjs'
 
 
-//killOwnTree 之預設下殺(未給 opt.exec)改由 wsemi execProcessKillPidSync 執行之單元測試(2026-12 起):
+//killOwnTree 之預設下殺(未給 opt.exec)改由 wsemi execProcessKillPid(useSync: true) 執行之單元測試(2026-12 起):
 //  win32: 絕對路徑之 taskkill.exe(經 cp.spawnSync, 隱藏視窗, 不經 shell, 逾時 10 秒), 結果一律忽略, 仍回 true;
 //  給了 opt.exec(測試替身)者維持以該函數同步執行單一指令 `taskkill /F /T /PID <pid>`, 偽造之 PID 不進入真實下殺;
 //  POSIX 分支(killGroup、child.kill)不變。
@@ -78,11 +78,11 @@ function withFakes(mode, fn) {
 }
 
 
-describe('killOwnTree 預設下殺(wsemi execProcessKillPidSync)', function() {
+describe('killOwnTree 預設下殺(wsemi execProcessKillPid(useSync: true))', function() {
 
     it('[KO01] win32 預設(未給 exec): 以 spawnSync 起絕對路徑之 taskkill.exe 樹殺該 PID(/T /F), 隱藏視窗、不經 shell、逾時 10000, 且不經 execSync; 回 true', function() {
         if (!WIN) {
-            return this.skip() //execProcessKillPidSync 依實際 process.platform: 非 Windows 不呼叫 taskkill
+            return this.skip() //execProcessKillPid(useSync: true) 依實際 process.platform: 非 Windows 不呼叫 taskkill
         }
         let { ret, calls } = withFakes('ok', () => killOwnTree(fakeChild(), { platform: 'win32' }))
         assert.strict.deepStrictEqual(ret, true)

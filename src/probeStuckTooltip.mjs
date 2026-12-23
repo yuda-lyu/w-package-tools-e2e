@@ -1,4 +1,6 @@
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 
 /**
  * 【w-component-vue】截圖前偵測提示框殘留(captureStable之beforeShots掛鉤)：captureStable已將游標移至(0,0)並初始等待後，仍顯示之hover型提示框(w-component-vue WTooltip mode='tooltip')必為殘留，
@@ -15,7 +17,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 根實例：opt.rootSel有給時取該元素之__vue__；否則取window.$vo(應用掛上者)，再否則取body直屬元素之__vue__；皆無則不檢查(非Vue頁面)。
  *
  * @param {Object} page 輸入Playwright頁面物件
- * @param {Object} [opt={}] 輸入設定物件，預設{}
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性；給了而無效之鍵取預設，預設{}
  * @param {String} [opt.rootSel=''] 輸入掛有Vue 2根實例(__vue__)之元素選擇器字串，預設''(用window.$vo或body直屬元素之__vue__)
  * @param {Function} [opt.createError] 輸入依殘留文字陣列產生錯誤物件之函數(texts)=>Error，預設產生一般Error(訊息列出各提示文字)
  * @returns {Promise} 回傳Promise，無殘留時resolve回傳空陣列；有殘留時reject回傳錯誤物件
@@ -28,8 +30,10 @@ import isfun from 'wsemi/src/isfun.mjs'
  *
  */
 async function probeStuckTooltip(page, opt = {}) {
-    let rootSel = opt.rootSel || ''
-    let createError = isfun(opt.createError) ? opt.createError : (texts) => new Error(`游標已移開，提示框「${texts.join('」「')}」仍顯示(提示框殘留：mouseleave未送達觸發區)`)
+    //opt 須為一般物件(非一般物件各鍵視為未給)且只讀自有屬性; 給了而無效之鍵取預設
+    let rd = getOptReader('w-package-tools-e2e probeStuckTooltip', opt)
+    let rootSel = rd('rootSel', '', isstr, 'a string', '\'\'')
+    let createError = rd('createError', (texts) => new Error(`游標已移開，提示框「${texts.join('」「')}」仍顯示(提示框殘留：mouseleave未送達觸發區)`), isfun, 'a function', 'a function that creates a generic Error')
     let texts = await page.evaluate((rootSel) => {
         let out = []
         let walk = (vm) => {

@@ -4,7 +4,7 @@ import assert from 'assert'
 import { stripComments, matchParen } from './tools/srcScan.mjs'
 
 
-//排程第 604 項①: 本庫所有起子行程之呼叫(child_process 全家)皆須帶 windowsHide: true
+//使用端之回饋: 本庫所有起子行程之呼叫(child_process 全家)皆須帶 windowsHide: true
 //why: 背景(detached、排程、quiet-run)執行之行程沒有主控台, 其再起之子行程未帶 windowsHide 時 Windows 為每個子行程開一個新視窗(全域規範 §8.3)
 //盤點範圍: src/、tools/、toolg/ 之程式, 與 test/*.test.mjs、test/tools/*.mjs(測試亦在背景執行); 註解內之文字不算(JSDoc 範例另行人工核對)
 
@@ -49,6 +49,13 @@ function boundNames(c) {
         changed = false
         for (let m of c.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\s*[,;)\n}]/g)) {
             if (names.has(m[2]) && !names.has(m[1])) {
+                names.add(m[1])
+                changed = true
+            }
+        }
+        //getOptReader 之預設值形式: let x = rd('x', <已繫結名>, ...)(選項之預設值為 child_process 函數, 例: rd('spawnSyncFn', spawnSync, isfun, ...))
+        for (let m of c.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*=\s*rd\(\s*['"]([A-Za-z_$][\w$]*)['"]\s*,\s*([A-Za-z_$][\w$]*)\s*,/g)) {
+            if (names.has(m[3]) && !names.has(m[1])) {
                 names.add(m[1])
                 changed = true
             }
@@ -126,7 +133,7 @@ function listFiles() {
 }
 
 
-describe('child_process 之 windowsHide 盤點(排程第 604 項①)', function() {
+describe('child_process 之 windowsHide 盤點(使用端之回饋)', function() {
 
     it('[CP-S1] 盤點器之鑑別力: 帶/不帶 windowsHide、識別字選項、註解、RegExp.exec、函數宣告、無 child_process 之檔', function() {
         let head = 'import { spawn, spawnSync, execSync } from \'child_process\'\n'
@@ -141,6 +148,10 @@ describe('child_process 之 windowsHide 盤點(排程第 604 項①)', function(
         //別名: 預設值 spawnSyncFn = spawnSync、exec = execSync 之呼叫亦盤點
         assert.strict.deepStrictEqual(auditChildProcHide(head + 'let { spawnSyncFn = spawnSync } = opt\nlet r = spawnSyncFn(a, b, { cwd })').calls.map((x) => [x.name, x.hidden]), [['spawnSyncFn', false]])
         assert.strict.deepStrictEqual(auditChildProcHide(head + 'let { exec = execSync } = opt\nexec(`taskkill /PID 123`, { windowsHide: true })').calls.map((x) => [x.name, x.hidden]), [['exec', true]])
+        //getOptReader 之預設值形式(2026-12-21 起 runIsolatedE2e 之寫法)亦盤點; 預設值非 child_process 函數者不盤
+        assert.strict.deepStrictEqual(auditChildProcHide(head + 'let spawnSyncFn = rd(\'spawnSyncFn\', spawnSync, isfun, \'a function\', \'spawnSync\')\nlet r = spawnSyncFn(a, b, { cwd })').calls.map((x) => [x.name, x.hidden]), [['spawnSyncFn', false]])
+        assert.strict.deepStrictEqual(auditChildProcHide(head + 'let exec = rd(\'exec\', execSync, isfun, \'a function\')\nexec(`taskkill /PID 123`, { windowsHide: true })').calls.map((x) => [x.name, x.hidden]), [['exec', true]])
+        assert.strict.deepStrictEqual(auditChildProcHide(head + 'let exec = rd(\'exec\', wrapper, isfun, \'a function\')\nexec(\'x\', [], o)').calls, [])
         assert.strict.deepStrictEqual(auditChildProcHide(head + 'execSync(`taskkill /F /T /PID (pid)`, { stdio: \'ignore\' })').calls.map((x) => x.hidden), [false])
         //未繫結到 child_process 之同名函數(測試內之包裝)不盤點
         assert.strict.deepStrictEqual(auditChildProcHide(head + 'let exec = (a, b, o) => wrap(a, b, o)\nexec(\'x\', [], o)').calls, [])

@@ -1,4 +1,5 @@
 import delay from 'wsemi/src/delay.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -13,10 +14,10 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Page} page 輸入Playwright之Page
  * @param {String} label 輸入錯誤訊息用之對象描述字串
  * @param {Function} fn 輸入於頁面執行之判斷函數，回傳truthy代表就緒；可為async函數
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Number} [opt.timeout=10000] 輸入逾時毫秒數，預設10000
- * @param {*} [opt.arg=null] 輸入傳給fn之參數，預設null
- * @param {Number} [opt.polling=100] 輸入async函數之輪詢間隔毫秒數，預設100
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
+ * @param {Number} [opt.timeout=10000] 輸入逾時毫秒數(0至2147483647)，非預期視為未給，預設10000
+ * @param {*} [opt.arg=null] 輸入傳給fn之參數，原樣傳遞不檢測，預設null
+ * @param {Number} [opt.polling=100] 輸入async函數之輪詢間隔毫秒數(0至2147483647)，原值交給wsemi之delay：非數字或超過2147483647者delay改睡10ms，預設100(未給時)
  * @returns {Promise} 回傳Promise，resolve代表就緒，逾時reject
  * @example
  *
@@ -27,7 +28,12 @@ import isfun from 'wsemi/src/isfun.mjs'
  *
  */
 async function waitUntilExist(page, label, fn, opt = {}) {
-    let { timeout = 10000, arg = null, polling = 100 } = opt
+    let rd = getOptReader('w-package-tools-e2e waitUntilExist', opt)
+    let timeout = rd.num('timeout', 10000, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let arg = rd.read('arg') ?? null
+    //polling 原值交給 wsemi delay(非數字或超過計時器上限者 delay 改取 10ms, 見 unit-inputChecks IC30); 未給(undefined)取 100
+    let pollingRaw = rd.read('polling')
+    let polling = pollingRaw === undefined ? 100 : pollingRaw
     let fail = () => new Error(`waitUntilExist 超過 ${timeout}ms 仍找不到「${label}」 — 此為真實異常 (production race / 元件未渲染)`)
     if (isfun(fn) && fn.constructor && fn.constructor.name === 'AsyncFunction') {
         let deadline = Date.now() + timeout

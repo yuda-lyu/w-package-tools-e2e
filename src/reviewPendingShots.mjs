@@ -2,6 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import sharp from 'sharp'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
@@ -43,14 +45,14 @@ function sinceStamp(since) {
  * 證據目錄永不自動清除，前幾趟之證據會留著：給since(本趟開始時間)只看其後之證據，免把本趟已通過之標籤之舊證據當成待審(更免被採用)。
  * 本函數只讀證據(cropDir除外)，不改寫任何標準圖；採用見acceptPendingShots
  *
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.pendingDir='./testPending'] 輸入證據目錄字串，預設'./testPending'
- * @param {Array} [opt.labels=null] 輸入只看之標籤陣列，預設null代表全部
- * @param {Number} [opt.maxDiffPixels=100] 輸入NOISE之上限(同比對端容差)，預設100
- * @param {Number} [opt.threshold=0.1] 輸入pixelmatch之色差門檻，預設0.1
- * @param {String} [opt.cropDir=null] 輸入並排裁圖輸出目錄字串，預設null代表不產
- * @param {Number} [opt.margin=40] 輸入並排裁圖之外擴像素，預設40
- * @param {Date|Number|String} [opt.since=null] 輸入只看此時刻(含)之後之證據，Date、毫秒數或可被Date解析之字串，預設null代表全部
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給)，只讀其自有屬性；非一般物件(陣列、函數、類別實例、已撤銷之Proxy等)因含嚴格鍵cropDir而拋錯`reviewPendingShots: invalid opt: must be a readable object`(以reject交回)，預設{}
+ * @param {String} [opt.pendingDir='./testPending'] 輸入證據目錄字串(只讀)，非非空字串視為未給，預設'./testPending'
+ * @param {Array} [opt.labels=null] 輸入只看之標籤陣列，非陣列視為未給，預設null代表全部
+ * @param {Number} [opt.maxDiffPixels=100] 輸入NOISE之上限(同比對端容差；不小於0之有限數字)，非預期(含Infinity)視為未給，預設100
+ * @param {Number} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(0至1)，非預期視為未給，預設0.1
+ * @param {String} [opt.cropDir=null] 輸入並排裁圖輸出目錄字串(寫入目標，嚴格)，給了而非非空字串或含NUL即拋錯，預設null代表不產
+ * @param {Number} [opt.margin=40] 輸入並排裁圖之外擴像素(不小於0之有限數字)，非預期視為未給，預設40
+ * @param {Date|Number|String} [opt.since=null] 輸入只看此時刻(含)之後之證據，Date、毫秒數或可被Date解析之字串，給了而無法解析即拋錯，預設null代表全部
  * @returns {Promise} 回傳Promise，resolve回傳陣列(依標籤排序)，元素為{label,cls,numDiff,box,stem,ts,capturePath,baselineCopyPath,diffPath,caseKey,outcome,baselinePath,cwd,conflict,acceptable,sidePath}
  * @example
  *
@@ -63,7 +65,22 @@ function sinceStamp(since) {
  *
  */
 async function reviewPendingShots(opt = {}) {
-    let { pendingDir = './testPending', labels = null, maxDiffPixels = 100, threshold = pixelmatchOpt.threshold, cropDir = null, margin = 40, since = null } = opt
+    let rd = getOptReader('w-package-tools-e2e reviewPendingShots', opt)
+
+    //cropDir為並排裁圖之寫入目標: 給了而無效或opt非一般物件即拒, 先於任何讀寫(不靜默改為不產)
+    let cropDir
+    try {
+        cropDir = rd.strictPath('cropDir', null)
+    }
+    catch (err) {
+        throw new Error(`reviewPendingShots: ${err.message}`)
+    }
+    let pendingDir = rd('pendingDir', './testPending', isestr, 'a non-empty string', '\'./testPending\'')
+    let labels = rd('labels', null, Array.isArray, 'an array', 'null')
+    let maxDiffPixels = rd.num('maxDiffPixels', 100, { min: 0 }, 'a non-negative number')
+    let threshold = rd.num('threshold', pixelmatchOpt.threshold, { min: 0, max: 1 }, 'a number from 0 to 1')
+    let margin = rd.num('margin', 40, { min: 0 }, 'a non-negative number')
+    let since = rd.read('since') ?? null //給了而無效者由sinceStamp拋原訊息(維持既有行為)
     let sinceTs = sinceStamp(since)
     if (!fs.existsSync(pendingDir)) {
         return []

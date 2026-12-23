@@ -7,6 +7,8 @@ import assertBaselineMatch from './assertBaselineMatch.mjs'
 import createBaselineCollector, { activeBaselineCollector, insideEnabledCollect, runOutsideCollector, runTaggedCall } from './createBaselineCollector.mjs'
 import writeBaselineIfChanged, { resolveKeepSame, writeBaselineFile } from './writeBaselineIfChanged.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -40,7 +42,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 配自訂match時須明給maxDiffPixels或keepMaxDiff(套件看不到自訂match之容差)；gate之--write-mode changed之容差判定由此取代(未啟用時同步逐張寫出，時序同前版)。
  * 比對端覆蓋(compareBuf)：給定時比對端先以之處理當次截圖再交match(標準圖不存在時不呼叫)，有變更才改寫之判定亦用同一函數，使兩端覆蓋必然一致
  *
- * @param {Object} opt 輸入設定物件
+ * @param {Object} opt 輸入設定物件，須為一般物件(未給或null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，一般之鍵視為未給而取預設，必給之鍵因此缺漏而拋錯)，只讀其自有屬性；pendingDir為證據寫入目標，給了而無效或opt非一般物件即拒絕(invalid opt.pendingDir／invalid opt: must be a readable object，先於prepare與開瀏覽器)，其餘選項給了而無效(型別不符、超出範圍)取預設、不拋錯
  * @param {String} opt.mode 輸入模式字串，'regen'或'compare'
  * @param {String} opt.lang 輸入語系字串
  * @param {String} opt.name 輸入案例鍵字串
@@ -114,44 +116,52 @@ function runBaselineCase(opt = {}) {
 
 //案例本體之組態檢查(同步)與執行
 function runCase(opt) {
-    let {
-        mode,
-        lang,
-        name,
-        launch,
-        run,
-        pathOf,
-        openPage = (browser) => openCasePage(browser),
-        prepare = null,
-        beforeRun = null,
-        semantic = null,
-        verify = null,
-        afterCase = null,
-        labelOf = (lg, key) => path.basename(pathOf(lg, key), '.png'),
-        gate = null,
-        stages = null,
-        defectStages = null,
-        compareOnly = false,
-        allowEmpty = false,
-        compareAll = false,
-        onKnownDefect = null,
-        writeFile = writeBaselineFile,
-        log = console.log,
-        pendingDir = './testPending',
-        transient = null,
-        compareBuf = null,
-        maxDiffPixels = 100,
-        threshold = pixelmatchOpt.threshold,
-        env = process.env,
-    } = opt
+    let rd = getOptReader('w-package-tools-e2e runBaselineCase', opt)
+    //pendingDir 為證據之寫入目標(K3 之例外): 給了而無效(非字串、空字串、含 NUL 等)或 opt 非一般物件(V4)即拒絕(先於 prepare、開瀏覽器與任何寫入)
+    let pendingDir = null
+    try {
+        pendingDir = rd.strictPath('pendingDir', './testPending')
+    }
+    catch (err) {
+        throw new Error(`runBaselineCase: ${err.message}`)
+    }
+    let mode = rd.read('mode')
+    let lang = rd.read('lang')
+    let name = rd.read('name')
+    let launch = rd.read('launch')
+    let run = rd.read('run')
+    let pathOf = rd.read('pathOf')
+    let openPage = rd('openPage', (browser) => openCasePage(browser), isfun, 'a function', 'openCasePage(browser)')
+    let prepare = rd('prepare', null, isfun, 'a function', 'null')
+    let beforeRun = rd('beforeRun', null, isfun, 'a function', 'null')
+    let semantic = rd('semantic', null, isfun, 'a function', 'null')
+    let verify = rd('verify', null, isfun, 'a function', 'null')
+    let afterCase = rd('afterCase', null, isfun, 'a function', 'null')
+    let labelOf = rd('labelOf', (lg, key) => path.basename(pathOf(lg, key), '.png'), isfun, 'a function', 'the base name of the baseline path')
+    let gate = rd('gate', null, (v) => v !== null && typeof v === 'object' && !Array.isArray(v), 'an object', 'null')
+    let stages = rd.read('stages') ?? null
+    let defectStages = rd.read('defectStages') ?? null
+    //compareOnly: 保留真值語意(truthy 即一張都不寫, 未知值不得轉成會寫檔之 false)
+    let compareOnly = !!rd.read('compareOnly')
+    let allowEmpty = rd('allowEmpty', false, isbol, 'a boolean', 'false')
+    let compareAll = rd('compareAll', false, isbol, 'a boolean', 'false')
+    let onKnownDefect = rd('onKnownDefect', null, isfun, 'a function', 'null')
+    let writeFile = rd('writeFile', writeBaselineFile, isfun, 'a function', 'writeBaselineFile')
+    let log = rd('log', console.log, isfun, 'a function', 'console.log')
+    let transient = rd.read('transient') ?? null
+    let compareBuf = rd.read('compareBuf') ?? null
+    let maxDiffPixels = rd.read('maxDiffPixels') ?? 100
+    let threshold = rd.read('threshold') ?? pixelmatchOpt.threshold
+    let env = rd('env', process.env, (v) => v !== null && typeof v === 'object', 'an object', 'process.env')
     //未自訂 match 而給了容差或 pendingDir 者, 預設比對以之(與有變更才改寫之判定、收集模式之案例清單一致)
     let matchOpt = {}
     for (let k of ['maxDiffPixels', 'threshold', 'pendingDir']) {
-        if (opt[k] !== undefined) {
-            matchOpt[k] = opt[k]
+        let v = rd.read(k)
+        if (v !== undefined) {
+            matchOpt[k] = v
         }
     }
-    let match = opt.match || (Object.keys(matchOpt).length > 0 ? (b, p, l) => assertBaselineMatch(b, p, l, matchOpt) : assertBaselineMatch)
+    let match = rd.read('match') || (Object.keys(matchOpt).length > 0 ? (b, p, l) => assertBaselineMatch(b, p, l, matchOpt) : assertBaselineMatch)
     if (mode !== 'regen' && mode !== 'compare') {
         throw new Error('runBaselineCase: invalid opt.mode: must be one of regen, compare')
     }
@@ -160,15 +170,17 @@ function runCase(opt) {
     }
     //收集模式(比對端)與有變更才改寫(產製端)之組態檢查(開瀏覽器前)
     //collect: 恰為布林才採用; 未給(undefined、null)或非布林(字串 'false'、數字 0 與 1 等)視為未給而依環境變數(K3; 不以 !! 轉型, 否則字串 'false' 為真而啟用收集模式)
-    let collect = typeof opt.collect === 'boolean' ? opt.collect : env.E2E_COLLECT === '1'
+    let collectRaw = rd.read('collect')
+    let collect = typeof collectRaw === 'boolean' ? collectRaw : env.E2E_COLLECT === '1'
     let outer = activeBaselineCollector()
     if (mode === 'regen' && (collect || insideEnabledCollect())) {
         throw new Error('runBaselineCase: 收集模式(E2E_COLLECT=1、collect 或外層之收集範圍)只用於比對端，與產製模式(--baseline／E2E_REGEN)互斥')
     }
-    let keep = mode === 'regen' ? resolveKeepSame({ keepSame: opt.keepSame, keepMaxDiff: opt.keepMaxDiff, maxDiffPixels, env }) : { keepSame: false, keepMaxDiff: null }
+    let keepMaxDiffRaw = rd.read('keepMaxDiff')
+    let keep = mode === 'regen' ? resolveKeepSame({ keepSame: rd.read('keepSame'), keepMaxDiff: keepMaxDiffRaw, maxDiffPixels, env }) : { keepSame: false, keepMaxDiff: null }
     //自訂 match 之容差與覆蓋套件看不到: 啟用有變更才改寫時須明給保留上限(maxDiffPixels 或 keepMaxDiff／E2E_BASELINE_KEEP_MAXDIFF; null 與空字串同未給, 與 resolveKeepSame 一致), 免保留後比對仍失敗
     let given = (v) => v !== undefined && v !== null && String(v).trim() !== ''
-    if (keep.keepSame && opt.match && !given(opt.maxDiffPixels) && !given(opt.keepMaxDiff) && !given(env.E2E_BASELINE_KEEP_MAXDIFF)) {
+    if (keep.keepSame && rd.read('match') && !given(rd.read('maxDiffPixels')) && !given(keepMaxDiffRaw) && !given(env.E2E_BASELINE_KEEP_MAXDIFF)) {
         throw new Error('runBaselineCase: invalid opt.keepMaxDiff: must be given as the tolerance of the custom opt.match (or give opt.maxDiffPixels or E2E_BASELINE_KEEP_MAXDIFF)')
     }
     if (transient !== null && !Array.isArray(transient) && !isfun(transient)) {

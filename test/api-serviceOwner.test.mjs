@@ -87,7 +87,7 @@ describe('就緒核對實機', function() {
         fs.rmSync(fdRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
     })
 
-    //派工第 3 項: 偵測與綁定之間被搶走(四種位址)
+    //使用端之回饋: 偵測與綁定之間被搶走(四種位址)
     for (let host of HOSTS) {
         it(`[SA1] 保留後、spawn 前被占走(占用者綁 ${host}): 拋錯寫明埠與占用者, 占用者 PID 不變且仍回應, 自建已收`, async function() {
             let port = nextPort()
@@ -126,7 +126,7 @@ describe('就緒核對實機', function() {
         })
     }
 
-    //派工第 3 項: vue-cli 之 --port 只是起點(真實 portfinder 行為之夾具; 真實 vue-cli 見報告)
+    //使用端之回饋: vue-cli 之 --port 只是起點(真實 portfinder 行為之夾具; 真實 vue-cli 見報告)
     it('[SA2] 服務靜默改埠(portfinder): 拋錯, 占用者仍回應, 改埠後之自建已收、埠已釋放', async function() {
         let port = nextPort(3)
         let res = reserve(port)
@@ -438,7 +438,7 @@ describe('restart 實機', function() {
         return { sm, own, res }
     }
 
-    //派工第 4 項: 查不到監聽者時不得續行(四種位址)
+    //使用端之回饋: 查不到監聽者時不得續行(四種位址)
     for (let host of HOSTS) {
         it(`[SA20] 查不到監聽者(占用者綁 ${host}, 注入查詢失敗): 拋錯寫明, 占用者 PID 不變且仍回應`, async function() {
             let port = nextPort()
@@ -531,7 +531,7 @@ describe('reselect 用盡實機', function() {
         fs.rmSync(fdRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
     })
 
-    //派工第 1 項(四種位址)
+    //使用端之回饋(四種位址)
     for (let host of HOSTS) {
         it(`[SA30] 用盡(占用者綁 ${host}): 訊息含觸發之埠與占用者, 占用者 PID 不變且仍回應`, async function() {
             let port = nextPort()
@@ -547,7 +547,7 @@ describe('reselect 用盡實機', function() {
         })
     }
 
-    //派工第 2 項查實: 綁定失敗而查無監聽者之實際成因之一(僅綁定未 listen 之 socket, 真實 PowerShell Socket.Bind)
+    //使用端之回饋查實: 綁定失敗而查無監聽者之實際成因之一(僅綁定未 listen 之 socket, 真實 PowerShell Socket.Bind)
     it('[SA31] 僅綁定未監聽之 socket 占著基準埠: 實際綁定偵測得到而換埠, 訊息寫明查無監聽者與可能成因', async function() {
         let port = nextPort()
         let ps = `$s=New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Stream,[Net.Sockets.ProtocolType]::Tcp);$s.Bind((New-Object Net.IPEndPoint([Net.IPAddress]::Parse('127.0.0.1'),${port})));[Console]::Out.WriteLine('ready');[Console]::In.ReadToEnd()|Out-Null;$s.Close()`

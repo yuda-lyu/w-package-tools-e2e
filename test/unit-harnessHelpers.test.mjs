@@ -413,7 +413,7 @@ describe('pollUntil', function() {
         }
     })
 
-    //以下為排程第 604 項②(每次判斷之期限): 判斷卡住時不再等它, 整體逾時一到即拋錯; 被放棄者之 signal abort
+    //以下為使用端之回饋(每次判斷之期限): 判斷卡住時不再等它, 整體逾時一到即拋錯; 被放棄者之 signal abort
     //懸置以事件判定: 以 5 秒守門 race 判「有無於逾時拋錯」(修前永久等待), 非以延時同步
     let raceHang = async (p, ms = 5000) => {
         let h = null
@@ -786,7 +786,7 @@ describe('runIsolatedE2e', function() {
         ])
     })
 
-    //排程第 604 項①: 本函數常由背景(detached、排程)腳本呼叫; 無主控台之父行程起子行程而未帶 windowsHide 時 Windows 為其開新視窗
+    //使用端之回饋: 本函數常由背景(detached、排程)腳本呼叫; 無主控台之父行程起子行程而未帶 windowsHide 時 Windows 為其開新視窗
     it('[RI-W1] 起子行程一律帶windowsHide:true(npx兩平台與node直接執行兩條路徑, 含targets與grep); 其餘選項不變', async function() {
         let projRoot = path.dirname(testDir)
         let fdNm = path.join(projRoot, 'node_modules')

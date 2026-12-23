@@ -7,7 +7,7 @@ import { stopChild } from './tools/portOccupant.mjs'
 
 
 //行程表取法之實機測試(帳本 sgud/rule/rulebook_port.md R-23): 真實行程表, 以獨立之舊查法(Get-CimInstance)為對照。下殺之身分判準不得因改法而放寬: PID、起始時間(毫秒)、父 PID、映像名須與舊法一致
-//行程表之查詢由 wsemi 之 execProcessListSync 執行(R-23 之改法: 本套件不再自帶 PowerShell 腳本); 退回 Get-CimInstance 與自我核對之各路徑,
+//行程表之查詢由 wsemi 之 execProcessList(useSync: true) 執行(R-23 之改法: 本套件不再自帶 PowerShell 腳本); 退回 Get-CimInstance 與自我核對之各路徑,
 //以 opt.exec 注入「改寫 wsemi 腳本後交真實 PowerShell 執行」之函數驗證(真實引擎, 非字串替身)
 
 

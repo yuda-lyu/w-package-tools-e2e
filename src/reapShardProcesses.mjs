@@ -1,6 +1,9 @@
 import { spawnSync } from 'child_process'
-import execProcessListSync from 'wsemi/src/execProcessListSync.mjs'
+import execProcessList from 'wsemi/src/execProcessList.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 
 
@@ -15,17 +18,45 @@ function execDef(prog, args, { timeout, maxBuffer }) {
 }
 
 
+//讀 exec 與 platform 兩鍵之選項袋(ctx): 須為一般物件(undefined、null 為未給; 非一般物件各鍵視為未給取預設, 不拋錯), 只讀自有屬性; 給了而無效者取預設
+//  platformDef 為 platform 未給時之預設(undefined 代表交由下游取其預設)
+function readCtx(name, ctx, platformDef) {
+    let rd = getOptReader(`w-package-tools-e2e ${name}`, ctx)
+    return {
+        exec: rd('exec', undefined, isfun, 'a function'),
+        platform: rd('platform', platformDef, isestr, 'a non-empty string'),
+    }
+}
+
+
+//嚴格讀取選項袋之一個陣列鍵(K3 之例外: 保護清單、下殺對象): opt 非一般物件(V4)或給了而非陣列即拋錯(固定訊息, 不回顯輸入值), 未給(undefined、null)取 def
+function readStrictArray(name, opt, key, def) {
+    try {
+        return getOptReader(`w-package-tools-e2e ${name}`, opt).strict(key, def, Array.isArray, 'an array')
+    }
+    catch (err) {
+        throw new Error(`${name}: ${err.message}`)
+    }
+}
+
+
 //以 wsemi 取行程表之原始列(不取命令列: 命令列可能含憑證): 元素為{pid,ppid,name,startMs,memBytes,cpuMs}(依 PID 由小到大, startMs 系統未提供者為 null), 查詢失敗回傳 null(不拋錯)
 //  exec 為 spawnSync 形之注入函數, 其 src 為 'powershell'(win32)或 'ps'(其他); 非函數視為未給(用 wsemi 內建執行函數); platform 非空字串才採用
+//  同步模式(useSync: true)失敗即拋錯(新形式), 本函數之契約為查詢失敗回傳 null, 故於此攔下
 function queryProcessRows(exec, platform) {
-    let o = { timeout: PORT_QUERY_TIMEOUT_MS }
+    let o = { timeout: PORT_QUERY_TIMEOUT_MS, useSync: true }
     if (isfun(exec)) {
         o.exec = exec
     }
     if (typeof platform === 'string' && platform !== '') {
         o.platform = platform
     }
-    return execProcessListSync(o)
+    try {
+        return execProcessList(o)
+    }
+    catch (err) {
+        return null
+    }
 }
 
 
@@ -52,7 +83,8 @@ export function toProcessTable(rows) {
  *
  */
 export function describePortOwners(port, ctx = {}) {
-    let pids = listenerPids(port, { useBoth: true, timeout: PORT_QUERY_TIMEOUT_MS, exec: ctx.exec })
+    let { exec } = readCtx('describePortOwners', ctx)
+    let pids = listenerPids(port, { useBoth: true, timeout: PORT_QUERY_TIMEOUT_MS, exec })
     if (pids === null) {
         return '占用者查詢失敗'
     }
@@ -60,7 +92,7 @@ export function describePortOwners(port, ctx = {}) {
         return MSG_NO_LISTENER
     }
     //映像名取自一次行程表查詢(失敗即查無映像名, 只列 PID)
-    let rows = queryProcessRows(ctx.exec)
+    let rows = queryProcessRows(exec)
     let names = new Map((rows || []).map((p) => [p.pid, p.name]))
     return pids.map((pid) => {
         let name = names.get(Number(pid)) || ''
@@ -78,11 +110,11 @@ function psArgs(script) {
 /**
  * 取行程表：PID、父PID、起始時間與映像名，不取命令列(命令列可能含憑證)
  *
- * 查詢由wsemi之execProcessListSync執行(Windows優先以作業系統API，退回Get-CimInstance；其他平台為ps)，本函數只改欄名(name→image)並濾除起始時間不明者(身分比對須有起始時間)；列依PID由小到大
+ * 查詢由wsemi之execProcessList(useSync: true)執行(Windows優先以作業系統API，退回Get-CimInstance；其他平台為ps)，本函數只改欄名(name→image)並濾除起始時間不明者(身分比對須有起始時間)；列依PID由小到大
  * Windows之起始時間同一行程每次相同(2026-11-04實測全部行程5次查詢1256筆比對0差異)，故可作身分比對；其他平台之lstart為秒級
  *
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Function} [opt.exec] 輸入同步執行子指令函數，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形，stdout為wsemi execProcessListSync所定之行程表輸出)，src為'powershell'(win32)或'ps'(其他)，預設為wsemi內建執行函數(不經shell、隱藏視窗、帶逾時)
+ * @param {Function} [opt.exec] 輸入同步執行子指令函數，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形，stdout為wsemi execProcessList所定之行程表輸出)，src為'powershell'(win32)或'ps'(其他)，預設為wsemi內建執行函數(不經shell、隱藏視窗、帶逾時)
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串，預設process.platform
  * @returns {Array|null} 回傳行程陣列，元素為{pid,ppid,startMs,image}；查詢失敗或查無任何行程回傳null(呼叫端不得把null當成無行程)
  * @example
@@ -95,7 +127,7 @@ function psArgs(script) {
  *
  */
 export function listProcessTable(opt = {}) {
-    let { exec, platform = process.platform } = opt
+    let { exec, platform } = readCtx('listProcessTable', opt, process.platform)
     let rows = queryProcessRows(exec, platform)
     return rows === null ? null : toProcessTable(rows)
 }
@@ -122,7 +154,7 @@ export function listProcessTable(opt = {}) {
  *
  */
 export function judgePortOwner(port, rootPid, ctx = {}) {
-    let { exec, platform } = ctx
+    let { exec, platform } = readCtx('judgePortOwner', ctx)
     let listeners = listenerPids(port, { useBoth: true, timeout: PORT_QUERY_TIMEOUT_MS, exec, platform })
     if (listeners === null) {
         return { result: 'query-failed', listeners: null, foreign: [], owners: '監聽者查詢失敗' }
@@ -185,7 +217,7 @@ export function walkLiveTree(table, seeds, protect = new Set()) {
  * @param {Array} table 輸入行程表陣列，元素為{pid,ppid,startMs}
  * @param {Array} roots 輸入根行程陣列，元素為{pid,startMs}
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Array} [opt.protect=[]] 輸入不納入且不往下走之PID陣列，預設[]
+ * @param {Array} [opt.protect=[]] 輸入不納入且不往下走之PID陣列(保護清單)，給了而非陣列或opt非一般物件即拋錯(不靜默改用預設)，預設[]
  * @returns {Array} 回傳PID數字陣列(含身分相符之根，由子孫往根排序)
  * @example
  *
@@ -197,9 +229,11 @@ export function walkLiveTree(table, seeds, protect = new Set()) {
  *
  */
 export function findProcessDescendants(table, roots, opt = {}) {
+    //protect 為不納入且不往下走之保護清單(K3 之例外): 給了而非陣列或 opt 非一般物件(V4)即拒絕(先於走訪), 不靜默改用預設(使要保護之行程被納入)
+    let protect = readStrictArray('findProcessDescendants', opt, 'protect', [])
     let keys = new Set(roots.map(keyOf))
     let seeds = table.filter((row) => keys.has(keyOf(row))).map((row) => ({ row, basis: BASIS_IDENTITY }))
-    return walkLiveTree(table, seeds, new Set(opt.protect || [])).map((v) => v.row.pid)
+    return walkLiveTree(table, seeds, new Set(protect)).map((v) => v.row.pid)
 }
 
 
@@ -252,7 +286,7 @@ function protectedPids(table, selfPid, parentPid) {
 
 //下殺已確認身分之行程(不帶 /T: 子孫已自行走訪、逐筆留紀錄)。Windows 先取 handle 釘住行程再比對起始時間, 比對與下殺之間 PID 不可能被回收。回傳 Map(pid → 結果)
 function killIdentified(rows, ctx = {}) {
-    let { exec, platform = process.platform } = ctx
+    let { exec, platform } = readCtx('killIdentified', ctx, process.platform)
     let run = exec || execDef
     let targets = rows.map((r) => ({ pid: r.pid, startMs: r.startMs }))
     let res = new Map()
@@ -335,7 +369,7 @@ export function fmtKillRecord(rec) {
  * 未曾被取樣之孤兒無從辨識(不讀其他行程之環境區塊與工作目錄)，父已結束且起始不早於since者與extra所列之監聽者只記入skipped。
  * 下殺不帶/T；Windows於同一handle上比對起始時間後才終止。
  *
- * @param {Object} opt 輸入設定物件
+ * @param {Object} opt 輸入設定物件，須為一般物件(undefined、null視為{})，只讀其自有屬性；known、only、selfPid、parentPid為下殺對象或保護設定，給了而無效或opt非一般物件(陣列、字串、函數、類別實例、Map、已撤銷之Proxy等)即拋錯(reapShardProcesses: invalid opt.<鍵>: must be ... 或 invalid opt: must be a readable object，先於取行程表與任何下殺)，其餘鍵給了而無效取預設
  * @param {Array} [opt.known=[]] 輸入存活時記下之行程陣列，元素為{pid,startMs}
  * @param {Number} [opt.since] 輸入起始時間下限毫秒數，父已結束且起始不早於此者記入skipped；未給不記
  * @param {Array} [opt.extra=[]] 輸入額外須判定之行程陣列，元素為{pid,port}(仍占埠之監聽者)，身分未確認者另記警告
@@ -357,7 +391,28 @@ export function fmtKillRecord(rec) {
  *
  */
 export function reapShardProcesses(opt = {}) {
-    let { known = [], since, extra = [], only, phase = '', exec, platform = process.platform, selfPid = process.pid, parentPid = process.ppid, log = () => {} } = opt
+    //opt 須為一般物件(undefined、null 為未給)且只讀自有屬性; 下殺對象 known、限縮下殺範圍 only、永不下殺之 selfPid 與 parentPid 為安全相關鍵(K3 之例外):
+    //  給了而無效(known、only 非陣列; selfPid、parentPid 非非負整數)或 opt 非一般物件(V4)即拒絕(先於取行程表與任何下殺), 不靜默改用預設
+    //  (only 改預設即不限縮而殺全部已確認者; selfPid、parentPid 改預設即使呼叫端要保護之行程被殺); 其餘鍵給了而無效取預設
+    let rd = getOptReader('w-package-tools-e2e reapShardProcesses', opt)
+    let rdStrict = (fn) => {
+        try {
+            return fn()
+        }
+        catch (err) {
+            throw new Error(`reapShardProcesses: ${err.message}`)
+        }
+    }
+    let known = rdStrict(() => rd.strict('known', [], Array.isArray, 'an array'))
+    let only = rdStrict(() => rd.strict('only', undefined, Array.isArray, 'an array'))
+    let selfPid = rdStrict(() => rd.strictInt('selfPid', process.pid, { use: 'uint32' }, 'a non-negative integer'))
+    let parentPid = rdStrict(() => rd.strictInt('parentPid', process.ppid, { use: 'uint32' }, 'a non-negative integer'))
+    let since = rd('since', undefined, Number.isFinite, 'a finite number')
+    let extra = rd('extra', [], Array.isArray, 'an array', '[]')
+    let phase = rd('phase', '', isstr, 'a string', '\'\'')
+    let exec = rd('exec', undefined, isfun, 'a function')
+    let platform = rd('platform', process.platform, isestr, 'a non-empty string', 'process.platform')
+    let log = rd('log', () => {}, isfun, 'a function', 'a no-op')
     let ctx = { exec, platform }
     let kills = []
     let skipped = []

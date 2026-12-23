@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url'
 import runShardedE2e from '../src/runShardedE2e.mjs'
 
 
-//runShardedE2e 之預設輸出夾名(規格 sgud/rule/rulebook_shard.md S-O5; 主控排程第 846 項: 時間字串改由 wsemi nowms2strp 產生)
+//runShardedE2e 之預設輸出夾名(規格 sgud/rule/rulebook_shard.md S-O5; 使用端之回饋: 時間字串改由 wsemi nowms2strp 產生)
 //<root>/tmp/e2e-shards-out/<本機時間 YYYYMMDD-HHmmss-SSS>。時區語意為「執行主機之本機時間」(供人對照主機時鐘找輸出夾),
 //故各時區以 node 子行程之 env.TZ 指定並斷言 getTimezoneOffset 確已生效(Git Bash 之 TZ=區/城 不傳給原生程式, 不可用);
 //期望值為手算之字面值, 不經被測碼之任何函數。一律 plan: true(回傳 outDir 後即返回, 不建立任何東西)。
@@ -106,7 +106,7 @@ function intlStamp(tz, ms) {
 }
 
 
-describe('runShardedE2e 之預設輸出夾名(排程第 846 項; S-O5)', function() {
+describe('runShardedE2e 之預設輸出夾名(使用端之回饋; S-O5)', function() {
 
     this.timeout(120000)
 

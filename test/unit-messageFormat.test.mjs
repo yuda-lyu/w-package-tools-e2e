@@ -15,7 +15,7 @@ import loadCdnManifest from '../src/loadCdnManifest.mjs'
 import rowBoxSel from '../src/rowBoxSel.mjs'
 
 
-//規則帳本 sgud/rule/rulebook_message.md R-MSG-1(輸入無效之失敗訊息為 `invalid <名稱>: must be <種類描述>`, 英文、固定詞彙、不回顯輸入值; 2026-12-14 te1182)
+//規則帳本 sgud/rule/rulebook_message.md R-MSG-1(輸入無效之失敗訊息為 `invalid <名稱>: must be <種類描述>`, 英文、固定詞彙、不回顯輸入值; 2026-12-14 使用端之回饋)
 //  本檔釘住「其他單元測試只以錯誤碼或正則比對、未逐字釘住」之各則訊息(逐條對照見帳本 §3); 各檔其餘訊息已由各自之單元測試以完整字串釘住
 //  每案之無效輸入皆夾帶可辨識之值(如 'SECRET-VALUE'), 斷言訊息不含該值(V20)
 let fdTmp = fileURLToPath(new URL('./_tmp/messageFormat/', import.meta.url))
@@ -239,7 +239,7 @@ describe('unit-messageFormat: 輸入無效之失敗訊息(V19; 逐字釘住)', f
     })
 
     it('[MF13b] tools/shardE2e.mjs: --durations 須為 JSON 物件(數字、字串、陣列、null、布林亦拒, 修前靜默當 {}); 物件照常; 以 --plan 與專屬根目錄執行, 不起任何行程', function() {
-        //spec 句(第 8 項, 第 1182 項⑥): 給了而非物件即報錯, 不靜默視為未給(輸入錯誤須讓使用者看見)
+        //spec 句(使用端之回饋): 給了而非物件即報錯, 不靜默視為未給(輸入錯誤須讓使用者看見)
         let root = dirOf('shard-durations')
         fs.mkdirSync(path.join(root, 'test'), { recursive: true })
         fs.writeFileSync(path.join(root, 'test', 'e2e-a.test.mjs'), 'describe(\'x\', function() {})\n')
