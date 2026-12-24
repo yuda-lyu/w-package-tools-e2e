@@ -16,6 +16,10 @@
 - `runShardedE2e`:`E2E_REGEN` 相關環境訊息、`<目錄> 內沒有 e2e-*.test.mjs`、鎖與實例之狀態訊息.
 - `removeE2eInstance` 守門之 `stepError`(已記載之步驟格式)、`刪除失敗(…)` 之前綴.
 - `runBaselineCase` 之產製與收集互斥訊息.
+- `createDistGuard` 之 `取不到互斥鎖(…)`(鎖之狀態)、`runShardedE2e` 之 `[shard] 警告: 本次之鎖檔刪除失敗(…)`(操作失敗)、`acceptPendingShots` 逐標籤之拒收原因、`withAlertHeld` 之「未出現所需之提示」「提示已關閉或內容已改變」(偵測結果,不含 `text` 之值).
+- `runIsolatedE2e` 之 `no test files to run (set opt.allowEmpty to true to allow an empty run)`(狀態,固定英文,2026-12-24 新增).
+- `acceptPendingShots` 之「準備寫入正式標準圖 … 時失敗(…)」「只採用了部分截圖(已採用者不回復)」「取代正式標準圖 … 時失敗(…)」「暫名檔刪不掉」「舊標準圖已移開而移不回」「已採用, 但舊標準圖刪不掉」(操作失敗,2026-12-24 新增;列出標籤與檔案路徑,供人工處置).
+- 回呼之回傳值無效:`createServiceManager`／`probeHttp` 之 `invalid return value of opt.<鍵>: must be true or false (or a promise of it)`(固定英文,不含收到之值,2026-12-24 新增).
 - `createCdnLocal.routeLaunch` 之 `掛路由失敗(code …): <原因>`(原因部分為內層 V19 訊息).
 
 ## 3. 逐條舊新對照(2026-12-14;去行號)
@@ -133,7 +137,7 @@
 | 109 | src/runBaselineCase.mjs | runBaselineCase: defectStages 須與 stages 併用(部分已知缺陷須以完整宣告核對前段圖鍵) | runBaselineCase: invalid opt.defectStages: must be used together with opt.stages |
 | 110 | src/runBaselineCase.mjs | runBaselineCase: ${lang}-${name} defectStages 含不在 stages 內之圖鍵 [${bad.join(', ')}] | runBaselineCase: invalid opt.defectStages: must be an array of keys listed in opt.stages |
 | 111 | src/runIsolatedE2e.mjs | throw new Error('runIsolatedE2e: projRoot 與 testDir 為必填') | throw new Error('runIsolatedE2e: invalid opt.projRoot: must be a non-empty string') / throw new Error('runIsolatedE2e: invalid opt.testDir: must be a non-empty string') |
-| 112 | src/runIsolatedE2e.mjs | runIsolatedE2e: targets 之檔案不存在: ${lack.join(', ')} | runIsolatedE2e: invalid opt.targets: must be an array of existing test files |
+| 112 | src/runIsolatedE2e.mjs | runIsolatedE2e: targets 之檔案不存在: ${lack.join(', ')} | runIsolatedE2e: invalid opt.targets: must be an array of existing test files(2026-12-24 起另有型別與元素之訊息 runIsolatedE2e: invalid opt.targets: must be an array of non-empty file name strings or { file, grep } objects) |
 | 113 | src/runIsolatedE2e.mjs | runIsolatedE2e: mochaBin 不存在: ${bin} | runIsolatedE2e: invalid opt.mochaBin: must be an existing file |
 | 114 | src/runIsolatedE2e.mjs | runIsolatedE2e: 無本地 mocha, 經 npx(cmd.exe)執行時下列參數含空白或 " & \| < > ^ % 會被改寫: ${bad.join(', ')}; 請將 mocha 裝為 devDependency 或以 mochaBin 指定 | runIsolatedE2e: invalid opt: must have test file names, grep values and opt.mochaArgs free of whitespace and " & \| < > ^ % when mocha runs through npx on Windows (install mocha locally or set opt.mochaBin) |
 | 115 | src/runShardedE2e.mjs | runShardedE2e: 設定檔 ${fp} 無法解析(${err.message}) | runShardedE2e: invalid config: must be a readable JSON file |

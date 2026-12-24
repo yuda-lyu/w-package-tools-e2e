@@ -5,7 +5,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
  * 【w-component-vue】等WDrawer拖曳分隔條(cursor:col-resize)之覆蓋層opacity變為1
  *
  * 該覆蓋層之opacity由setTimeout(300ms)控制0到1，CPU忙時可能被延後超過初始等待，故於頁面內輪詢(每50ms)至全部為1；
- * 頁面無此元素時立即放行，逾時(預設5000ms)不拋錯
+ * 頁面無此元素時立即放行，逾時(預設5000ms)不拋錯。逾時以頁面之performance.now計(2026-12-24起；原為Date.now)，於withAlertHeld停住Date.now之期間照常逾時
  *
  * opt須為一般物件，只讀其自有屬性且每鍵只讀一次；opt為undefined、null、非一般物件(陣列、函數、類別實例等)時整份視為未給，各鍵為undefined、null或給了而無效(含存取器拋錯)者亦視為未給、取預設，不拋錯(K3、V4)
  *
@@ -24,12 +24,12 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
  */
 async function waitColResizeOverlay(page, opt) {
 
-    //逾時: 0 至 2147483647 之數字或其十進位數字字串(rd.num 轉換一次後才交給頁面: 字串直接與 Date.now() 相加會成為字串連接而幾乎永不逾時, K4), 其餘視為未給(K3)
+    //逾時: 0 至 2147483647 之數字或其十進位數字字串(rd.num 轉換一次後才交給頁面: 字串直接與現在時刻相加會成為字串連接而幾乎永不逾時, K4), 其餘視為未給(K3)
     let rd = getOptReader('w-package-tools-e2e waitColResizeOverlay', opt, { keys: ['timeout'] })
     let timeout = rd.num('timeout', 5000, { use: 'timer' }, 'a number from 0 to 2147483647')
     await page.evaluate(async (t) => {
-        let deadline = Date.now() + t
-        while (Date.now() < deadline) {
+        let deadline = performance.now() + t //不用 Date.now: withAlertHeld 會停住它, 停住期間將永不逾時
+        while (performance.now() < deadline) {
             let bars = Array.from(document.querySelectorAll('[style*="cursor:col-resize"], [style*="cursor: col-resize"]'))
             if (bars.length === 0) return //無WDrawer, 直接過
             let allReady = bars.every((b) => parseFloat(getComputedStyle(b).opacity) === 1)

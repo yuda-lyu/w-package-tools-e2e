@@ -6,6 +6,7 @@ import captureStableWithBox from './captureStableWithBox.mjs'
 import itemsUnionBox from './itemsUnionBox.mjs'
 import inkRect, { INK_PAD } from './inkRect.mjs'
 import waitAlertGone from './waitAlertGone.mjs'
+import withAlertHeld from './withAlertHeld.mjs'
 import canvasInkRects from './canvasInkRects.mjs'
 import composeBox, { BOX_PAD, BOX_STROKE } from './composeBox.mjs'
 import stepShots from './stepShots.mjs'
@@ -82,7 +83,7 @@ import acceptPendingShots from './acceptPendingShots.mjs'
 /**
  * e2e 測試與標準圖(pixel baseline)共用設施
  *
- * @returns {Object} 回傳物件，其內含截圖與影像(chromiumLaunchArgs、launchBrowser、INSTALL_BUDGET_MS、LAUNCH_HOOK_TIMEOUT_MS、captureStable、captureStableWithBox、itemsUnionBox、inkRect、waitAlertGone、canvasInkRects、composeBox、stepShots、maskRegions、overlayRegions、overlayImageAt、cropRegion、pixelmatchOpt、assertBaselineMatch、typeIntoInput、typeIntoNthInput、waitUntilExist、pollUntil、waitStyleSheets、waitScrollIdle、collectDomText、pageHasText、assertTextSpec、waitColResizeOverlay、waitDrawerReady、probeStuckTooltip、resetAgGridScroll、rowBoxSel、gridContentBox、waitGridIdle)、產製與比對管線(getE2eMode、createBaselineGate、findOrphanBaselines、runBaselineCase、normalizeShots、openCasePage、createKnownDefect、createBaselineCollector、writeBaselineIfChanged)、生命週期與行程(createServiceManager、resolveE2ePort、reserveE2ePorts、assertE2eBasePort、checkPortFree、reapShardProcesses、registerCleanupHooks、probeHttp、createTempSettings、warnDistStale、createDistGuard、runIsolatedE2e、runShardedE2e、planE2eShards、listDirLinks、removeE2eInstance、killOwnTree、isChildAlive、waitChildExit、pidExists、sleepSync、killPortListeners、listenerPids)、外部資源之本地副本(createCdnLocal、CDN_BUDGET_MS、CDN_FILE_TOTAL_MS、CDN_LOCK_STALE_MS、CDN_WAIT_MS、CDN_HOOK_TIMEOUT_MS、genCdnManifest、diffCdnManifest、loadCdnManifest、createDirLock)、驗證工具(snapshotBaselines、diffBaselineSnapshots、compareImageDirs、reviewPendingShots、acceptPendingShots)，以及框幾何常數BOX_PAD、BOX_STROKE、INK_PAD
+ * @returns {Object} 回傳物件，其內含截圖與影像(chromiumLaunchArgs、launchBrowser、INSTALL_BUDGET_MS、LAUNCH_HOOK_TIMEOUT_MS、captureStable、captureStableWithBox、itemsUnionBox、inkRect、waitAlertGone、withAlertHeld、canvasInkRects、composeBox、stepShots、maskRegions、overlayRegions、overlayImageAt、cropRegion、pixelmatchOpt、assertBaselineMatch、typeIntoInput、typeIntoNthInput、waitUntilExist、pollUntil、waitStyleSheets、waitScrollIdle、collectDomText、pageHasText、assertTextSpec、waitColResizeOverlay、waitDrawerReady、probeStuckTooltip、resetAgGridScroll、rowBoxSel、gridContentBox、waitGridIdle)、產製與比對管線(getE2eMode、createBaselineGate、findOrphanBaselines、runBaselineCase、normalizeShots、openCasePage、createKnownDefect、createBaselineCollector、writeBaselineIfChanged)、生命週期與行程(createServiceManager、resolveE2ePort、reserveE2ePorts、assertE2eBasePort、checkPortFree、reapShardProcesses、registerCleanupHooks、probeHttp、createTempSettings、warnDistStale、createDistGuard、runIsolatedE2e、runShardedE2e、planE2eShards、listDirLinks、removeE2eInstance、killOwnTree、isChildAlive、waitChildExit、pidExists、sleepSync、killPortListeners、listenerPids)、外部資源之本地副本(createCdnLocal、CDN_BUDGET_MS、CDN_FILE_TOTAL_MS、CDN_LOCK_STALE_MS、CDN_WAIT_MS、CDN_HOOK_TIMEOUT_MS、genCdnManifest、diffCdnManifest、loadCdnManifest、createDirLock)、驗證工具(snapshotBaselines、diffBaselineSnapshots、compareImageDirs、reviewPendingShots、acceptPendingShots)，以及框幾何常數BOX_PAD、BOX_STROKE、INK_PAD
  * @example
  *
  * import wpte from 'w-package-tools-e2e/src/WPackageToolsE2e.mjs'
@@ -110,6 +111,7 @@ let WPackageToolsE2e = {
     inkRect,
     INK_PAD,
     waitAlertGone,
+    withAlertHeld,
     canvasInkRects,
     composeBox,
     BOX_PAD,

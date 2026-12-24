@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
-import { isOwnLockFile, removeOwnLockFile } from '../src/lockFileKit.mjs'
+import { isOwnLockFile, releaseOwnLockFile, removeOwnLockFile } from '../src/lockFileKit.mjs'
 
 
 //鎖檔之核對與釋放(src/lockFileKit.mjs)集中為單一實作; 呼叫點之接線見 api-shardKillIdentity [S-W13]～[S-W15] 與 unit-reserveE2ePorts [PR17b]
@@ -94,6 +94,28 @@ describe('unit-lockFileKit', function() {
         }
         assert.strictEqual(n, 1, '前提: 確有嘗試刪除')
         assert.strictEqual(fs.readFileSync(fp, 'utf8'), MINE)
+    })
+
+    it('[LF06] releaseOwnLockFile 分辨「非自己之鎖」與「自己之鎖而刪除失敗」, 後者帶錯誤碼(無錯誤碼者為 UNKNOWN); 皆不拋錯', function() {
+        assert.deepStrictEqual(releaseOwnLockFile(fp, MINE), { isOwn: false, removed: false, code: '' }, '不存在')
+        fs.writeFileSync(fp, 'other')
+        assert.deepStrictEqual(releaseOwnLockFile(fp, MINE), { isOwn: false, removed: false, code: '' }, '他人之內容')
+        fs.writeFileSync(fp, MINE)
+        let rmSync = fs.rmSync
+        for (let [err, code] of [[Object.assign(new Error('x'), { code: 'EBUSY' }), 'EBUSY'], [new Error('x'), 'UNKNOWN'], [null, 'UNKNOWN']]) {
+            fs.rmSync = () => {
+                throw err
+            }
+            try {
+                assert.deepStrictEqual(releaseOwnLockFile(fp, MINE), { isOwn: true, removed: false, code })
+            }
+            finally {
+                fs.rmSync = rmSync
+            }
+            assert.strictEqual(fs.readFileSync(fp, 'utf8'), MINE)
+        }
+        assert.deepStrictEqual(releaseOwnLockFile(fp, MINE), { isOwn: true, removed: true, code: '' })
+        assert.strictEqual(fs.existsSync(fp), false)
     })
 
 })

@@ -118,8 +118,8 @@ describe('就緒核對實機', function() {
                 assert.ok(!err.message.includes(`占用者 PID ${own.pid}`), `訊息不得把自建說成占用者: ${err.message}`)
                 return true
             })
+            await assertOwnGone(own) //先確認自建已結束才問占用者: 占用者綁萬用位址時自建可並存於 127.0.0.1, 結束途中之自建仍會接到此連線而重置
             await assertOccupantIntact(occ)
-            await assertOwnGone(own)
             assert.strict.equal(sm.state('svc').owned, false)
             sm.cleanup()
             await assertOccupantIntact(occ)

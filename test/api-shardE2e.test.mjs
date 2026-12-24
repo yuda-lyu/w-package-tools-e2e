@@ -535,6 +535,11 @@ describe('runShardedE2e', function() {
             assert.strict.equal(r.totals.failures.length, 1)
             assert.strict.equal(r.totals.failures[0].title, 'b 巢狀 b 會失敗之案')
             assert.strict.equal(r.totals.failures[0].file, 'e2e-b.test.mjs')
+            //錯誤訊息於失敗當下即寫入該組之結果檔(S-O4); 彙整(回傳值與 summary.json)之格式不含
+            let gb = r.groups.find((g) => g.files.includes('e2e-b.test.mjs'))
+            assert.strict.deepEqual(JSON.parse(fs.readFileSync(gb.resultPath, 'utf8')).failures, [{ title: 'b 巢狀 b 會失敗之案', file: 'e2e-b.test.mjs', message: 'fixture boom' }])
+            assert.strict.deepEqual(r.totals.failures, [{ title: 'b 巢狀 b 會失敗之案', file: 'e2e-b.test.mjs', group: gb.index }])
+            assert.strict.deepEqual(JSON.parse(fs.readFileSync(path.join(r.outDir, 'summary.json'), 'utf8')).totals.failures, r.totals.failures)
             assert.strict.ok(logs.some((l) => /1\) \[第\d組 e2e-b\.test\.mjs\] b 巢狀 b 會失敗之案/.test(l)), logs.join('\n'))
             assert.strict.ok(logs.includes('  1 failing'))
             //testPending 已搬回

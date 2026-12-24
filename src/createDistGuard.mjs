@@ -8,13 +8,20 @@ import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
+import createDirLock from './createDirLock.mjs'
 import pidExists from './pidExists.mjs'
+import sleepSync from './sleepSync.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
 const MANIFEST = 'manifest.json'
 const SNAP_ENTRIES = ['files', MANIFEST, `${MANIFEST}.tmp`] //snapDir 內只會有本工具所建之項目
+const LOCK_SUFFIX = '.lock' //互斥鎖之資料夾: snapDir 同層加此後綴(不放 snapDir 內: 該處隨備份刪除與重建)
+const LOCK_STALE_MS = 2147483647 //以心跳判殘留之時長取上限: 持有者常以同步指令建置而停住心跳, 只以持有者行程是否存在判定
+const LOCK_NO_OWNER_MS = 150000 //鎖資料夾內沒有可讀之持有者資訊(建鎖途中被結束)者, 逾此時長才視為殘留(同 createDirLock 之預設)
+const LOCK_TRIES = 20 //接手殘留鎖、或鎖正被釋放時之重試次數, 每次間隔 LOCK_WAIT_MS
+const LOCK_WAIT_MS = 50
 
 
 //檔案之 sha256(十六進位小寫); 檔案不存在或無法讀取即拋錯
@@ -79,8 +86,12 @@ function isRealDir(fp) {
  * 路徑守門(兩者皆為遞迴刪除之對象)：distDir、snapDir 皆須在 projRoot 之內且不得為 projRoot(distDir 亦不得為磁碟根或 projRoot 之祖先)，
  * 兩者不得相同或互為祖孫；刪除 snapDir 前確認其內只有本工具所建之項目(files、manifest.json)，誤指到既有目錄者拋錯不刪。
  * 「之內」「祖孫」以路徑分段判定(wsemi isPathInside；名稱以'..'起首者如'..dist'仍在之內；Windows不分大小寫；只判路徑字串，不解析符號連結、junction)。
- * 同一 snapDir 同時只能由一個行程使用：manifest 記錄持有者 PID，start 見持有者仍存活即拋錯(不自癒、不動 dist；PID 重用之誤判只會使其拒絕)。
- * start 因此被拒者，同一物件之 restore 不動作(回傳 restored:false)、useBuild 拋錯：備份與 dist 屬持有者，cleanup 內照常呼叫 restore 亦不影響持有者。確定持有者非本工具(PID 重用)而要強制還原者，另建物件後直接呼叫 restore。
+ * 同一 snapDir 同時只能由一個行程使用：start 一開始即以 createDirLock 取互斥鎖(資料夾「<snapDir>.lock」，與 snapDir 同層；兩行程同時 start 者只有一個成功)，
+ * 至 restore 完成後釋放；start 自身失敗者當場釋放。他行程持有而仍存活者 start 拋錯(不自癒、不動 dist；PID 重用之誤判只會使其拒絕)；
+ * 持有者已結束(被強制結束而未 restore)者由下次 start 接手鎖並自癒。只以持有者行程是否存在判定，不看其心跳：建置多以同步指令執行，期間心跳停住。
+ * 同一行程內另建之物件不受前一物件之鎖阻擋(視為前次未還原)。manifest 內另記持有者 PID，持有者仍存活者同樣拒絕。
+ * 「<snapDir>.lock」內有非本工具所建之項目者不接手、不刪除而拋錯。
+ * start 因此被拒者，同一物件之 restore 不動作(回傳 restored:false)、useBuild 拋錯：備份與 dist 屬持有者，cleanup 內照常呼叫 restore 亦不影響持有者。確定持有者非本工具(PID 重用)而要強制還原者，另建物件後直接呼叫 restore(還原後其鎖一併清除)；沒有備份可還原而仍被鎖擋下者，人工刪除該鎖資料夾。
  * 路徑類 opt(projRoot、distDir、snapDir)與 useBuild 之 buildDir、mode 給了而無效即拋錯(fail-closed)：皆為遞迴刪除之對象或是否清空之決定，
  * 比照輸入參數檢測規格之「安全相關 opt 為 K3 之例外」，不改用預設；log、onStep 非函數者視為未給。
  * manifest 無法解析時拋錯並保留備份(不當成無備份)。只還原檔案之位元組與修改時間(兩者皆回驗)；目錄之修改時間不還原(git 不追蹤)。
@@ -129,6 +140,7 @@ function createDistGuard(opt = {}) {
     let fdProj = path.resolve(projRoot)
     let fdDist = path.resolve(projRoot, distDir)
     let fdSnap = path.resolve(projRoot, snapDir)
+    let fdLock = `${fdSnap}${LOCK_SUFFIX}`
     let fdFiles = path.join(fdSnap, 'files')
     let fpM = path.join(fdSnap, MANIFEST)
     if (path.parse(fdDist).root === fdDist) {
@@ -146,6 +158,10 @@ function createDistGuard(opt = {}) {
     }
     if (isSameOrAncestor(fdDist, fdSnap) || isSameOrAncestor(fdSnap, fdDist)) {
         throw new Error('createDistGuard: invalid opt.snapDir: must be a directory that is not the same as, nor an ancestor or descendant of, opt.distDir')
+    }
+    //鎖資料夾亦為建立與刪除之對象: 不得為 dist 本身或其祖先(snapDir 與 dist 同層而 dist 恰名為「<snapDir>.lock」者)
+    if (isSameOrAncestor(fdLock, fdDist)) {
+        throw new Error('createDistGuard: invalid opt.distDir: must be a directory that is neither the lock folder (opt.snapDir followed by .lock) nor inside it')
     }
     let say = (s) => {
         if (isfun(log)) {
@@ -254,9 +270,68 @@ function createDistGuard(opt = {}) {
 
     let isRefused = false //start 是否因他行程持有而被拒: 備份與 dist 屬該行程, restore、useBuild 不得動
 
-    let start = () => {
+    //互斥鎖: 本行程自己留下之鎖(前次物件未還原)可接手, 故 isAlive 對本行程之 PID 回 false
+    let isOtherAlive = (pid) => pid !== process.pid && pidExists(pid)
+    let lock = createDirLock({ lockDir: fdLock, staleMs: LOCK_STALE_MS, isAlive: isOtherAlive })
+    let lockNoOwner = createDirLock({ lockDir: fdLock, staleMs: LOCK_NO_OWNER_MS, isAlive: isOtherAlive })
+
+    //鎖資料夾內是否只有本工具所建之項目(誤指到既有目錄時不刪); 已不存在者為 true
+    let isLockOnly = () => {
+        try {
+            return isRealDir(fdLock) && fs.readdirSync(fdLock).every((n) => n === 'owner.json')
+        }
+        catch (err) {
+            return err && err.code === 'ENOENT'
+        }
+    }
+
+    //殘留之判定: 持有者行程已不存在; 或沒有可讀之持有者資訊而已逾 LOCK_NO_OWNER_MS(token 為空字串者才採用, 否則為仍存活而心跳停住者)
+    let judgeLock = () => {
+        let j = lock.judge()
+        if (j) {
+            return j
+        }
+        let q = lockNoOwner.judge()
+        return q && q.token === '' ? q : null
+    }
+
+    //取鎖: 成功回 true; 他行程持有(或逾重試次數仍取不到)回 false
+    let acquire = () => {
+        fs.mkdirSync(path.dirname(fdLock), { recursive: true }) //鎖資料夾之上層須已存在
+        for (let i = 0; i < LOCK_TRIES; i++) {
+            if (lock.tryLock()) {
+                return lock.isHeld() //當場再核對: 恰有他行程依先前之判定搬走本鎖者, 不視為取得
+            }
+            let judged = judgeLock()
+            if (judged) {
+                if (!isLockOnly()) {
+                    return false
+                }
+                lock.reclaim(judged)
+            }
+            else if (fs.existsSync(fdLock)) {
+                return false
+            }
+            sleepSync(LOCK_WAIT_MS)
+        }
+        return false
+    }
+
+    //備份已還原並刪除後清除鎖: 自己持有者照常釋放; 未經本物件 start 者(人工還原、同行程另建之物件)清除其備份原持有者所留之鎖
+    let unlock = () => {
+        if (lock.isHeld()) {
+            lock.release()
+            return
+        }
+        let left = createDirLock({ lockDir: fdLock, isAlive: () => false })
+        let judged = left.judge()
+        if (judged && isLockOnly()) {
+            left.reclaim(judged)
+        }
+    }
+
+    let startCore = () => {
         let staleRestored = false
-        isRefused = false
         if (fs.existsSync(fpM)) {
             //持有者仍存活即他行程正在用(同一 snapDir 同時只能一個行程): 不自癒、不動 dist; PID 重用之誤判只會使本函數拒絕(安全側)
             let m0 = readManifest()
@@ -301,16 +376,35 @@ function createDistGuard(opt = {}) {
         return { staleRestored, existed, nFiles: m.files.length }
     }
 
+    let start = () => {
+        isRefused = false
+        if (!acquire()) {
+            isRefused = true
+            let owner = fsReadJson(lock.ownerFp).success
+            let pid = owner && Number.isInteger(owner.pid) ? `, 目前由行程 ${owner.pid} 持有` : ''
+            throw new Error(`createDistGuard: 取不到互斥鎖(${fdLock})${pid}; 同一 snapDir 同時只能一個行程使用; 確定沒有其他行程在使用(PID 重用)時, 有備份者另建 createDistGuard 並直接呼叫 restore() 還原後再 start, 無備份者人工刪除該鎖資料夾`)
+        }
+        try {
+            return startCore()
+        }
+        catch (err) {
+            lock.release() //未完成備份: dist 之狀態與未呼叫前相同或仍有完整備份, 下次 start 可重做, 不留鎖
+            throw err
+        }
+    }
+
     let restore = () => {
         if (isRefused) {
             say(`[dist-guard] start() 因他行程持有備份而被拒, 不還原(${fdSnap})`)
             return { restored: false, nFiles: 0 }
         }
         if (!fs.existsSync(fpM)) {
+            lock.release() //自己持有才會刪(核對 token); 未持有者無動作
             return { restored: false, nFiles: 0 }
         }
-        let m = restoreCore()
+        let m = restoreCore() //失敗即拋錯: 備份與鎖皆保留(持有者仍為本行程), 由再次 restore 或下次 start 處理
         rmSnap()
+        unlock()
         return { restored: true, nFiles: m.files.length }
     }
 

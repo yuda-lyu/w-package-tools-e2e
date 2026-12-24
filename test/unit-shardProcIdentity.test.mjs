@@ -368,6 +368,36 @@ describe('reapShardProcesses', function() {
         assert.strict.deepEqual(k.map((c) => [c[0], c[2]]), [['sh', ['-c', 'kill -9 "$1"', 'sh', '9004']], ['sh', ['-c', 'kill -9 "$1"', 'sh', '9000']]])
     })
 
+    it('[S-V14d] 非 Windows: 每筆於下殺前重取行程表核對(同 killPortListeners 之核對): 起始時間不同(PID 換人)記 mismatch、已不在記 gone、該次查詢失敗記 exec-failed, 三者皆不起 kill; 其餘照殺', function() {
+        let tm = (s) => Date.parse(`${s} GMT`)
+        let t0 = tm('Wed Nov  4 22:00:10 2026')
+        let pids = [9001, 9002, 9003, 9004]
+        let base = [{ pid: 7000, ppid: 6000, startMs: t0 - 10000, image: 'node' }, ...pids.map((pid) => ({ pid, ppid: 1, startMs: t0, image: 'cmd' }))]
+        let killed = []
+        let nCheck = 0
+        let exec = (prog, args, o) => {
+            if (!isTableCall(prog, args, o)) {
+                killed.push(args[args.length - 1])
+                return { status: 0, stdout: '' }
+            }
+            nCheck++
+            if (nCheck === 1) {
+                return { status: 0, stdout: procTableStdout(base, 'linux') } //判定對象用
+            }
+            if (nCheck === 2) {
+                return { status: 0, stdout: procTableStdout(base.map((p) => (pids.includes(p.pid) ? { ...p, startMs: t0 + 5000 } : p)), 'linux') } //全部換人
+            }
+            if (nCheck === 3) {
+                return { status: 0, stdout: procTableStdout(base.slice(0, 1), 'linux') } //全部已不在
+            }
+            return nCheck === 4 ? { status: 1, stdout: '' } : { status: 0, stdout: procTableStdout(base, 'linux') }
+        }
+        let r = reapShardProcesses({ exec, known: pids.map((pid) => ({ pid, startMs: t0 })), platform: 'linux', selfPid: 7000, parentPid: 6000, phase: 'teardown' })
+        assert.strict.deepEqual(r.kills.map((v) => v.result), ['mismatch', 'gone', 'exec-failed', 'killed'])
+        assert.strict.deepEqual(killed, [String(r.kills[3].pid)], '只對核對相符者起 kill')
+        assert.strict.equal(nCheck, 5, '取表一次, 其後每筆各核對一次')
+    })
+
     it('[S-V14c] 非 Windows: 由 init 收養(ppid=1)者視為孤兒候選, 只記錄不下殺; 不讀 /proc', function() {
         //ps 之 lstart 以 UTC 輸出(wsemi 固定 TZ=UTC0 並以 GMT 解析), 只到秒
         let tm = (s) => Date.parse(`${s} GMT`)

@@ -64,7 +64,7 @@ function withPort(o, port) {
  * @param {Array} opt.services 輸入服務陣列，每個為{name,port,spawn({args,env,port})=>ChildProcess,readyTimeoutMs,url,startNote,beforeSpawn}，port為基準埠，readyTimeoutMs預設30000，url預設http://<host>:<實際埠>/(可為字串或函數(port)=>網址)，beforeSpawn可省略；必給且須為非空陣列
  * @param {String} [opt.host='127.0.0.1'] 輸入主機字串，預設'127.0.0.1'；非非空字串視為未給
  * @param {Object} [opt.env=process.env] 輸入讀取埠位移(E2E_PORT_OFFSET)之環境變數物件，預設process.env；spawn之env仍為process.env；非物件視為未給
- * @param {Function} [opt.probe] 輸入就緒探測函數async(svc)=>Boolean，預設probeHttp(svc.url,{timeoutMs:1500})(任何HTTP回應即就緒)；非函數視為未給
+ * @param {Function} [opt.probe] 輸入就緒探測函數async(svc)=>Boolean，預設probeHttp(svc.url,{timeoutMs:1500})(任何HTTP回應即就緒)；非函數視為未給。須回傳布林值(或其Promise)：恰為true才視為有服務回應，回傳布林以外者(漏寫return之undefined、回應物件、字串、數字等)即拋錯，不以真假值推定
  * @param {Number} [opt.pollMs=500] 輸入就緒輪詢間隔毫秒數(1至2147483647之數字或十進位數字字串)，超界或非預期之輸入視為未給，預設500
  * @param {String} [opt.failureMode='once'] 輸入啟動失敗後之語意字串，'once'或'sticky'，預設'once'；給了而非此二值即拋錯
  * @param {Boolean} [opt.killForeignOnRestart=false] 輸入restart時可否殺非自建之port監聽者布林值，預設false；非布林值視為未給(不殺)
@@ -181,7 +181,17 @@ function createServiceManager(opt = {}) {
         }
         names.add(s.name)
     }
-    let probeFn = probe || ((svc) => probeHttp(svc.url, { timeoutMs: 1500 }))
+    //自訂探測只認布林值: 以真假值推定時, 回傳回應物件或字串者(含 404、錯誤訊息)一律被當成就緒, 漏寫 return 者則等到逾時; 四個使用處(ensure、waitReady、waitReleased、restart)共用本函數
+    let probeFn = async (svc) => {
+        if (probe === null) {
+            return probeHttp(svc.url, { timeoutMs: 1500 })
+        }
+        let r = await probe(svc)
+        if (typeof r !== 'boolean') {
+            throw new Error('createServiceManager: invalid return value of opt.probe: must be true or false (or a promise of it)')
+        }
+        return r
+    }
     let states = {}
     for (let s of svcs) {
         states[s.name] = { proc: null, pm: null }

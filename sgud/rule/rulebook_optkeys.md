@@ -2,7 +2,7 @@
 
 本檔為 `sgud/rule/rulebook_input.md` §6(R-OR-10～R-OR-16)之附表:第三輪轉為 wsemi `getOptReader` 之入口,逐鍵列出種類、預設與處置.第二輪已轉之入口(`captureStableWithBox`、`composeBox`、`canvasInkRects`、`inkRect`、`writeBaselineIfChanged`、`createCdnLocal`、`genCdnManifest`、`createDirLock`、`planE2eShards`、`runShardedE2e`、`waitScrollIdle`、`waitStyleSheets`、`waitColResizeOverlay`、`waitDrawerReady`、`pollUntil`、`pidExists`、`resolveE2ePort` 等)見 `rulebook_input.md` §5.
 
-**名詞**:「一般」＝非一般物件之 `opt`(陣列、函數、字串、類別實例、`Map`、已撤銷之 `Proxy`、僅繼承之鍵、讀取拋錯之存取器)視為未給,給了而無效之值取預設,不拋錯,`opt.debug === true` 才警告;「嚴格」＝K3 之例外鍵(寫入、刪除、下殺之對象與保護清單),非一般物件之 `opt` 與給了而無效之值皆拒絕(`invalid opt: must be a readable object` 或 `invalid opt.<鍵>: must be …`,加各函數既有之前綴),先於任何寫入、刪除、下殺.`undefined`、`null` 一律為「未給」.
+**名詞**:「一般」＝非一般物件之 `opt`(陣列、函數、字串、類別實例、`Map`、已撤銷之 `Proxy`、僅繼承之鍵、讀取拋錯之存取器)視為未給,給了而無效之值取預設,不拋錯,`opt.debug === true` 才警告;「嚴格」＝K3 之例外鍵(寫入、刪除、下殺之對象與保護清單,及決定檢查是否執行者,見 `rulebook_input.md` R-OR-16),非一般物件之 `opt` 與給了而無效之值皆拒絕(`invalid opt: must be a readable object` 或 `invalid opt.<鍵>: must be …`,加各函數既有之前綴),先於任何寫入、刪除、下殺.`undefined`、`null` 一律為「未給」.
 
 **計時毫秒**:`{ use: 'timer' }`,0 至 2147483647 之數字或十進位數字字串,超過上限視為未給取預設(不夾);**計數整數**:`{ use: 'safe', min: 0 }`.
 
@@ -55,20 +55,23 @@
 | killOwnTree | exec、platform、killGroup | 函數、字串、函數 | 內建 | 一般 | 只選下殺機制(測試縫);下殺對象由第一參數決定,非選項 |
 | killPortListeners | port(參數) | 整數 1–65535(或十進位數字字串) | 必給 | 嚴格(拋 `killPortListeners: invalid port: must be an integer from 1 to 65535`,先於查詢與下殺) | 下殺目標 |
 | killPortListeners | exclude | 陣列(PID 保護清單) | [process.pid] | 嚴格(`strict`;訊息不變) | 保護清單 |
-| killPortListeners | timeout、exec、platform | 數字、函數、字串 | 10000、內建、process.platform | 一般 | |
+| killPortListeners | timeout、exec、platform | 數字、函數、字串 | 10000、內建、process.platform | 一般 | 查監聽者、取行程表(判定用一次、每個目標下殺前各一次)與下殺共用 |
 | launchBrowser | args、autoInstall、installDeps、lang | 陣列、布林、原樣 | []、true、true | 一般(其餘鍵原樣交 w-playwright) | 啟動參數;不讀未知鍵 |
 | listenerPids | port(參數) | 整數 | 必給 | **不拋**:無效 port 由 wsemi 同步查詢拋錯、本函數接住回 `null`(契約: 查詢失敗回 `null`) | 使用端之測試釘 `null`,故不與 `killPortListeners` 同改 |
 | listenerPids | exec、platform、timeout、useBoth、onTrace | 函數、字串、數字、布林、函數 | 內建 | 一般 | 唯讀查詢 |
 | openCasePage | contextOptions、onDialog | 物件、函數 | {}、預設處理 | 一般 | |
-| probeHttp | timeoutMs、accept、identify、fetchFn | 計時、函數 | 1500、內建 | 一般 | |
+| probeHttp | timeoutMs、accept、identify、fetchFn | 計時、函數 | 1500、內建 | 一般 | `accept`、`identify` 之回傳值只認布林(可為 Promise),其他值拋錯(`rulebook_input.md` R-OR-18) |
 | probeStuckTooltip | rootSel、createError | 字串、函數 | ''、內建 | 一般 | |
 | reapShardProcesses | known、only | 陣列(識別名單: 下殺決定) | []、未給 | 嚴格(`strict`;先於任何查詢與下殺) | 決定殺誰 |
 | reapShardProcesses | selfPid、parentPid | 整數 uint32(保護: 絕不殺自身與父行程) | process.pid、process.ppid | 嚴格(`strictInt`) | 保護清單 |
+| listProcessTable | exec、platform、timeout | 函數、字串、計時整數(1 至 2147483647) | 內建、process.platform、60000 | 一般 | 唯讀查詢 |
 | reapShardProcesses | since、extra、phase、exec、platform、log | 數字、陣列、字串、函數、字串、函數 | 見程式 | 一般 | |
 | findProcessDescendants | protect | 陣列(保護清單) | [] | 嚴格(`strict`) | 保護清單 |
 | registerCleanupHooks | afterTimeoutMs、teardown、signals、proc、globals | 計時、函數、物件 | 20000、null、{SIGINT:130,SIGTERM:143}、process、globalThis | 一般 | 註冊行為;不殺 |
 | removeE2eInstance | instRoot、workDir | 路徑(遞迴刪除目標) | 必給 | 嚴格(`strictPath`) | 刪除目標 |
-| removeE2eInstance | pendingMoves、targets | 陣列(搬移與刪除清單) | [] | 嚴格(`strict`) | 決定動哪些檔 |
+| removeE2eInstance | pendingMoves、targets | 陣列(搬移與刪除清單) | [] | 嚴格(`strict`;`targets` 之空洞亦拒,`err.step` 為 `targets`) | 決定動哪些檔 |
+| removeE2eInstance | targets[].expect | 快照(一般物件,`exists` 為布林值、`entries` 為一般物件) | 未給(`undefined`、`null`)於列連結後當場取 | 逐項判定:給了而形狀不合即拒(`err.step` 為 `targets`,先於搬移;`optional` 不放行) | 回驗連結目標之基準:形狀不對即不比對或中途拋錯 |
+| removeE2eInstance | targets[].optional | 布林(只認恰為 `true`) | 未給 | 逐項判定:路徑不存在而未給 `expect`,或 `expect.exists` 為 `false`(不論現在是否存在)者,無此欄即拒(`err.step` 為 `targets`) | 以「不存在」為基準之回驗必過,等同沒有保護 |
 | removeE2eInstance | rmDir、log | 函數 | 內建 | 一般(`rmDir` 原樣讀,注入縫) | |
 | snapshotLinkTarget | depth、meta | 整數或 `Infinity`、布林 | `Infinity`、true | 一般 | 唯讀快照;`depth` 之 `Infinity` 為「不限深」,保留 |
 | listDirLinks | skip | 函數 | null | 一般 | 唯讀 |
@@ -85,12 +88,16 @@
 | runBaselineCase | pendingDir | 路徑(寫入目標: 失敗證據) | `./testPending` | 嚴格(`strictPath`) | 比對失敗寫證據 |
 | runBaselineCase | 其餘(mode、lang、name、launch、run、pathOf、openPage、prepare、beforeRun、semantic、verify、afterCase、labelOf、gate、stages、defectStages、compareOnly、allowEmpty、compareAll、onKnownDefect、writeFile、log、transient、compareBuf、maxDiffPixels、threshold、env、match、collect、keepMaxDiff、keepSame) | 函數、字串、布林、原樣 | 見 JSDoc | 一般(必給者缺漏拋原訊息;`compareOnly`、`dryRun` 維持真值判定) | 寫檔經注入之 `writeFile`,路徑由 `pathOf` 決定,非 `opt` 路徑鍵 |
 | runIsolatedE2e | projRoot、testDir | 字串(必給) | 無 | 一般(缺漏拋原訊息) | 讀取目錄,不寫刪 |
-| runIsolatedE2e | pattern、targets、beforeEachFile、afterAll、mochaArgs、mochaBin、spawnSyncFn、platform、log | RegExp、陣列、函數、字串 | 見程式 | 一般(`mochaBin` 給了而非字串拋原訊息) | 起 mocha 子行程,不殺程序 |
+| runIsolatedE2e | targets | 陣列(元素為非空字串或 `{ file, grep }`) | 未給依 `pattern` 列舉 | 嚴格(`strict`;元素逐一檢測,稀疏陣列之空洞亦拒) | 決定跑哪些檔:改用預設即改跑全部 |
+| runIsolatedE2e | allowEmpty | 布林 | false | 嚴格(`strict`) | 決定「一檔都沒跑」是否算通過 |
+| runIsolatedE2e | fileTimeoutMs | 計時整數(1 至 2147483647) | 14400000 | 一般 | 每檔時限;逾時終止該檔之行程樹(自建之子行程) |
+| runIsolatedE2e | pattern、beforeEachFile、afterAll、mochaArgs、mochaBin、spawnFn、platform、log | RegExp、函數、陣列、字串 | 見程式 | 一般(`mochaBin` 給了而非字串拋原訊息) | 起 mocha 子行程;除逾時者外不殺程序 |
 | snapshotBaselines | pattern、recursive | RegExp、布林 | `/\.png$/i`、true | 一般 | 唯讀 |
 | stepShots | capture、before、act、after、ready、beforeOpt、afterOpt | 函數、物件(原樣讀) | null 等 | 一般(`before: null` 為有意義值,原樣讀) | |
 | waitAlertGone | sel、timeout | 字串、計時 | 預設選擇器、30000 | 一般 | |
+| withAlertHeld | text、count、selector、timeout | 字串(必給)、正整數、字串、計時 | 無、1、`div[id^="alt-"]`、10000 | 嚴格(皆 `strict`,先於對頁面之任何操作) | 決定「畫面上有所需之提示」之檢查:改用預設會使條件變寬而截到不對之畫面 |
 | waitGridIdle | stableMs、intervalMs、timeout、scope、requireSelector、rowIndex、minCells、requireScrollLeftZero | 計時、字串、整數、布林 | 見程式 | 一般 | |
 | waitUntilExist | timeout、arg、polling | 計時、原樣、原樣 | 10000、null、100 | 一般(`polling` 原樣交 wsemi `delay`,無效取 10 ms,同改前) | |
 | warnDistStale | projRoot、srcDirs、distDir、ignore、log | 原樣讀 | 原預設 | 一般(給了而無效沿用原有取預設或拋原訊息) | 唯讀掃描 |
-| createServiceManager | services、host、env、probe、pollMs、portReleasePollMs、ownerRetryMs、portReleaseTimeoutMs、killForeignOnRestart、sleep、onCleanup、log、exec、verifyOwner、onTrace | 陣列、字串、物件、函數、計時、布林 | 見程式 | 嚴格者(services、failureMode、killTree、killListeners、reservation)為第二輪既有;其餘一般 | 第二輪既有,第三輪僅檢視 |
+| createServiceManager | services、host、env、probe、pollMs、portReleasePollMs、ownerRetryMs、portReleaseTimeoutMs、killForeignOnRestart、sleep、onCleanup、log、exec、verifyOwner、onTrace | 陣列、字串、物件、函數、計時、布林 | 見程式 | 嚴格者(services、failureMode、killTree、killListeners、reservation)為第二輪既有;其餘一般 | 第二輪既有,第三輪僅檢視;`probe` 之**回傳值**另有檢測:布林以外即拋錯(帳本 `rulebook_input.md` R-OR-18) |
 | createServiceManager.startServersOnce | only(、args、env、hookArg) | 陣列、物件 | 全部服務 | 一般 | 起服務,不殺 |

@@ -282,6 +282,47 @@ describe('createServiceManager', function() {
         }
     })
 
+    //規格: 自訂 probe 只認恰為 true, 回傳布林以外者以固定訊息拒絕(指出回傳型別之規定)
+    it('[SM-PB1] 自訂 probe 回傳布林以外(undefined、null、物件、字串、數字、Boolean 物件; 同步與 Promise 皆然)即拒絕: startServersOnce 於 spawn 之前拋固定訊息, 不沿用', async function() {
+        let M = 'createServiceManager: invalid return value of opt.probe: must be true or false (or a promise of it)'
+        for (let bad of [undefined, null, { ok: false, status: 404 }, {}, [], 'false', 'SECRET-VALUE', '', 1, 0, Object(true), Object(false)]) {
+            for (let probe of [async () => bad, () => bad]) {
+                let env = fakeEnv()
+                let sm = mkSm(env, { probe })
+                await assert.rejects(sm.startServersOnce({ only: ['backend'] }), { message: M })
+                assert.strict.equal(env.spawns.length, 0)
+            }
+        }
+    })
+
+    it('[SM-PB2] 其餘三個使用處(等就緒、等埠釋放、無自建行程之 restart)同樣拒絕; 布林值照常(同步回傳之 true／false 亦可)', async function() {
+        let M = { message: 'createServiceManager: invalid return value of opt.probe: must be true or false (or a promise of it)' }
+        //等就緒: spawn 之前回 false、之後回物件
+        let env = fakeEnv()
+        let sm = mkSm(env, { probe: () => (env.spawns.length > 0 ? { ok: true } : false) })
+        await assert.rejects(sm.startServersOnce({ only: ['backend'] }), M)
+        assert.strict.equal(env.spawns.length, 1)
+        sm.cleanup()
+        assert.strict.deepStrictEqual(env.kills, ['backend'], '已起之行程由 cleanup 收掉')
+        //等埠釋放: 自建行程被殺之後回 0
+        let env2 = fakeEnv()
+        let sm2 = mkSm(env2, { probe: () => (env2.kills.length > 0 ? 0 : env2.spawns.length > 0) })
+        await sm2.startServersOnce({ only: ['backend'] })
+        await assert.rejects(sm2.restart('backend'), M)
+        assert.strict.equal(env2.spawns.length, 1, '未確認釋放即不再 spawn')
+        //無自建行程之 restart: 不得把非布林值當成「有人占用」而下殺
+        let env3 = fakeEnv()
+        let sm3 = mkSm(env3, { probe: () => 'occupied', killForeignOnRestart: true })
+        await assert.rejects(sm3.restart('backend'), M)
+        assert.strict.deepStrictEqual([env3.listenerKills, env3.spawns.length], [[], 0])
+        //布林值照常
+        let env4 = fakeEnv()
+        let sm4 = mkSm(env4, { probe: () => env4.spawns.length > 0 })
+        await sm4.startServersOnce({ only: ['backend'] })
+        assert.strict.equal(sm4.state('backend').owned, true)
+        sm4.cleanup()
+    })
+
     it('參數檢查', function() {
         assert.throws(() => createServiceManager({ services: [] }), { message: 'createServiceManager: invalid opt.services: must be a non-empty array' })
         assert.throws(() => createServiceManager({ services: [{ name: 'a', port: 1 }] }), { message: 'createServiceManager: invalid opt.services: must be an array of services each with name, port and spawn' })

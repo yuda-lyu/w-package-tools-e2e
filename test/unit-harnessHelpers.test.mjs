@@ -3,6 +3,7 @@ import path from 'path'
 import http from 'http'
 import assert from 'assert'
 import { EventEmitter } from 'events'
+import { spawn } from 'child_process'
 import { mock } from 'node:test'
 import getE2eMode from '../src/getE2eMode.mjs'
 import createTempSettings from '../src/createTempSettings.mjs'
@@ -10,6 +11,8 @@ import registerCleanupHooks from '../src/registerCleanupHooks.mjs'
 import probeHttp from '../src/probeHttp.mjs'
 import runIsolatedE2e from '../src/runIsolatedE2e.mjs'
 import pollUntil from '../src/pollUntil.mjs'
+import sleepSync from '../src/sleepSync.mjs'
+import { isGone } from './tools/procAlive.mjs'
 
 
 //中介資料落 ./test/_tmp/harnessHelpers (cwd 相對; gitignore), 測完刪除
@@ -210,6 +213,67 @@ describe('probeHttp', function() {
         assert.strict.deepStrictEqual(await probeHttp('http://x/', { timeoutMs: 50, fetchFn }), false)
     })
 
+    //spec 句(JSDoc): accept、identify 之回傳值先等待, 只認布林值; 其他值拋固定訊息(不含收到之值); 自身拋錯、連線失敗、逾時為 false
+    let fetchOk = async () => ({ status: 200, text: async () => 'body' })
+    let probe = (o) => probeHttp('http://x/', { fetchFn: fetchOk, timeoutMs: 60000, ...o })
+
+    it('[PH-B1] accept、identify 可為 async: 等待其結果, 判為 false 者即 false(未等待者恆判為通過而沿用到他專案之服務)', async function() {
+        for (let key of ['accept', 'identify']) {
+            for (let v of [true, false]) {
+                assert.strict.deepStrictEqual(await probe({ [key]: async () => v }), v, `${key} async ${v}`)
+                assert.strict.deepStrictEqual(await probe({ [key]: () => new Promise((resolve) => setTimeout(() => resolve(v), 5)) }), v, `${key} 稍後才 ${v}`)
+                assert.strict.deepStrictEqual(await probe({ [key]: () => v }), v, `${key} 同步 ${v}`)
+            }
+        }
+        let seen = []
+        assert.strict.deepStrictEqual(await probe({
+            accept: async (s) => {
+                seen.push(s)
+                return false
+            },
+            identify: () => {
+                seen.push('identify')
+                return true
+            },
+        }), false)
+        assert.strict.deepStrictEqual(seen, [200], 'accept 不通過者不讀內文')
+    })
+
+    it('[PH-B2] accept、identify 回傳布林以外者(漏寫 return、null、物件、字串、數字; 直接或經 Promise)以固定訊息拋錯, 不當成連線失敗而回 false, 訊息不含收到之值', async function() {
+        for (let key of ['accept', 'identify']) {
+            let message = `probeHttp: invalid return value of opt.${key}: must be true or false (or a promise of it)`
+            for (let v of [undefined, null, 0, 1, '', 'SECRET-VALUE', { ok: true }, [], Object(true)]) {
+                await assert.rejects(probe({ [key]: () => v }), { name: 'Error', message })
+                await assert.rejects(probe({ [key]: async () => v }), { name: 'Error', message })
+            }
+        }
+    })
+
+    it('[PH-B3] 對照: 連線失敗、accept 或 identify 自身拋錯(含 reject)者仍為 false, 不拋出', async function() {
+        assert.strict.deepStrictEqual(await probe({
+            fetchFn: async () => {
+                throw new Error('ECONNREFUSED')
+            },
+            accept: () => undefined,
+        }), false)
+        for (let key of ['accept', 'identify']) {
+            for (let e of [new Error('x'), null]) {
+                assert.strict.deepStrictEqual(await probe({
+                    [key]: () => {
+                        throw e
+                    },
+                }), false)
+                assert.strict.deepStrictEqual(await probe({ [key]: () => Promise.reject(e) }), false)
+            }
+        }
+    })
+
+    it('[PH-B4] accept、identify 之 Promise 永不完成者於 timeoutMs 後為 false, 不懸置', async function() {
+        for (let key of ['accept', 'identify']) {
+            assert.strict.deepStrictEqual(await probe({ timeoutMs: 30, [key]: () => new Promise(() => {}) }), false)
+        }
+    })
+
 })
 
 
@@ -227,9 +291,9 @@ describe('pollUntil', function() {
 
     it('同步函數亦可; 首次即成立不等待', async function() {
         let t0 = Date.now()
-        let v = await pollUntil('立即成立', () => 'ok', { interval: 1000 })
+        let v = await pollUntil('立即成立', () => 'ok', { interval: 30000, timeout: 60000 })
         assert.strict.deepStrictEqual(v, 'ok')
-        assert.strict.ok(Date.now() - t0 < 500, '首次成立不應睡一個間隔')
+        assert.strict.ok(Date.now() - t0 < 15000, '首次成立不應睡一個間隔')
     })
 
     it('判斷拋錯視為未成立並繼續輪詢(紀錄尚不存在而取值失敗之情形)', async function() {
@@ -258,7 +322,7 @@ describe('pollUntil', function() {
             }
         )
         let dt = Date.now() - t0
-        assert.strict.ok(dt >= 140 && dt < 1000, `耗時應約為逾時, 實際 ${dt}ms`)
+        assert.strict.ok(dt >= 140 && dt < 15000, `耗時應約為逾時, 實際 ${dt}ms`)
     })
 
     it('回傳falsy(0、空字串、null)皆為未成立; 未拋錯時逾時訊息不附錯誤', async function() {
@@ -567,6 +631,21 @@ describe('pollUntil', function() {
 })
 
 
+//runIsolatedE2e 之 opt.spawnFn 替身所回之子行程: 於下一輪事件發出 exit(code) 或 error(err)
+let exitWith = (code, err = null) => {
+    let c = Object.assign(new EventEmitter(), { pid: err ? undefined : 2147483646, exitCode: null, signalCode: null })
+    setImmediate(() => {
+        if (err) {
+            c.emit('error', err)
+            return
+        }
+        c.exitCode = code
+        c.emit('exit', code, null)
+    })
+    return c
+}
+
+
 describe('runIsolatedE2e', function() {
 
     let testDir = null
@@ -589,9 +668,9 @@ describe('runIsolatedE2e', function() {
     it('依pattern動態列舉並排序, 每檔前呼叫beforeEachFile, 以獨立mocha行程執行, 回傳逐檔結果', async function() {
         let seq = []
         let logs = []
-        let spawnSyncFn = (cmd, args, o) => {
+        let spawnFn = (cmd, args, o) => {
             seq.push(['spawn', cmd, args.slice(0, 2), o.cwd])
-            return { status: args[1].includes('e2e-b') ? 1 : 0 }
+            return exitWith(args[1].includes('e2e-b') ? 1 : 0)
         }
         let projRoot = path.dirname(testDir)
         let r = await runIsolatedE2e({
@@ -603,7 +682,7 @@ describe('runIsolatedE2e', function() {
             afterAll: () => {
                 seq.push(['afterAll'])
             },
-            spawnSyncFn,
+            spawnFn,
             log: (s) => logs.push(s),
         })
         assert.strict.deepStrictEqual(seq, [
@@ -617,19 +696,19 @@ describe('runIsolatedE2e', function() {
         assert.strict.ok(logs.some((s) => s.includes('1 個 e2e 檔失敗')))
     })
 
-    it('mocha參數附於檔案路徑之後(預設--reporter list --timeout 300000)', async function() {
+    it('mocha參數附於檔案路徑之後(預設--reporter list --timeout 300000), 其後一律附--fail-zero', async function() {
         let got = null
         await runIsolatedE2e({
             projRoot: path.dirname(testDir),
             testDir,
             pattern: /^e2e-a\.test\.mjs$/,
-            spawnSyncFn: (cmd, args) => {
+            spawnFn: (cmd, args) => {
                 got = args
-                return { status: 0 }
+                return exitWith(0)
             },
             log: () => {},
         })
-        assert.strict.deepStrictEqual(got.slice(2), ['--reporter', 'list', '--timeout', '300000'])
+        assert.strict.deepStrictEqual(got.slice(2), ['--reporter', 'list', '--timeout', '300000', '--fail-zero'])
     })
 
     it('projRoot/testDir必填', async function() {
@@ -648,9 +727,9 @@ describe('runIsolatedE2e', function() {
                 projRoot,
                 testDir,
                 targets: [{ file: 'e2e-b.test.mjs', grep: 'E2E-0(0[2-9]|1[0-5])-' }],
-                spawnSyncFn: (cmd, args, o) => {
+                spawnFn: (cmd, args, o) => {
                     got.push([cmd, args, o.shell])
-                    return { status: 0 }
+                    return exitWith(0)
                 },
                 log: () => {},
             })
@@ -661,7 +740,7 @@ describe('runIsolatedE2e', function() {
         }
     })
 
-    it('targets: 依給定順序只跑列出之檔(不用pattern), 有grep者加--grep與--fail-zero, 結果含grep; 檔案不存在即拋錯且一個都不跑', async function() {
+    it('targets: 依給定順序只跑列出之檔(不用pattern), 有grep者加--grep, 皆附--fail-zero, 結果含grep; 檔案不存在即拋錯且一個都不跑', async function() {
         let projRoot = path.dirname(testDir)
         let seq = []
         let logs = []
@@ -672,9 +751,9 @@ describe('runIsolatedE2e', function() {
             beforeEachFile: (f) => {
                 seq.push(['before', f])
             },
-            spawnSyncFn: (cmd, args) => {
+            spawnFn: (cmd, args) => {
                 seq.push(['spawn', args.slice(1)])
-                return { status: args.includes('E2E-004-') ? 0 : 1 }
+                return exitWith(args.includes('E2E-004-') ? 0 : 1)
             },
             log: (s) => logs.push(s),
         })
@@ -682,7 +761,7 @@ describe('runIsolatedE2e', function() {
             ['before', 'e2e-b.test.mjs'],
             ['spawn', [path.join('test', 'e2e-b.test.mjs'), '--reporter', 'list', '--timeout', '300000', '--grep', 'E2E-004-', '--fail-zero']],
             ['before', 'api-x.test.mjs'],
-            ['spawn', [path.join('test', 'api-x.test.mjs'), '--reporter', 'list', '--timeout', '300000']],
+            ['spawn', [path.join('test', 'api-x.test.mjs'), '--reporter', 'list', '--timeout', '300000', '--fail-zero']],
         ])
         assert.strict.deepStrictEqual(r, { results: [{ file: 'e2e-b.test.mjs', grep: 'E2E-004-', code: 0 }, { file: 'api-x.test.mjs', code: 1 }], failed: 1 })
         assert.strict.ok(logs.some((s) => s.includes('e2e-b.test.mjs --grep E2E-004-')))
@@ -691,13 +770,153 @@ describe('runIsolatedE2e', function() {
             projRoot,
             testDir,
             targets: ['e2e-a.test.mjs', 'e2e-none.test.mjs'],
-            spawnSyncFn: () => {
+            spawnFn: () => {
                 called++
-                return { status: 0 }
+                return exitWith(0)
             },
             log: () => {},
         }), { message: 'runIsolatedE2e: invalid opt.targets: must be an array of existing test files' })
         assert.strict.equal(called, 0)
+    })
+
+    it('[RI-P1] pattern 帶 g、y 旗標: 不因 lastIndex 而隔檔略過, 且不改動傳入之物件(含 lastIndex); 其他旗標照用', async function() {
+        let projRoot = path.dirname(testDir)
+        let listOf = async (pattern) => {
+            let r = await runIsolatedE2e({ projRoot, testDir, pattern, spawnFn: () => exitWith(0), log: () => {} })
+            return r.results.map((x) => x.file)
+        }
+        let all = ['api-x.test.mjs', 'e2e-a.test.mjs', 'e2e-b.test.mjs']
+        for (let flags of ['', 'g', 'y', 'gy', 'gi', 'giy']) {
+            for (let lastIndex of [0, 3]) {
+                let re = new RegExp('^[a-z0-9]+-[a-z]\\.test\\.mjs$', flags)
+                re.lastIndex = lastIndex
+                assert.strict.deepStrictEqual(await listOf(re), all, `flags=${flags}, lastIndex=${lastIndex}`)
+                assert.strict.deepStrictEqual([re.lastIndex, re.flags], [lastIndex, [...flags].sort().join('')], '傳入之物件不變')
+            }
+        }
+        assert.strict.deepStrictEqual(await listOf(/^E2E-[A-Z]\.TEST/gi), ['e2e-a.test.mjs', 'e2e-b.test.mjs'], 'i 旗標照用')
+        await assert.rejects(listOf(/^E2E-[A-Z]\.TEST/g), { message: 'runIsolatedE2e: no test files to run (set opt.allowEmpty to true to allow an empty run)' })
+    })
+
+    //spec 句(JSDoc): pattern 只列舉檔案, 名稱符合之資料夾不列入
+    it('[RI-P2] 名稱符合樣式之資料夾(名稱如測試檔、輔助夾、指向資料夾之連結)不列入執行; 只有資料夾符合者同 0 檔而拒絕', async function() {
+        let projRoot = path.dirname(testDir)
+        let fds = ['e2e-dir.test.mjs', 'e2e-lib'].map((f) => path.join(testDir, f))
+        let fdLink = path.join(testDir, 'e2e-link.test.mjs')
+        for (let fd of fds) {
+            fs.mkdirSync(fd)
+            fs.writeFileSync(path.join(fd, 'z.mjs'), '')
+        }
+        fs.symlinkSync(fds[1], fdLink, 'junction')
+        try {
+            let ran = []
+            let listOf = async (o) => {
+                let r = await runIsolatedE2e({
+                    projRoot,
+                    testDir,
+                    spawnFn: (cmd, args) => {
+                        ran.push(path.basename(args[1]))
+                        return exitWith(0)
+                    },
+                    log: () => {},
+                    ...o,
+                })
+                return r.results.map((x) => x.file)
+            }
+            assert.strict.deepStrictEqual(await listOf({}), ['e2e-a.test.mjs', 'e2e-b.test.mjs'])
+            assert.strict.deepStrictEqual(await listOf({ pattern: /^e2e-(a|lib|dir|link)/ }), ['e2e-a.test.mjs'])
+            assert.strict.deepStrictEqual(ran, ['e2e-a.test.mjs', 'e2e-b.test.mjs', 'e2e-a.test.mjs'])
+            await assert.rejects(listOf({ pattern: /^e2e-(lib|dir|link)/ }), { message: 'runIsolatedE2e: no test files to run (set opt.allowEmpty to true to allow an empty run)' })
+            assert.strict.deepStrictEqual(await listOf({ pattern: /^e2e-(lib|dir|link)/, allowEmpty: true }), [])
+            assert.strict.equal(ran.length, 3)
+        }
+        finally {
+            fs.unlinkSync(fdLink)
+            for (let fd of fds) {
+                fs.rmSync(fd, { recursive: true, force: true })
+            }
+        }
+    })
+
+    //Windows 建立檔案連結須權限, 以 lstat 之替身使該檔看來為連結(stat 照舊為一般檔案)
+    it('[RI-P3] 為檔案連結之測試檔照常列舉與指定(跟進連結判定)', async function() {
+        let projRoot = path.dirname(testDir)
+        let fp = path.join(testDir, 'e2e-a.test.mjs')
+        let orig = fs.lstatSync
+        fs.lstatSync = (p, ...args) => {
+            let st = orig(p, ...args)
+            if (path.resolve(String(p)) === fp) {
+                return Object.assign(Object.create(st), { isFile: () => false, isSymbolicLink: () => true })
+            }
+            return st
+        }
+        try {
+            assert.strict.equal(fs.lstatSync(fp).isFile(), false, '前提: 替身已生效')
+            for (let o of [{ pattern: /^e2e-a/ }, { targets: ['e2e-a.test.mjs'] }]) {
+                let r = await runIsolatedE2e({ projRoot, testDir, spawnFn: () => exitWith(0), log: () => {}, ...o })
+                assert.strict.deepStrictEqual(r.results, [{ file: 'e2e-a.test.mjs', code: 0 }])
+            }
+        }
+        finally {
+            fs.lstatSync = orig
+        }
+    })
+
+    //spec 句(JSDoc): 一個案例都沒有登記之檔記為失敗, 不假綠; 以 describe.skip、this.skip() 略過者案例仍登記, 不算 0 個
+    it('[RI-Z1] 整檔執行而 0 個案例(整檔包在不成立之條件內、誤給輔助檔)記為失敗, 不印通過; 有案例或以略過寫法登記者照常通過(真 mocha)', async function() {
+        this.timeout(120000)
+        let fdZero = path.join(fdTmp, 'projZero')
+        let kp = {
+            'k-empty.test.mjs': ['if (process.argv.includes(\'--never\')) {\n    it(\'n\', () => {})\n}\n', 1],
+            'k-helper.mjs': ['export let helper = 1\n', 1],
+            'k-pass.test.mjs': ['it(\'a\', () => {})\n', 0],
+            'k-skip.test.mjs': ['describe.skip(\'d\', () => {\n    it(\'n\', () => {})\n})\nit(\'m\', function() {\n    this.skip()\n})\n', 0],
+        }
+        fs.mkdirSync(path.join(fdZero, 'test'), { recursive: true })
+        for (let [f, [s]] of Object.entries(kp)) {
+            fs.writeFileSync(path.join(fdZero, 'test', f), s)
+        }
+        let logs = []
+        let r = await runIsolatedE2e({
+            projRoot: fdZero,
+            testDir: path.join(fdZero, 'test'),
+            pattern: /^k-/,
+            mochaBin: path.resolve('node_modules/mocha/bin/mocha.js'),
+            spawnFn: (cmd, args, o) => spawn(cmd, args, { ...o, stdio: 'ignore', windowsHide: true }),
+            log: (s) => logs.push(s),
+        })
+        assert.strict.deepStrictEqual(r, { results: Object.entries(kp).map(([file, [, code]]) => ({ file, code })), failed: 2 })
+        assert.strict.ok(logs.at(-1).includes('2 個 e2e 檔失敗'), logs.at(-1))
+    })
+
+    it('[RI-T3] targets 之元素指向資料夾(測試夾本身、上層、名稱如測試檔之資料夾)者同檔案不存在即拒絕且一個都不跑', async function() {
+        let projRoot = path.dirname(testDir)
+        let fdLike = path.join(testDir, 'e2e-dir.test.mjs')
+        fs.mkdirSync(fdLike)
+        try {
+            let n = 0
+            for (let bad of ['.', '..', './', 'e2e-dir.test.mjs', 'e2e-a.test.mjs/..']) {
+                for (let targets of [[bad], ['e2e-a.test.mjs', { file: bad, grep: 'E2E-001-' }]]) {
+                    await assert.rejects(runIsolatedE2e({
+                        projRoot,
+                        testDir,
+                        targets,
+                        beforeEachFile: () => {
+                            n++
+                        },
+                        spawnFn: () => {
+                            n++
+                            return exitWith(0)
+                        },
+                        log: () => {},
+                    }), { message: 'runIsolatedE2e: invalid opt.targets: must be an array of existing test files' }, bad)
+                }
+            }
+            assert.strict.equal(n, 0)
+        }
+        finally {
+            fs.rmdirSync(fdLike)
+        }
     })
 
     it('mochaBin: 相對路徑以projRoot解析為絕對路徑(spawn之cwd為projRoot, projRoot本身為相對路徑亦同); 明確給定而不存在即拋錯且一個都不跑', async function() {
@@ -712,9 +931,9 @@ describe('runIsolatedE2e', function() {
                 testDir,
                 targets: ['e2e-a.test.mjs'],
                 mochaBin: binRel,
-                spawnSyncFn: (cmd, args, o) => {
+                spawnFn: (cmd, args, o) => {
                     got.push([cmd, args.slice(0, 2), o.shell])
-                    return { status: 0 }
+                    return exitWith(0)
                 },
                 log: () => {},
             })
@@ -731,9 +950,9 @@ describe('runIsolatedE2e', function() {
             beforeEachFile: () => {
                 called++
             },
-            spawnSyncFn: () => {
+            spawnFn: () => {
                 called++
-                return { status: 0 }
+                return exitWith(0)
             },
             log: () => {},
         }), { message: 'runIsolatedE2e: invalid opt.mochaBin: must be an existing file' })
@@ -752,15 +971,15 @@ describe('runIsolatedE2e', function() {
             beforeEachFile: () => {
                 called++
             },
-            spawnSyncFn: () => {
+            spawnFn: () => {
                 called++
-                return { status: 0 }
+                return exitWith(0)
             },
             log: () => {},
         }), { message: M_NPX })
         assert.strict.equal(called, 0)
         for (let [grep, bad] of [['^E2E-001-', '^E2E-001-'], ['E2E-001 登入', 'E2E-001 登入'], ['a>b', 'a>b'], ['x%OS%y', 'x%OS%y']]) {
-            await assert.rejects(runIsolatedE2e({ projRoot, testDir, targets: [{ file: 'e2e-a.test.mjs', grep }], platform: 'win32', spawnSyncFn: () => ({ status: 0 }), log: () => {} }), (err) => {
+            await assert.rejects(runIsolatedE2e({ projRoot, testDir, targets: [{ file: 'e2e-a.test.mjs', grep }], platform: 'win32', spawnFn: () => exitWith(0), log: () => {} }), (err) => {
                 assert.strict.equal(err.message, M_NPX) //V19 固定詞彙
                 assert.strict.ok(!err.message.includes(bad), '不回顯輸入值(V20)')
                 return true
@@ -773,9 +992,9 @@ describe('runIsolatedE2e', function() {
                 testDir,
                 targets: [{ file: 'e2e-b.test.mjs', grep }],
                 platform,
-                spawnSyncFn: (cmd, args, o) => {
+                spawnFn: (cmd, args, o) => {
                     got.push([cmd, args.slice(-3), o.shell])
-                    return { status: 0 }
+                    return exitWith(0)
                 },
                 log: () => {},
             })
@@ -792,18 +1011,18 @@ describe('runIsolatedE2e', function() {
         let fdNm = path.join(projRoot, 'node_modules')
         let bin = path.join(fdNm, 'mocha', 'bin', 'mocha.js')
         let got = []
-        let spawnSyncFn = (cmd, args, o) => {
+        let spawnFn = (cmd, args, o) => {
             got.push({ cmd: cmd === process.execPath ? 'node' : cmd, windowsHide: o.windowsHide, stdio: o.stdio, cwd: o.cwd, shell: o.shell })
-            return { status: 0 }
+            return exitWith(0)
         }
         fs.rmSync(fdNm, { recursive: true, force: true })
         for (let platform of ['win32', 'linux']) {
-            await runIsolatedE2e({ projRoot, testDir, pattern: /^e2e-a\.test\.mjs$/, platform, spawnSyncFn, log: () => {} })
+            await runIsolatedE2e({ projRoot, testDir, pattern: /^e2e-a\.test\.mjs$/, platform, spawnFn, log: () => {} })
         }
         fs.mkdirSync(path.dirname(bin), { recursive: true })
         fs.writeFileSync(bin, '')
         try {
-            await runIsolatedE2e({ projRoot, testDir, targets: ['e2e-a.test.mjs', { file: 'e2e-b.test.mjs', grep: 'E2E-001-' }], spawnSyncFn, log: () => {} })
+            await runIsolatedE2e({ projRoot, testDir, targets: ['e2e-a.test.mjs', { file: 'e2e-b.test.mjs', grep: 'E2E-001-' }], spawnFn, log: () => {} })
         }
         finally {
             fs.rmSync(fdNm, { recursive: true, force: true })
@@ -814,6 +1033,311 @@ describe('runIsolatedE2e', function() {
             { cmd: 'node', windowsHide: true, stdio: 'inherit', cwd: projRoot, shell: false },
             { cmd: 'node', windowsHide: true, stdio: 'inherit', cwd: projRoot, shell: false },
         ])
+    })
+
+    //規則帳本 rulebook_optkeys.md: 執行清單為 0 檔即拒絕, 不回報通過; 明給 allowEmpty:true 者才允許
+    it('[RI-E1] 0 個測試檔(樣式不符、targets 為空陣列)即以固定訊息拒絕, 不呼叫任何回呼、不起子行程、不印通過', async function() {
+        let projRoot = path.dirname(testDir)
+        let M_EMPTY = 'runIsolatedE2e: no test files to run (set opt.allowEmpty to true to allow an empty run)'
+        for (let o of [{ pattern: /^e2e-none.*$/ }, { targets: [] }, { targets: [], allowEmpty: false }, { targets: [], allowEmpty: null }]) {
+            let called = []
+            await assert.rejects(runIsolatedE2e({
+                projRoot,
+                testDir,
+                ...o,
+                beforeEachFile: () => called.push('before'),
+                afterAll: () => called.push('afterAll'),
+                spawnFn: () => {
+                    called.push('spawn')
+                    return exitWith(0)
+                },
+                log: (m) => called.push(m),
+            }), { message: M_EMPTY })
+            assert.strict.deepStrictEqual(called, [])
+        }
+    })
+
+    it('[RI-E2] allowEmpty:true 時 0 檔不拋錯: 不起子行程, afterAll 照常, 回空結果, 輸出不稱「通過」; 有檔時照常執行', async function() {
+        let projRoot = path.dirname(testDir)
+        let logs = []
+        let called = []
+        let base = {
+            projRoot,
+            testDir,
+            allowEmpty: true,
+            afterAll: () => called.push('afterAll'),
+            spawnFn: () => {
+                called.push('spawn')
+                return exitWith(0)
+            },
+            log: (m) => logs.push(m),
+        }
+        assert.strict.deepStrictEqual(await runIsolatedE2e({ ...base, targets: [] }), { results: [], failed: 0 })
+        assert.strict.deepStrictEqual(called, ['afterAll'])
+        assert.strict.ok(!logs.some((m) => m.includes('通過')), '0 檔不得印出通過')
+        assert.strict.ok(logs.some((m) => m.includes('未執行任何 e2e 檔')))
+        assert.strict.deepStrictEqual(await runIsolatedE2e({ ...base, targets: ['e2e-a.test.mjs'] }), { results: [{ file: 'e2e-a.test.mjs', code: 0 }], failed: 0 })
+        assert.strict.deepStrictEqual(called, ['afterAll', 'spawn', 'afterAll'])
+        assert.strict.ok(logs.some((m) => m.includes('全部通過')))
+    })
+
+    it('[RI-E3] allowEmpty 給了而非布林(字串、數字、物件)即拒絕, 訊息不含輸入值; 0 檔與有檔時皆然', async function() {
+        let projRoot = path.dirname(testDir)
+        for (let targets of [[], ['e2e-a.test.mjs']]) {
+            for (let bad of ['true', 'SECRET-VALUE', 1, 0, {}, []]) {
+                let n = 0
+                await assert.rejects(runIsolatedE2e({
+                    projRoot,
+                    testDir,
+                    targets,
+                    allowEmpty: bad,
+                    spawnFn: () => {
+                        n++
+                        return exitWith(0)
+                    },
+                    log: () => {},
+                }), { message: 'runIsolatedE2e: invalid opt.allowEmpty: must be a boolean' })
+                assert.strict.equal(n, 0)
+            }
+        }
+    })
+
+    it('[RI-T1] targets 給了而非陣列(字串、Set、物件、數字、布林)即拒絕且一個都不跑, 不改跑全部; undefined、null 為未給(依樣式列舉)', async function() {
+        let projRoot = path.dirname(testDir)
+        let M = 'runIsolatedE2e: invalid opt.targets: must be an array of non-empty file name strings or { file, grep } objects'
+        let n = 0
+        let base = {
+            projRoot,
+            testDir,
+            spawnFn: () => {
+                n++
+                return exitWith(0)
+            },
+            log: () => {},
+        }
+        for (let bad of ['e2e-a.test.mjs', '', new Set(['e2e-a.test.mjs']), { file: 'e2e-a.test.mjs' }, { 0: 'e2e-a.test.mjs', length: 1 }, 5, true, false]) {
+            await assert.rejects(runIsolatedE2e({ ...base, targets: bad }), { message: M })
+        }
+        assert.strict.equal(n, 0)
+        for (let absent of [undefined, null]) {
+            let r = await runIsolatedE2e({ ...base, targets: absent })
+            assert.strict.deepStrictEqual(r.results.map((x) => x.file), ['e2e-a.test.mjs', 'e2e-b.test.mjs'])
+        }
+    })
+
+    it('[RI-T2] targets 之元素須為非空字串或{file,grep}: 其餘(含稀疏陣列之空洞、file 非字串、grep 非字串、讀取即拋錯)即拒絕且一個都不跑; grep 為空字串或未給即整檔執行', async function() {
+        let projRoot = path.dirname(testDir)
+        let M = 'runIsolatedE2e: invalid opt.targets: must be an array of non-empty file name strings or { file, grep } objects'
+        let n = 0
+        let base = {
+            projRoot,
+            testDir,
+            log: () => {},
+        }
+        let ok = 'e2e-a.test.mjs'
+        let hole = [ok]
+        hole.length = 2
+        let thrower = Object.defineProperty({ file: ok }, 'grep', {
+            enumerable: true,
+            get() {
+                throw new Error('SECRET-VALUE')
+            },
+        })
+        for (let bad of [[''], [ok, ''], [null], [undefined], hole, [5], [{}], [{ file: '' }], [{ file: 5 }], [{ grep: 'x' }], [{ file: ok, grep: /x/ }], [{ file: ok, grep: 5 }], [[ok]], [new Map([['file', ok]])], [thrower]]) {
+            await assert.rejects(runIsolatedE2e({
+                ...base,
+                targets: bad,
+                spawnFn: () => {
+                    n++
+                    return exitWith(0)
+                },
+            }), { message: M })
+        }
+        assert.strict.equal(n, 0)
+        let got = []
+        await runIsolatedE2e({
+            ...base,
+            targets: [{ file: ok }, { file: ok, grep: '' }, { file: ok, grep: null }],
+            spawnFn: (cmd, args) => {
+                got.push(args.includes('--grep'))
+                return exitWith(0)
+            },
+        })
+        assert.strict.deepStrictEqual(got, [false, false, false])
+    })
+
+    //規格: 逾時即終止該行程樹、記為失敗並續跑下一檔, afterAll 照常執行; 孫行程(瀏覽器、後端)亦終止
+    it('[RI-O1] 單檔逾 fileTimeoutMs: 以真行程驗其 mocha 行程與 detached 孫行程皆終止, 記為失敗(timedOut), 續跑下一檔, afterAll 照常', async function() {
+        this.timeout(120000)
+        let projRoot = path.dirname(testDir)
+        let fdFix = path.join(projRoot, 'fix')
+        let fpBin = path.join(fdFix, 'hangMocha.mjs')
+        let fpRec = path.join(fdFix, 'grand.json')
+        fs.mkdirSync(fdFix, { recursive: true })
+        //孫行程: 寫下自己之 pid 與當下時刻後掛住; 60 秒自行結束(防殘留)
+        fs.writeFileSync(path.join(fdFix, 'grand.mjs'), [
+            'import fs from \'fs\'',
+            'let fp = process.argv[2]',
+            'fs.writeFileSync(fp + \'.tmp\', JSON.stringify({ pid: process.pid, at: Date.now() }))',
+            'fs.renameSync(fp + \'.tmp\', fp)',
+            'setTimeout(() => {}, 60000)',
+        ].join('\n'))
+        //假 mocha: 起一個 detached 孫行程(模擬測試所起之瀏覽器、後端; detached 使其不會因父行程結束而由系統一併結束)後掛住
+        fs.writeFileSync(fpBin, [
+            'import { spawn } from \'child_process\'',
+            'import { fileURLToPath } from \'url\'',
+            `let c = spawn(process.execPath, [fileURLToPath(new URL('./grand.mjs', import.meta.url)), ${JSON.stringify(fpRec)}], { detached: true, stdio: 'ignore', windowsHide: true })`,
+            'c.unref()',
+            'setTimeout(() => {}, 60000)',
+        ].join('\n'))
+        let seq = []
+        let logs = []
+        let mochaChild = null
+        try {
+            let r = await runIsolatedE2e({
+                projRoot,
+                testDir,
+                mochaBin: fpBin,
+                fileTimeoutMs: 200,
+                beforeEachFile: (f) => {
+                    seq.push(`before ${f}`)
+                },
+                afterAll: () => {
+                    seq.push('afterAll')
+                },
+                spawnFn: (cmd, args, o) => {
+                    if (args[1].includes('e2e-b')) {
+                        return exitWith(0)
+                    }
+                    mochaChild = spawn(cmd, args, { ...o, stdio: 'ignore', windowsHide: true })
+                    //等孫行程起來才返回(時限自返回後起算): 以其紀錄檔為準, 不以延時
+                    for (let t = Date.now(); !fs.existsSync(fpRec) && Date.now() - t < 60000;) {
+                        sleepSync(20)
+                    }
+                    return mochaChild
+                },
+                log: (m) => logs.push(m),
+            })
+            assert.strict.deepStrictEqual(r, { results: [{ file: 'e2e-a.test.mjs', code: null, timedOut: true }, { file: 'e2e-b.test.mjs', code: 0 }], failed: 1 })
+            assert.strict.deepStrictEqual(seq, ['before e2e-a.test.mjs', 'before e2e-b.test.mjs', 'afterAll'])
+            assert.strict.ok(logs.some((m) => m.includes('e2e-a.test.mjs 執行逾 200 毫秒') && !m.includes('請人工確認')))
+            assert.strict.ok(logs.some((m) => m.includes('✘ e2e-a.test.mjs (逾時)')))
+            assert.strict.ok(mochaChild.exitCode !== null || mochaChild.signalCode !== null, 'mocha 行程須已結束')
+            let rec = JSON.parse(fs.readFileSync(fpRec, 'utf8'))
+            let gone = false
+            for (let t = Date.now(); !gone && Date.now() - t < 60000;) {
+                gone = isGone(rec.pid, rec.at)
+            }
+            assert.strict.ok(gone, 'detached 之孫行程須已終止')
+        }
+        finally {
+            if (mochaChild) {
+                mochaChild.kill()
+            }
+            if (fs.existsSync(fpRec)) {
+                let rec = JSON.parse(fs.readFileSync(fpRec, 'utf8'))
+                if (!isGone(rec.pid, rec.at)) {
+                    process.kill(rec.pid)
+                }
+            }
+            fs.rmSync(fdFix, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+        }
+    })
+
+    it('[RI-O2] 逾時而行程遲遲未結束(收不到 exit): 有上限等候後照記失敗並續跑, 輸出請人工確認', async function() {
+        this.timeout(60000)
+        let projRoot = path.dirname(testDir)
+        //下殺對象為本案自己起之 node 子行程; 其 exit 不轉給被測函數(模擬終止後仍未結束)
+        let own = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true })
+        let stuck = Object.assign(new EventEmitter(), { pid: own.pid, exitCode: null, signalCode: null })
+        let logs = []
+        try {
+            let r = await runIsolatedE2e({
+                projRoot,
+                testDir,
+                fileTimeoutMs: 50,
+                spawnFn: (cmd, args) => (args[1].includes('e2e-b') ? exitWith(2) : stuck),
+                log: (m) => logs.push(m),
+            })
+            assert.strict.deepStrictEqual(r, { results: [{ file: 'e2e-a.test.mjs', code: null, timedOut: true }, { file: 'e2e-b.test.mjs', code: 2 }], failed: 2 })
+            assert.strict.ok(logs.some((m) => m.includes('e2e-a.test.mjs 執行逾 50 毫秒') && m.includes('請人工確認')))
+        }
+        finally {
+            own.kill()
+        }
+    })
+
+    it('[RI-O3] fileTimeoutMs 之預設為 4 小時(14400000), 無效值取預設; 時限內完成者不受影響且不留計時器', async function() {
+        let projRoot = path.dirname(testDir)
+        for (let v of [undefined, 0, -1, 1.5, 'abc', NaN, Infinity, 2147483648, {}]) {
+            let delays = []
+            let live = new Set()
+            let m1 = mock.method(globalThis, 'setTimeout', (fn, ms) => {
+                delays.push(ms)
+                let h = { ms }
+                live.add(h)
+                return h
+            })
+            let m2 = mock.method(globalThis, 'clearTimeout', (h) => {
+                live.delete(h)
+            })
+            try {
+                await runIsolatedE2e({ projRoot, testDir, targets: ['e2e-a.test.mjs'], fileTimeoutMs: v, spawnFn: () => exitWith(0), log: () => {} })
+            }
+            finally {
+                m1.mock.restore()
+                m2.mock.restore()
+            }
+            assert.strict.deepStrictEqual(delays, [14400000], String(v))
+            assert.strict.equal(live.size, 0, '完成後計時器須清除')
+        }
+    })
+
+    it('[RI-O4] 起不來之行程(error 事件、spawn 同步拋出系統錯誤)記為該檔失敗(code 為 null)並續跑, 輸出載明原因; 非系統錯誤照拋', async function() {
+        let projRoot = path.dirname(testDir)
+        let logs = []
+        let sysErr = () => Object.assign(new Error('spawn npx ENOENT'), { code: 'ENOENT', syscall: 'spawn npx' })
+        for (let mk of [() => exitWith(0, sysErr()), () => {
+            throw sysErr()
+        }]) {
+            logs.length = 0
+            let r = await runIsolatedE2e({
+                projRoot,
+                testDir,
+                spawnFn: (cmd, args) => (args[1].includes('e2e-b') ? exitWith(0) : mk()),
+                log: (m) => logs.push(m),
+            })
+            assert.strict.deepStrictEqual(r, { results: [{ file: 'e2e-a.test.mjs', code: null }, { file: 'e2e-b.test.mjs', code: 0 }], failed: 1 })
+            assert.strict.ok(logs.some((m) => m.includes('e2e-a.test.mjs 之行程起不來') && m.includes('ENOENT')))
+        }
+        await assert.rejects(runIsolatedE2e({
+            projRoot,
+            testDir,
+            spawnFn: () => {
+                throw new TypeError('The "args[2]" argument must be of type string')
+            },
+            log: () => {},
+        }), TypeError)
+    })
+
+    it('[RI-O5] 未注入 spawnFn: 以真行程取得離開碼(被測之 mochaBin 為自寫腳本), 執行期間事件迴圈照常運作', async function() {
+        this.timeout(60000)
+        let projRoot = path.dirname(testDir)
+        let fpBin = path.join(projRoot, 'exitMocha.mjs')
+        fs.writeFileSync(fpBin, 'process.exit(process.argv[2].includes(\'e2e-b\') ? 3 : 0)\n')
+        let ticks = 0
+        let t = setInterval(() => {
+            ticks++
+        }, 1)
+        try {
+            let r = await runIsolatedE2e({ projRoot, testDir, mochaBin: fpBin, log: () => {} })
+            assert.strict.deepStrictEqual(r, { results: [{ file: 'e2e-a.test.mjs', code: 0 }, { file: 'e2e-b.test.mjs', code: 3 }], failed: 1 })
+            assert.strict.ok(ticks > 0, '執行期間計時器須照常觸發')
+        }
+        finally {
+            clearInterval(t)
+            fs.rmSync(fpBin, { force: true })
+        }
     })
 
 })

@@ -26,6 +26,36 @@ export function isOwnLockFile(fp, text) {
 
 
 /**
+ * 釋放鎖檔並回報結果：內容仍為自己所寫者才刪除，供須分辨「非自己之鎖」與「自己之鎖而刪除失敗」之呼叫端使用；皆不拋錯
+ *
+ * @param {String} fp 輸入鎖檔路徑字串
+ * @param {String} text 輸入自己最後寫入之鎖檔內容字串
+ * @returns {Object} 回傳物件{isOwn,removed,code}，isOwn為內容是否仍為自己所寫(同isOwnLockFile)，removed為是否由本呼叫刪除，code為刪除失敗之系統錯誤碼字串(無權限、被占用等；無錯誤碼者為'UNKNOWN')，未失敗為''
+ * @example
+ *
+ * import fs from 'fs'
+ * import { releaseOwnLockFile } from './lockFileKit.mjs'
+ *
+ * fs.writeFileSync('./a.lock', 'me')
+ * releaseOwnLockFile('./a.lock', 'other') //{ isOwn: false, removed: false, code: '' }, 檔案仍在
+ * releaseOwnLockFile('./a.lock', 'me') //{ isOwn: true, removed: true, code: '' }, 檔案已刪除
+ *
+ */
+export function releaseOwnLockFile(fp, text) {
+    if (!isOwnLockFile(fp, text)) {
+        return { isOwn: false, removed: false, code: '' }
+    }
+    try {
+        fs.rmSync(fp, { force: true })
+    }
+    catch (err) {
+        return { isOwn: true, removed: false, code: String((err && err.code) || 'UNKNOWN') }
+    }
+    return { isOwn: true, removed: true, code: '' }
+}
+
+
+/**
  * 釋放鎖檔：內容仍為自己所寫者才刪除，其餘(已由他行程接手、讀不到、已不存在)不刪；刪不掉(被他程式開啟而不允許刪除、無權限)者留在原處，待持有者結束後依殘留判定接手。皆不拋錯
  *
  * 讀取與刪除之間仍有極短空隙：恰於其間由他行程接手者，刪到的仍是他人之鎖(檔案系統無「內容相同才刪除」之單一操作)
@@ -44,14 +74,5 @@ export function isOwnLockFile(fp, text) {
  *
  */
 export function removeOwnLockFile(fp, text) {
-    if (!isOwnLockFile(fp, text)) {
-        return false
-    }
-    try {
-        fs.rmSync(fp, { force: true })
-    }
-    catch (err) {
-        return false
-    }
-    return true
+    return releaseOwnLockFile(fp, text).removed
 }

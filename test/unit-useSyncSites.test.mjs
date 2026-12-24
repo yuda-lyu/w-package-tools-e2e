@@ -11,7 +11,7 @@ import killOwnTree from '../src/killOwnTree.mjs'
 import killPortListeners from '../src/killPortListeners.mjs'
 import createDistGuard from '../src/createDistGuard.mjs'
 import { listProcessTable } from '../src/reapShardProcesses.mjs'
-import { procTableOk, procTableFail } from './tools/procTableFake.mjs'
+import { isTableSpawn, procTableOk, procTableFail, procTableStdout } from './tools/procTableFake.mjs'
 import { psOut } from './tools/portPidsFake.mjs'
 
 
@@ -57,8 +57,11 @@ function withStubs(platform, spawn, fn) {
     return { calls, signals, result }
 }
 let out = (text, status = 0) => ({ status, stdout: Buffer.from(text), stderr: Buffer.alloc(0), error: undefined })
-//win32 之埠查詢(netstat 與 PowerShell 各一次, 同 wsemi 之輸出格式)皆指向 PID 4242 監聽 11108; taskkill 回 killStatus
-let winKill = (killStatus) => (prog) => {
+//win32 之埠查詢(netstat 與 PowerShell 各一次, 同 wsemi 之輸出格式)皆指向 PID 4242 監聽 11108, 行程表內其起始時間固定; taskkill 回 killStatus
+let winKill = (killStatus) => (prog, args) => {
+    if (isTableSpawn(prog, args)) {
+        return out(procTableStdout([{ pid: 4242, ppid: 1, startMs: 1793319707000 }], 'win32'))
+    }
     if (/netstat/i.test(prog)) {
         return out('  TCP    0.0.0.0:11108          0.0.0.0:0              LISTENING       4242\r\n')
     }

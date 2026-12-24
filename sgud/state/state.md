@@ -4,12 +4,28 @@
 
 ## 版本與最近驗證
 
+### 2026-12-24 第二輪(0 檔不得通過、單檔時限、互斥與下殺核對;晚於 1.0.100)
+
+- `runIsolatedE2e`:0 檔即拒(`allowEmpty: true` 者允許)、每檔一律附 `--fail-zero`(0 個案例之檔記為失敗;不涵蓋之情形見 R-RI-5)、`targets` 嚴格檢測(元素須為檔案)、依 `pattern` 只列舉檔案、`pattern` 之 `g`／`y` 旗標不致略過檔案、每檔 `fileTimeoutMs`(預設 4 小時,逾時連同子孫終止、記為失敗並續跑);改用非同步起行程,測試注入鍵 `spawnSyncFn` 改為 `spawnFn`;帳本 `rulebook_ready.md` R-RI-1～5.
+- `createDistGuard`:`start` 一開始以 `createDirLock` 取互斥鎖(`<snapDir>.lock`),`restore` 後釋放;帳本 R-DG-5、R-DG-8.`createDirLock` 增 `isHeld()`;`isAlive` 只有恰回傳 `false` 才視為持有者已死;帳本 R-CL-4、R-OR-18.
+- `removeE2eInstance`:`targets` 之 `expect` 不是快照(一般物件、`exists` 為布林值、`entries` 為一般物件)者拒;路徑不存在而未給 `expect`,或 `expect` 取自不存在之路徑(不論現在是否存在)者拒(允許者明給 `optional: true`);陣列之空洞亦拒;皆先於搬移與刪除;帳本 S-R1.
+- `warnDistStale`:`ignore` 以去除 `g`、`y` 旗標之複本比對,不改傳入之物件;帳本 R-DS-1.
+- `createServiceManager` 之自訂 `probe`、`probeHttp` 之 `accept` 與 `identify`:先等待再只認布林值,其他值拋錯;帳本 R-OR-18.
+- `killPortListeners` 與 `reapShardProcesses` 之非 Windows 分支:下殺前以同一函數 `killIfSame` 比對起始時間;帳本 P-12、S-V7.
+- 分組多開:結果檔之失敗含錯誤訊息並於失敗當下寫出(S-O4);自己之鎖刪不掉時印警告而結果照常回傳(S-K2).
+- `acceptPendingShots`:採用分檢查、準備(全部備妥為同資料夾之暫名檔)、就位三段,前兩段任一不合即整批拒收且既有標準圖不變;可寫與否以實際開啟判定、能否取代以改名為自己判定(皆含 ACL 與他程式占用);標準圖正被他程式以共用方式開著者照常完成;缺標準圖者不取代既有檔;檢查之後情況才改變者於就位途中失敗而已就位者不回復;帳本 `rulebook_baselineRun.md` 規則 25、29.
+- 新增 `withAlertHeld`(停住會自行關閉之提示後截圖;同頁可巢狀或交錯並行);帳本 R-AH-1.
+- `waitGridIdle`、`waitColResizeOverlay` 改以頁面之 `performance.now` 計時,`Date.now` 停住期間照常成立與逾時;帳本 R-RD-6.
+- 驗證:只跑受影響之測試檔,皆 0 failing;各項改回去皆轉紅(前三次 40、50、35 個變異,其中 1 個為等價:採用前之可寫檢查只留 `r+` 實測時,唯讀檔仍由其擋下;最近一次〔能否取代之實測、缺標準圖者不取代既有檔、`targets` 之空洞〕7 個皆轉紅).`unit-createDirLock` 單檔連跑 20 次無失敗.`e2e-withAlertHeld` 6 案以真瀏覽器實跑通過(2026-12-24);全套於發布前執行.
+- 已知:`acceptPendingShots` 之缺標準圖者,其資料夾准許建立而拒絕刪除時 `dryRun` 看不出(實際採用於準備段整批拒收);既有標準圖於檢查之後、就位之前被他程式改寫者照樣被取代;`runShardedE2e` 之測試檔清單只看名稱而未濾資料夾.
+- 使用端:16 個套件之測試工具與根目錄腳本皆不須改(呼叫 `runIsolatedE2e` 者共 3 個,其 39 個 e2e 檔皆至少登記一個案例).
+
 ### 2026-12-24(缺陷修正三項;晚於 1.0.99)
 
 - `acceptPendingShots`:標準圖尚不存在者改以 wsemi `fsRealPath` 之實際位置判重,經懸空連結指到同一處之標籤拒收;帳本 `rulebook_baselineRun.md` 規則 25.
 - `createCdnLocal`:`opt.sources` 之一般物件判定改 wsemi `isPlainObj`,他 realm 之一般物件亦收;帳本 R-CL-13、R-OR-17.
 - `runShardedE2e`、`reserveE2ePorts`:鎖檔、接手守衛、回收守衛只更新與刪除內容仍為自己所寫者(內部模組 `src/lockFileKit.mjs`),讀不到、刪不掉、暫時寫不成皆不使流程失敗;`createDistGuard` 之 `start` 被拒後,同一物件之 `restore`、`useBuild` 不動持有者之備份與 `dist`;帳本 S-K2、R-09、R-DG-5;已知限制(核對與刪除間之極短空隙、守衛逾時)見 `rulebook_shard.md` §4.
-- 測試:`unit-reviewPending` `[R14b]`、`[R15]`～`[R15c]`、`unit-createCdnSources` `[CS01b]`、`unit-lockFileKit` `[LF01]`～`[LF05]`、`api-shardKillIdentity` `[S-W13]`～`[S-W16]`、`unit-distTools` `[DG-11]`、`[DG-11b]`、`unit-reserveE2ePorts` `[PR17b]`;只跑受影響之測試檔,全套與 `e2e-*` 未跑.
+- 測試:`unit-reviewPending` `[R14b]`、`[R15]`～`[R15c]`、`unit-createCdnSources` `[CS01b]`、`unit-lockFileKit` `[LF01]`～`[LF05]`、`api-shardKillIdentity` `[S-W13]`～`[S-W16]`、`unit-distTools` `[DG-11]`、`[DG-11b]`、`unit-reserveE2ePorts` `[PR17b]`;全套於發布前執行.
 - 公開函數之名稱、選項、回傳格式不變.
 
 ### te0653(2026-12-22,使用端之回饋 第三輪乙段;晚於 1.0.97)
@@ -46,10 +62,10 @@
 | 產製與比對管線(runBaselineCase、createBaselineGate、孤兒檢查) | 完成 | `rulebook.md` §1～§6 | `unit-runBaselineCase`、`unit-baselineGate` | — |
 | 已知缺陷分流(整案／部分;issue #4、#5) | 完成 | `rulebook.md` 表 A、表 B | 同上 `[A..]`／`[B..]` | 限制 B15、B21、B22 |
 | 收集模式(issue #19-1;`E2E_COLLECT`、createBaselineCollector) | 完成 | `rulebook_baselineRun.md` §8 | `unit-baselineCollect` `[C..]` | 使用端之報告判讀程式須依新格式調整(提出方自理) |
-| 審查與採用(issue #19-1-3;reviewPendingShots、acceptPendingShots、`tools/reviewPending.mjs`) | 完成 | 同上 | `unit-reviewPending` `[R..]` | 限制見 §8.6(since 同毫秒、孤立 diff 改寫、legacy 須明示) |
+| 審查與採用(issue #19-1-3;reviewPendingShots、acceptPendingShots、`tools/reviewPending.mjs`) | 完成;採用為整批(檢查、準備、就位三段,2026-12-24) | 同上 | `unit-reviewPending` `[R..]` | 限制見 §8.6(since 同毫秒、孤立 diff 改寫、legacy 須明示) |
 | 有變更才改寫(issue #19-2;`E2E_BASELINE_KEEP_SAME`／`KEEP_MAXDIFF`、writeBaselineIfChanged、compareBuf、transient) | 完成 | 同上 | `unit-keepSame` `[K..]` | 使用端須把自訂 `match` 內之覆蓋移到 `compareBuf` 才能「同一覆蓋」 |
 | 埠位移(issue #19-3;`E2E_PORT_OFFSET`、resolveE2ePort、createServiceManager) | 完成 | 同上 | `unit-portOffset` `[P..]` | 使用端 setup 須改由 spawn 收到之 `port` 啟動服務、baseUrl 經 `resolveE2ePort` |
-| 生命週期與行程(createServiceManager、registerCleanupHooks、所有權與 port 原語、runIsolatedE2e) | 完成(own 政策未提供) | README §2.4 | `unit-serviceManager`、`unit-procPrimitives`、`unit-harnessHelpers` | own 政策(README §7) |
+| 生命週期與行程(createServiceManager、registerCleanupHooks、所有權與 port 原語、runIsolatedE2e) | 完成(own 政策未提供) | README §2.4、`rulebook_ready.md` R-RI-1～5 | `unit-serviceManager`、`unit-procPrimitives`、`unit-harnessHelpers` | own 政策(README §7) |
 | 埠之監聽者查詢與處置(`listenerPids`、`killPortListeners`;使用端之回饋,2026-10-30) | 完成(破壞性: `opt.exec` 改 spawnSync 形、移除 `parseListenerPids`、新增依賴 `wsemi`) | `rulebook_port.md`、README §5 Breaking changes | `unit-procPrimitives` `[LP*]`／`[KP*]`／`[RP*]`(含本機真實監聽與真實子程序) | 下游(w-web-task 等)須改替身形狀並刪 `parseListenerPids` 案、身分確認傳 `useBoth:true`(`rulebook_port.md` §4);lsof 路徑真機未跑;`killOwnTree` 之 `opt.exec` 仍 execSync 形 |
 | settle 掛鉤之元件辨識(`waitDrawerReady` 只認 WDrawer 根節點,預設選擇器 `[state][changedrawerwidth]`、新增 `opt.selector`／`opt.debug`／`opt.funLog`,`opt` 非預期輸入依 K3 改用預設不拋錯;Gitea #35,2026-11-01) | 完成(行為變更: 自家以裸 `state` 表示過場之元件須傳 `selector`;`timeout` 數字字串／0／負數、`opt=null` 之行為改變;README §5) | `rulebook_settle.md` | `e2e-waitDrawerReady`(78 條)、`e2e-browserPrimitives`、`e2e-captureEquivalence` | 預設選擇器依元件內部屬性 `changedrawerwidth`,元件改版須以 `node test/tools/probeWDrawerDom.mjs <w-component-vue 根目錄>` 複驗;不再順帶等 WDialog／浮層過場(2.5.35 前本就未等) |
 | e2e 分組多開(`runShardedE2e`、`planE2eShards`、`listDirLinks`、`removeE2eInstance`、`tools/shardE2e.mjs`、`tools/shardE2eReporter.cjs`;使用端之回饋,2026-11-04) | 完成;共用工具已就緒,三個使用端之導入由主控另派(清單見主控於 2026-11-04 之該輪修正報告) | `rulebook_shard.md`(S-D1 路徑內判定、S-L2 掛載點型目錄連結) | `unit-planE2eShards`、`unit-removeE2eInstance`(`[S-L5]`～`[S-L7]`、`[S-R11]`～`[S-R13]`、`[S-T3]`、`[S-T4]`)、`api-shardE2e`、`api-shardE2ePaths` `[S-D1]`～`[S-D9]`、`api-shardProcAlive` `[S-TH1]`～`[S-TH5]`、`unit-shardOutDirStamp` `[S-O5]` | POSIX 路徑未實測;Windows 之 TerminateProcess 由下次開跑清除;`isLinkPath` 之退路(上層列舉不到該名稱時)認不出指向同一上層內他項之掛載點型連結;真符號連結本機無權限建立,以替身驗;`[S-I12b]` 偶發之成因未直接觀察(修後未再現;再現時看斷言訊息所附之工具警告,見 `sgud/exp`) |
@@ -59,7 +75,7 @@
 | 截圖就緒條件:樣式表(`waitStyleSheets`;`captureStable` 之 `waitStyles`、`captureStableWithBox` 量框前)與捲入前等捲動結束(`waitScrollIdle`);twe1,2026-11-24 | 完成(預設開;正常頁面開關截圖逐位元相同;strict 下樣式表逾時或同源失敗即拋錯;README §5) | `rulebook_ready.md` R-RD-1～5 | `e2e-readyWaits` `[RS-01]`～`[RS-11]`、`[SI-01]`～`[SI-05]`;`e2e-captureEquivalence` | 504 之平滑捲動動畫於 Chromium 159 headless 預設不播放,以 `--enable-smooth-scrolling` 重現;使用端標準圖不變為推測(依盤點),由發布後全量比對確認 |
 | `pollUntil` 每次判斷之期限(`attemptTimeout`、`ctx.signal`);twe1,2026-11-24 | 完成(最後一次判斷跨過逾時不再等;`fn` 多收一參數) | `rulebook_ready.md` R-PU-1～3 | `unit-harnessHelpers` `[PU-A1]`～`[PU-A9]` | 被放棄而不理會 signal 之工作在背景續跑 |
 | child_process 隱藏視窗(`runIsolatedE2e` 與全庫);twe1,2026-11-24 | 完成 | `rulebook_ready.md` R-CP-1 | `unit-childProcHide`、`[RI-W1]` | 盤點為啟發式(去註解正則＋括號配對) |
-| `dist/` 過期告警(`warnDistStale`)與暫時覆蓋還原(`createDistGuard`);twe1,2026-11-24 | 完成(新增;使用端改用與否由主控排定) | `rulebook_ready.md` R-DS-1、R-DG-1～7 | `unit-distTools` `[DS-01]`～`[DS-07]`、`[DG-01]`～`[DG-24]` | 持有者以 PID 判定(非互斥鎖);只依修改時間判過期;路徑守門只判字串(不解析連結) |
+| `dist/` 過期告警(`warnDistStale`)與暫時覆蓋還原(`createDistGuard`);twe1,2026-11-24 | 完成(新增;使用端改用與否由主控排定) | `rulebook_ready.md` R-DS-1、R-DG-1～8 | `unit-distTools` `[DS-01]`～`[DS-07]`、`[DG-01]`～`[DG-24]`、`unit-distGuardLock` `[DGL01]`～`[DGL09]` | 互斥鎖之持有者以 PID 是否存在判定(PID 由無關行程取得時一直拒絕,須人工處理);只依修改時間判過期;路徑守門只判字串(不解析連結) |
 | 測試不連 CDN(`createCdnLocal`、`createDirLock`、`loadCdnManifest`、`genCdnManifest`／`diffCdnManifest`、`tools/genCdnManifest.mjs`;使用端之回饋,2026-11-25) | 完成(純新增;使用端改用由主控另派:各自產生清單、於單一啟動出口呼叫 `routeBrowser`、載入時 `patchFetch()`、`before` 掛 `this.timeout(cdn.hookTimeoutMs)` 呼叫 `ensure()`、快取資料夾列入 `.gitignore`／`.npmignore`、既有自寫攔截移除;README §2.13、§5) | `rulebook_cdn.md` R-CL-1～R-CL-15(R-CL-12～R-CL-15 為 使用端之回饋:清單內網址被放走之偵測〔破壞性〕、`opt.sources`／`opt.stubs`、`routeLaunch`／`useMocha`、`opt.loopbackPorts`) | `unit-createCdnSources` `[CS*]`(使用端之回饋)、`unit-createDirLock` `[DL*]`、`unit-createCdnLocal` `[CL*]`、`unit-genCdnManifest` `[GM*]`、`api-genCdnManifest` `[GC*]`、`api-createCdnLocal` `[CA*]`、`e2e-createCdnLocal` `[CE*]` | 只記錄不中止(放行之回送位址回 3xx 導向外部、使用端 route 對清單內外網址 `continue()`／自行 `fulfill`／`route.fetch` 轉供〔R-CL-12,使用端之回饋〕);違規於請求完成時才記(非阻塞請求須先等完成再斷言);`fetch`／XHR 之故障模擬〔`fulfill` 錯誤狀態〕會被記;`opt.sources` 之來源檔讀取失敗之歸類(`unreadable`)無法確定性重現而未證;攔不到亦無事件(SharedWorker、Worker 內 WebSocket、`APIRequestContext`、Node 端 `http`／`https`／`undici`／全域 `WebSocket`、先保存之 fetch 參考);`routeBrowser` 須於每個啟動瀏覽器之處呼叫(`isRouted` 供斷言);本機技能 role-coder-for-test 尚無「測試不連外部 CDN」一節,技能同步後須對照(`sgud/feedback/feedback.md`);POSIX 與 Playwright < 1.48 之 `routeWebSocket` 只有注入測試 |
 | `launchBrowser` 之安裝預算與 `before` 時限(具名轉出 `INSTALL_BUDGET_MS`、`LAUNCH_HOOK_TIMEOUT_MS`〔取值自 w-playwright,不另定義〕;`installTimeout` 原樣傳遞;本庫 `before` 啟動瀏覽器者之時限;使用端之回饋,2026-11-26) | 完成(行為變更:`autoInstall` 之安裝有 15 分鐘上限;新增 2 個具名匯出與入口 2 鍵;README §5 之 2026-11-26 條) | `rulebook_launch.md` R-LB-8 | `unit-launchBudget` `[LH01]`～`[LH06]`、`api-launchBrowserWiring` `[LB13]`、`unit-WPackageToolsE2e` | `[LH06]` 只及 `before` 內直接啟動者(`beforeEach`、`it` 與經輔助函數之啟動沿用 describe 層時限);真實安裝上限之行為由 w-playwright 測試涵蓋,本庫不實際下載;使用端改用 `LAUNCH_HOOK_TIMEOUT_MS` 由主控另派 |
 | `createCdnLocal` 之接線文件首選啟動後鉤子、系列不依賴 w-playwright、`before` 時限合用之建議值(使用端之回饋,2026-11-26) | 完成(只改文件與範例,不改行為) | `rulebook_cdn.md` R-CL-16 | `e2e-createCdnLocal` `[CE16c]`、`unit-launchBudget` `[LH04]` | 使用端(已接 `createCdnLocal` 者)改用 `wpw.onBrowserCreated` 並刪各自之替身接線由主控另派;鉤子套在替身之回傳值上,以假物件替身驗接線之測試須先還原鉤子 |

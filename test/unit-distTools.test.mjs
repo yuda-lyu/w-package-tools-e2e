@@ -134,13 +134,22 @@ describe('warnDistStale(使用端之回饋)', function() {
         assert.strict.ok(fs.existsSync(path.join(fdTmp, 'elsewhere', 'new.mjs')), '連結目標完好')
     })
 
-    it('[DS-07] ignore 帶 g 旗標之 RegExp 亦逐檔一致(lastIndex 不殘留)', function() {
+    it('[DS-07] ignore 帶 g、y 旗標之 RegExp 亦逐檔一致, 且不改動傳入之物件(含 lastIndex); 其他旗標照用', function() {
         write(path.join(proj, 'src', 'a.png'), 'a', T + 50)
         write(path.join(proj, 'src', 'b.png'), 'b', T + 60)
         write(path.join(proj, 'src', 'c.mjs'), 'c', T + 1)
         write(path.join(proj, 'dist', 'x.js'), 'x', T + 5)
-        let r = warnDistStale({ projRoot: proj, ignore: [/\.png$/g], log: null })
-        assert.strict.deepStrictEqual([r.stale, r.srcNewest.file], [false, 'src/c.mjs'])
+        for (let flags of ['', 'g', 'y', 'gy']) {
+            for (let lastIndex of [0, 3]) {
+                let re = new RegExp('\\.png$', flags)
+                re.lastIndex = lastIndex
+                let r = warnDistStale({ projRoot: proj, ignore: [re], log: null })
+                assert.strict.deepStrictEqual([r.stale, r.srcNewest.file], [false, 'src/c.mjs'], `flags=${flags}, lastIndex=${lastIndex}`)
+                assert.strict.deepStrictEqual([re.lastIndex, re.flags], [lastIndex, flags], '傳入之物件不變')
+            }
+        }
+        assert.strict.equal(warnDistStale({ projRoot: proj, ignore: [Object.freeze(/\.PNG$/gi)], log: null }).srcNewest.file, 'src/c.mjs', 'i 旗標照用; 凍結之物件亦可')
+        assert.strict.equal(warnDistStale({ projRoot: proj, ignore: [/\.PNG$/g], log: null }).srcNewest.file, 'src/b.png')
     })
 
     it('[DS-06] opt 之非預期輸入視為未給、改用預設(K3, 不拋錯); 讀取失敗不拋錯(reason:error 並告警)', function() {
@@ -167,14 +176,29 @@ describe('warnDistStale(使用端之回饋)', function() {
         fs.utimesSync(path.join(proj, 'src', 'b.png'), T, T)
         fs.utimesSync(path.join(proj, 'dist', 'a.js'), T, T)
         let logs = []
-        //以 test 拋錯之 RegExp 模擬讀取途中失敗
-        let reBoom = /x/
-        reBoom.test = () => {
+        //讀取途中失敗(替身: 列舉 src 時拋錯)
+        let readdirSync = fs.readdirSync
+        let r
+        fs.readdirSync = () => {
             throw new Error('boom')
         }
-        let r = warnDistStale({ projRoot: proj, ignore: [reBoom], log: (s) => logs.push(s) })
+        try {
+            r = warnDistStale({ projRoot: proj, log: (s) => logs.push(s) })
+        }
+        finally {
+            fs.readdirSync = readdirSync
+        }
         assert.strict.deepStrictEqual([r.stale, r.reason], [null, 'error'])
         assert.strict.ok(logs.length === 1 && logs[0].includes('無法比對 dist/ 與原始碼之修改時間: boom(') && logs[0].includes('boom'), logs.join('|')) //訊息含目錄名(dist/)與原因(getErrorMessage)
+        //仿冒之 RegExp(原型為 RegExp.prototype 而非正規式, 讀 source 即拋錯)亦不使本函數拋錯
+        let fake = Object.create(RegExp.prototype)
+        Object.defineProperty(fake, 'source', {
+            get: () => {
+                throw new Error('x')
+            },
+        })
+        let r2 = warnDistStale({ projRoot: proj, ignore: [fake], log: null })
+        assert.strict.deepStrictEqual([r2.stale, r2.reason], [null, 'error'])
     })
 
 })

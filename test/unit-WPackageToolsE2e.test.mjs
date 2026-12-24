@@ -9,6 +9,7 @@ import captureStableWithBox from '../src/captureStableWithBox.mjs'
 import itemsUnionBox from '../src/itemsUnionBox.mjs'
 import inkRect, { INK_PAD } from '../src/inkRect.mjs'
 import waitAlertGone from '../src/waitAlertGone.mjs'
+import withAlertHeld from '../src/withAlertHeld.mjs'
 import canvasInkRects from '../src/canvasInkRects.mjs'
 import composeBox, { BOX_PAD, BOX_STROKE } from '../src/composeBox.mjs'
 import stepShots from '../src/stepShots.mjs'
@@ -98,6 +99,7 @@ describe('WPackageToolsE2e', function() {
             'inkRect',
             'INK_PAD',
             'waitAlertGone',
+            'withAlertHeld',
             'canvasInkRects',
             'composeBox',
             'BOX_PAD',
@@ -215,6 +217,7 @@ describe('WPackageToolsE2e', function() {
             inkRect,
             INK_PAD,
             waitAlertGone,
+            withAlertHeld,
             canvasInkRects,
             composeBox,
             BOX_PAD,

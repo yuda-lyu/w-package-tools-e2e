@@ -26,7 +26,7 @@
 | 遮罩 | `maskRegions`、`overlayRegions`、`overlayImageAt`、`cropRegion` | 凍不到之動態區: 填黑或以參考圖貼回 |
 | 比對 | `assertBaselineMatch` | 反鋸齒感知像素比對加容差, 失敗留三聯組證據; 只比對不寫檔 |
 | 產製管線 | `runBaselineCase`、`createBaselineGate`、`findOrphanBaselines`、`normalizeShots`、`openCasePage`、`createKnownDefect`、`getE2eMode` | 產製端與比對端呼叫同一案例函數; 截圖前篩選; 孤兒檢查; 已知缺陷分流 |
-| 等待 | `waitUntilExist`、`pollUntil`、`waitAlertGone` | 偵測驅動等待(頁面內／測試行程端／提示浮窗消失), 取代固定秒數 |
+| 等待 | `waitUntilExist`、`pollUntil`、`waitAlertGone`、`withAlertHeld` | 偵測驅動等待(頁面內／測試行程端／提示浮窗消失), 取代固定秒數; `withAlertHeld` 停住會自行關閉之提示後截圖 |
 | 輸入與斷言 | `typeIntoInput`、`typeIntoNthInput`、`collectDomText`、`pageHasText`、`assertTextSpec` | 受控輸入框之真人輸入(Pattern D); spec 衍生文字之語意斷言 |
 | 生命週期 | `createServiceManager`、`registerCleanupHooks`、`probeHttp`、`createTempSettings`、`runIsolatedE2e` | 服務沿用或啟動、同步收尾、臨時設定、逐檔獨立 mocha 行程(`targets` 可點名檔案與 `--grep`) |
 | 行程原語 | 所有權: `killOwnTree`、`isChildAlive`、`waitChildExit`、`pidExists`、`sleepSync`; port 政策: `killPortListeners`、`listenerPids`(`parseListenerPids` 已於 2026-10-30 移除) | 只殺自建行程樹並回驗; 專屬 port 之監聽者處置 |
@@ -127,6 +127,7 @@
 
 ## 注意事項: 等待與輸入
 
+- **計算 `domAlert` 之個數時只計最外層**: 容器與其內關閉按鈕之 id 皆以 `alt-` 開頭, 以 `div[id^="alt-"]` 直接計數會把一個提示算成二個, 使「同時須有二個」之條件提早成立.
 - Playwright `waitForFunction` 同步呼叫判斷函數, async 判斷回傳之 Promise 為 truthy → 第一次即放行、逾時無效(抽提時查得 20 處: sso 14、task 6).`waitUntilExist` 偵測到 async 函數即改逐次 `page.evaluate` 輪詢.
 - 固定等待以「非同步來源」判, 不以秒數判: 伺服器往返、轉址、計時器、廣播、防抖之後的固定秒數是候選缺陷, 負載高時失敗.頁面內條件用 `waitUntilExist`, 瀏覽器外結果(後端計時器寫庫、背景程序產檔)用 `pollUntil`; 盤點用 `tools/auditWaits.mjs`.spec 規定之時間與負向斷言之觀察窗照留.
 - 改偵測前列出原固定等待「順帶」等到的事: 例如原固定等待順帶等過提示浮窗消失, 改偵測後文字一出現就截圖, 會截到尚未消失之浮窗 → 反應目標不是浮窗時, 先等目標再 `waitAlertGone`.
@@ -136,6 +137,11 @@
 
 ## 注意事項: 生命週期與行程
 
+- **`spawnSync` 之 `timeout` 只殺直接子行程**(2026-12-24 實測): 測試檔所起之瀏覽器、後端(`detached` 者)仍在.要連同子孫終止須以非同步 `spawn` 起行程, 逾時時以 wsemi `execProcessKillPid` 殺整棵樹; 父行程已先結束者之子孫找不到.
+- **Windows 判斷檔案能否被取代**(2026-12-24 實測): `accessSync(W_OK)` 只看唯讀屬性、不看 ACL, 以 `r+` 開啟後立即關閉(不寫入, 內容與修改時間不變)才看得出 ACL 拒寫與他程式不共用寫入. 目標正被開著時之改名取代恆為 `EPERM`(重試無用); 開啟者准許他人刪除(Node.js 之 `fs.open` 即是)者可先移開舊檔再就位, 開啟者不准許他人刪除(許多以 C 執行階段函式庫開檔之程式即是, 如 Python 之 `open`)者連移開都是 `EBUSY`, 而 `r+` 仍開得成, 故只以 `r+` 檢查看不出.
+- **mocha 之 `--fail-zero` 以已登記之案例數判定**(2026-12-24, mocha 12.0.3 實測): `describe.skip`、`this.skip()`(含 `before` 內)之案例計入而不算 0 個; 空檔、空 `describe`、整檔包在不成立之條件內者為 0 個而離開碼 1; 重複給或另給 `--no-fail-zero` 皆不能取消.
+- **長時間持鎖而期間有同步工作者(如建置), 不可以心跳判殘留**: 事件迴圈被占住時 `createDirLock` 之心跳停住, 逾 `staleMs` 即被他行程接手.`createDistGuard` 把 `staleMs` 設為上限而只看持有者行程是否存在; 另以較短之 `staleMs` 之第二個實例只處理「鎖內沒有持有者資訊」(建鎖途中被結束)者.
+- **驗「事件當下即寫檔」之案, 該事件須為最後一個事件**: 失敗之後另有通過之案時, 其寫入會順帶寫出先前之失敗, 拿掉失敗當下之寫檔仍通過(首版 `[SR1]` 之變異存活); 其後須緊接卡住之案.
 - exit／訊號處理器內之非同步不會被等待 → `cleanup` 須同步(同步 `taskkill`).spawn 之子行程拖住事件迴圈, `exit` 事件要等迴圈清空 → 框架環境由 root after 主動收尾, 直跑則主函式末尾顯式呼叫 `cleanup()`, exit／訊號為備援.
 - `registerCleanupHooks` 須於共用層模組頂層呼叫: 使 root after 排在 api 測試層強制退出之前.
 - SIGINT 於 Windows 由外部送須 `AttachConsole`＋`GenerateConsoleCtrlEvent`, 且目標之 Ctrl-C 不得被繼承停用(見「注意事項: 分組多開」); 一般單元測試以注入假 process 覆蓋.
@@ -346,6 +352,12 @@
 - **表單控制項之值與占位字不是 DOM 節點**: 只靠子節點與文字行框量「可見內容」會使無框欄位整個消失;自「依標籤一律有邊界」之清單移出任一標籤時, 連同內容量測與浮層命中測試(`legacyContentAt`)一起查.
 - **測浮層命中測試之夾具**: 鄰項若在浮層往上 4 層內之緊鄰兄弟, 由兄弟規則先找到而測不到命中測試, 須把浮層外包 4 層;鄰項位置超出框線掃描範圍(浮層邊外約 10px)亦測不到.`textarea` 預設兩列高, 直向相鄰之夾具會觸發鄰項夾制(用 `rows="1"`).
 - **變異**: `--bail` 並把專測檔排在最前, 92 個變異約 6 分鐘(擊殺者多於 2 秒內結束);偽元素圖示之寬高界線(0／1px)須專案才殺得到.
+
+## 注意事項: 耗時上限之斷言(2026-12-24)
+
+- 整機滿載時,起一個 `cmd` 可逾 20 秒,一次本機連線探測可逾 400 毫秒,全套因此紅 3 案而程式無誤.
+- 「不等待」「每 N 毫秒一次」看交給計時器之毫秒數(`unit-inputChecks` 之 `timerLog`)或以假時鐘推進,不看實際耗時.
+- 只能看耗時者(真瀏覽器),把「錯誤行為」之耗時拉到 60 秒以上(明給 `timeout`),上限取其一半;不以 500 毫秒或 1 秒為上限.
 
 ## 注意事項: 套件維護與驗證(2026-09-29, 移入)
 

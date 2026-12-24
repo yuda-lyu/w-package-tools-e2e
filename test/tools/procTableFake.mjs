@@ -31,6 +31,15 @@ export function isTableCall(prog, args, o) {
 }
 
 
+//是否為取行程表之 child_process.spawnSync 呼叫(未注入 exec 而暫換 cp.spawnSync 之測試用; 無 src 可看): 其他平台為 env …… ps, Windows 為內含標記之 PowerShell 腳本
+export function isTableSpawn(prog, args) {
+    if (prog === 'env') {
+        return args.includes('ps')
+    }
+    return /powershell/i.test(prog) && isTableCall(prog, args, { src: 'powershell' })
+}
+
+
 //行程列(元素為{pid,ppid,startMs,image})轉為 wsemi 所定之行程表輸出; image 未給取 'x.exe'
 export function procTableStdout(rows, platform = process.platform) {
     if (platform === 'win32') {

@@ -6,6 +6,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import listDirLinks, { isLinkPath } from './listDirLinks.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 
 
 //目錄列舉所得之項目是否為不得往下走、不得搬動之連結: lstat 認得者, 或 Dirent 判為連結而 lstat 回報為資料夾者(掛載點型目錄連結)
@@ -93,6 +94,10 @@ export function diffLinkTarget(before, after) {
     }
     return { missing, changed, added }
 }
+
+
+//是否為 snapshotLinkTarget 所回之快照之形狀: 一般物件, exists 為布林值、entries 為一般物件
+let isSnapshot = (v) => isPlainObj(v) && isbol(v.exists) && isPlainObj(v.entries)
 
 
 //目標是否完好: 不缺、不變; allowAdded 為假時也不得多出
@@ -185,6 +190,8 @@ function moveFilesNoOverwrite(from, to) {
  * 移除一個臨時實例：先搬回失敗證據、以不跟進連結之方式列出並逐一拆除連結、回驗清單為空且連結目標完好，才遞迴刪除並確認已不存在
  *
  * 實例內之連結指向正式專案之node_modules與test/pics：robocopy鏡像空目錄(含/XJ、/XJD)會穿過junction把目標內容刪光，故尚有連結時絕不遞迴刪除(全域技能full-run-and-instances §5.5)。
+ * targets之項目，未給expect而路徑不存在、或expect取自不存在之路徑(快照之exists為false；不論該路徑現在是否存在)者，於任何搬移、拆除與刪除之前即拋錯(err.step為'targets')：以「不存在」為基準時，其後之回驗必過或只報多出(allowAdded者亦必過)而等同沒有保護(路徑寫錯時不會有任何提示)；確實允許不存在者於該項明給optional:true。
+ * expect給了而不是快照之形狀(一般物件，exists為布林值、entries為一般物件；自檔案讀回者亦須兩鍵俱在)者，同樣於任何搬移、拆除與刪除之前即拋錯(err.step為'targets'；2026-12-24起)。targets為稀疏陣列者，其空洞比照無效之項目，同樣先行拋錯(err.step為'targets')，不略過。
  * 任一步失敗即拋錯(err.step標明停在哪一步)，其後各步皆不執行，不繼續刪除；已拆除連結之實例留待下次執行清除。
  * 呼叫前須已停止實例之服務並回驗(本函數不殺行程)。
  *
@@ -192,7 +199,7 @@ function moveFilesNoOverwrite(from, to) {
  * @param {String} opt.instRoot 輸入實例目錄字串(刪除目標，嚴格)，須位於workDir之直屬下且名稱為inst<N>，必給，缺、非非空字串或含NUL即拋錯，不符守門亦拋錯
  * @param {String} opt.workDir 輸入實例所在之工作目錄字串(嚴格)，必給，缺、非非空字串或含NUL即拋錯
  * @param {Array} [opt.pendingMoves=[]] 輸入失敗證據之搬移陣列(搬移與刪除對象，嚴格)，元素為{from,to}，搬移不覆蓋(撞名加序號)，須先於拆連結與刪除，失敗即不刪除；給了而非陣列即拋錯
- * @param {Array} [opt.targets=[]] 輸入連結目標陣列(保護清單，嚴格；靜默改為[]會略過連結目標之回驗)，元素為{path,depth,meta,allowAdded,expect}，depth、meta同snapshotLinkTarget，allowAdded為true時多出之項不算不完好，expect為先前之快照(未給則以拆連結前當下之快照為準)；給了而非陣列即拋錯
+ * @param {Array} [opt.targets=[]] 輸入連結目標陣列(保護清單，嚴格；靜默改為[]會略過連結目標之回驗)，元素為{path,depth,meta,allowAdded,expect,optional}，depth、meta同snapshotLinkTarget，allowAdded為true時多出之項不算不完好，expect為先前之快照(snapshotLinkTarget之回傳；undefined、null為未給，以拆連結前當下之快照為準；其他不是快照形狀者即拋錯)，未給expect而path不存在、或expect之exists為false者即拋錯，optional恰為true時允許之；給了而非陣列即拋錯
  * @param {Function} [opt.rmDir] 輸入遞迴刪除函數(dir)，預設為wsemi之fsDeleteFolderSafe(占用類錯誤重試33次、總等待約28秒，失敗以chkFsResult拋錯)，僅供測試注入，非函數視為未給
  * @param {Function} [opt.log=console.log] 輸入輸出函數，非函數視為未給，預設console.log
  * @returns {Object} 回傳物件{instRoot,links,moved}，links為已拆除之連結相對路徑陣列，moved為已搬回之檔案路徑陣列
@@ -250,6 +257,31 @@ function removeE2eInstance(opt = {}) {
         return { instRoot: inst, links: [], moved: [] }
     }
 
+    //保護清單先於一切搬移、拆除與刪除查完; 訊息只列項次(自 0 起), 不帶路徑; optional 只認恰為 true
+    //  bads: expect 給了而不是快照者(缺 exists 者會使下列之缺項判不出來, 其餘者要到拆完連結後之比對才拋錯)
+    //  lacks: 未給 expect(以當下之快照為基準)而路徑不存在, 或 expect 取自不存在之路徑者, 基準為空, 其後之回驗必過(路徑其後已存在者只能報多出, allowAdded 時亦必過), 等同沒有保護
+    //    expect 取自存在之路徑而現已不存在者不在此列: 由其後之比對判為不完好
+    //  Array.from: 稀疏陣列之空洞轉為 undefined 而於下列讀 expect 時拋錯, 同明給 undefined 之項; 否則 map 與 forEach 略過空洞, 該項等同沒有保護且無提示
+    let expects
+    let bads
+    let lacks
+    try {
+        targets = Array.from(targets)
+        let idxOf = (fn) => targets.map((t, i) => (fn(t, i) ? i : -1)).filter((i) => i >= 0)
+        expects = targets.map((t) => t.expect ?? null)
+        bads = idxOf((t, i) => expects[i] !== null && !isSnapshot(expects[i]))
+        lacks = bads.length > 0 ? [] : idxOf((t, i) => t.optional !== true && (expects[i] === null ? !fs.existsSync(t.path) : !expects[i].exists))
+    }
+    catch (err) {
+        throw stepError('targets', inst, `檢查連結目標失敗(${err.message})`)
+    }
+    if (bads.length > 0) {
+        throw stepError('targets', inst, `expect 不是快照, 須為一般物件且 exists 為布林值、entries 為一般物件(targets 第 ${bads.join(', ')} 項)`)
+    }
+    if (lacks.length > 0) {
+        throw stepError('targets', inst, `連結目標不存在, 或 expect 取自不存在之路徑(targets 第 ${lacks.join(', ')} 項); 允許不存在者於該項明給 optional: true`)
+    }
+
     //搬回失敗證據(先於一切刪除動作)
     let moved = []
     try {
@@ -273,7 +305,7 @@ function removeE2eInstance(opt = {}) {
     //目標之基準: 給了 expect 者比對整輪(例: 執行前之標準圖快照), 否則比對拆連結前後
     let bases
     try {
-        bases = targets.map((t) => (t.expect ? t.expect : snapshotLinkTarget(t.path, t)))
+        bases = targets.map((t, i) => expects[i] ?? snapshotLinkTarget(t.path, t))
     }
     catch (err) {
         throw stepError('targets', inst, `取連結目標快照失敗(${err.message})`)

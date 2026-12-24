@@ -23,7 +23,7 @@ import removeE2eInstance, { snapshotLinkTarget } from './removeE2eInstance.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 import killOwnTree from './killOwnTree.mjs'
 import isChildAlive from './isChildAlive.mjs'
-import { removeOwnLockFile } from './lockFileKit.mjs'
+import { releaseOwnLockFile, removeOwnLockFile } from './lockFileKit.mjs'
 import pidExists from './pidExists.mjs'
 import { waitPortsFree } from './checkPortFree.mjs'
 import { createE2ePortClaimer } from './reserveE2ePorts.mjs'
@@ -246,10 +246,15 @@ function acquireLock(workDir, info, ctx = {}) {
 }
 
 
-//釋放鎖並刪空工作目錄(非空表示有實例未移除或鎖仍在, 保留); 鎖檔內容仍為自己所寫者才刪, 已由他人接手、讀不到、刪不掉、已不存在者不刪亦不拋錯, 仍在者印一行
+//釋放鎖並刪空工作目錄(非空表示有實例未移除或鎖仍在, 保留); 鎖檔內容仍為自己所寫者才刪, 已由他人接手、讀不到、已不存在者不刪亦不拋錯, 仍在者印一行
+//  已確認為自己之鎖而刪不掉(無權限、被占用)者印警告(鎖檔路徑與錯誤碼): 測試結果已得, 不拋錯、不改離開碼; 本行程結束後該鎖依殘留判定由下次執行接手
 function releaseLock(lock, workDir, log) {
-    if (!removeOwnLockFile(lock.fp, lock.text) && fs.existsSync(lock.fp)) {
-        log(`[shard] 鎖檔未刪除(已屬他行程, 或讀不到、刪不掉): ${lock.fp}`)
+    let r = releaseOwnLockFile(lock.fp, lock.text)
+    if (r.isOwn && !r.removed) {
+        log(`[shard] 警告: 本次之鎖檔刪除失敗(${r.code}), 不影響本次結果; 本行程結束後可手動刪除, 或由下次執行接手: ${lock.fp}`)
+    }
+    else if (!r.removed && fs.existsSync(lock.fp)) {
+        log(`[shard] 鎖檔未刪除(已屬他行程, 或讀不到): ${lock.fp}`)
     }
     try {
         fs.rmdirSync(workDir)
@@ -1025,7 +1030,7 @@ async function runShardedE2e(opt = {}) {
             rec.failing = s.failing
             rec.pending = s.pending
             rec.total = s.total
-            rec.failures = s.failures.map((f) => ({ ...f, group: rec.index }))
+            rec.failures = s.failures.map((f) => ({ title: f.title, file: f.file, group: rec.index })) //錯誤訊息(message)只留於該組之結果檔, 彙整之格式不含
             rec.fileMs = s.fileMs || {}
         }
         let ran = rec.passing + rec.failing + rec.pending

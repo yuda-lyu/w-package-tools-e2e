@@ -494,6 +494,7 @@ describe('runShardedE2e 之下殺判定(注入行程表與下殺)', function() {
                     return fx.rmSync(fp, ...a)
                 }
             },
+            warn: (fx) => `[shard] 警告: 本次之鎖檔刪除失敗(EPERM), 不影響本次結果; 本行程結束後可手動刪除, 或由下次執行接手: ${fx.fpLock}`,
             undo: (fx) => {
                 fs.rmSync = fx.rmSync
             },
@@ -513,7 +514,7 @@ describe('runShardedE2e 之下殺判定(注入行程表與下殺)', function() {
             left: (fx) => fx.want,
         })
     }
-    for (let { name, swap, undo, left } of kpLockSwap) {
+    for (let { name, swap, undo, left, warn } of kpLockSwap) {
         it(`[S-W13] 收尾釋放鎖: ${name}: ${left === null ? '收尾後無鎖檔、工作目錄已移除' : '不刪, 內容不變'}; 結果與離開碼不受影響`, async function() {
             let fx = mkProj(waitGateBody)
             let { exec } = overlayExec()
@@ -536,7 +537,9 @@ describe('runShardedE2e 之下殺判定(注入行程表與下殺)', function() {
             assert.strict.equal(r.exitCode, 0, logs.join('\n'))
             assert.strict.deepEqual(r.teardownErrors, [])
             assert.strict.equal(r.totals.passing, 1)
-            assert.strict.deepEqual(logs.filter((s) => s.includes('鎖檔未刪除')), left === null ? [] : [`[shard] 鎖檔未刪除(已屬他行程, 或讀不到、刪不掉): ${fx.fpLock}`])
+            //自己之鎖而刪不掉者以警告告知路徑與錯誤碼; 非自己之鎖或讀不到者印一般訊息; 二者不並存
+            assert.strict.deepEqual(logs.filter((s) => /鎖檔未刪除|鎖檔刪除失敗/.test(s)), left === null ? [] : [warn ? warn(fx) : `[shard] 鎖檔未刪除(已屬他行程, 或讀不到): ${fx.fpLock}`])
+            assert.strict.ok(fs.existsSync(path.join(r.outDir, 'summary.json')), '結果照常寫出')
             if (left === null) {
                 assert.strict.equal(fs.existsSync(fx.workDir), false)
                 return

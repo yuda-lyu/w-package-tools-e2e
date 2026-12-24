@@ -17,6 +17,7 @@ import compareImageDirs from '../src/compareImageDirs.mjs'
 import writeBaselineIfChanged from '../src/writeBaselineIfChanged.mjs'
 import inkRect from '../src/inkRect.mjs'
 import canvasInkRects from '../src/canvasInkRects.mjs'
+import withAlertHeld from '../src/withAlertHeld.mjs'
 import { hostileOpts, observe } from './tools/hostileOpts.mjs'
 
 
@@ -391,6 +392,28 @@ let CASES = [
                 valid: { alpha: 10 },
                 fixed: {},
                 call: (opt) => canvasInkRects(page, [{ x: 0, y: 0, width: 5, height: 5 }], opt),
+                watch: [fx],
+            }
+        },
+    },
+    {
+        fn: 'withAlertHeld',
+        prefix: 'withAlertHeld: ',
+        keys: { text: 'str', selector: 'str', count: 'nonneg', timeout: 'nonneg' },
+        badRe: { //各鍵之種類描述不同
+            str: (key) => new RegExp(`invalid opt\\.${key}: must be a non-empty ${key === 'selector' ? 'selector ' : ''}string$`),
+            nonneg: (key) => new RegExp(`invalid opt\\.${key}: must be ${key === 'count' ? 'a positive integer' : 'a number from 0 to 2147483647'}$`),
+        },
+        extraBad: { nonneg: [['over timer limit or float', 2147483647.5]] },
+        setup(fx, calls) {
+            let page = Object.fromEntries(['waitForFunction', 'evaluate'].map((k) => [k, async () => {
+                calls.push(k)
+                return 9
+            }]))
+            return {
+                valid: { text: 'a', selector: '.toast', count: 2, timeout: 1000 },
+                fixed: {},
+                call: (opt) => withAlertHeld(page, opt, () => calls.push('run')),
                 watch: [fx],
             }
         },

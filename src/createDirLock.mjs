@@ -33,25 +33,27 @@ let readOwner = (fp) => {
  *
  * 供createCdnLocal保證「多個行程(例如mocha --parallel之多個worker)同時首次取得時，只由一個行程下載」，亦可獨立使用。
  * 本函數不等候也不輪詢(等候迴圈由呼叫端依自己之時限寫)，只提供四個原語：
- * tryLock(建鎖，成功即開始心跳)、release(核對token後才刪鎖)、judge(判定鎖是否殘留)、reclaim(原子回收殘留鎖)。
+ * tryLock(建鎖，成功即開始心跳)、release(核對token後才刪鎖)、judge(判定鎖是否殘留)、reclaim(原子回收殘留鎖)；另有isHeld(當場核對鎖是否仍為自己所持有)。
  *
  * 心跳：每次先核對owner.json之token仍是自己(被他行程接手後停止，不刷新他人之鎖；鎖被搬走或刪除亦停止)，再更新owner.json與鎖資料夾之修改時間。
- * 殘留判定：持有者行程已不存在(pidExists為false)，或心跳逾staleMs；owner.json在但無法解析(寫到一半、暫時讀不到)者，仍以owner.json之修改時間判定而不取其中之pid與token(免把長時間持有之活鎖誤判為殘留)；owner.json不在(剛建立而尚未寫入)者，改以鎖資料夾之修改時間判定。
+ * 殘留判定：持有者行程已不存在(isAlive恰回傳false)，或心跳逾staleMs；isAlive回傳其他值(undefined、null、0、Promise等)或拋錯者無從確認行程已不存在，一律視為仍在，只由心跳是否逾staleMs判定(2026-12-24起；原以真假值判定，漏寫return者會奪走仍在使用之鎖)；owner.json在但無法解析(寫到一半、暫時讀不到)者，仍以owner.json之修改時間判定而不取其中之pid與token(免把長時間持有之活鎖誤判為殘留)；owner.json不在(剛建立而尚未寫入)者，改以鎖資料夾之修改時間判定。
  * 回收：先以renameSync(原子，同一個鎖資料夾只有一個回收者成功)搬成墓碑資料夾再刪除；改名後核對搬走者之token即判定當下之持有者，
  * 不符(判定與改名之間，他人已回收並建立新鎖，搬走的是他人之新鎖)則盡力改回；已有更新之鎖而改回失敗者，只能刪除所搬走者
  * (判定與改名之間仍有極小之空窗，其後果至多為持有新鎖者失去鎖而重複下載，不會損及已校驗之內容)。
  * 持有者釋放時核對token，不刪他人(已接手者)之鎖；心跳計時器unref，不阻擋行程結束。
+ * isHeld：每次呼叫皆當場讀owner.json並核對token，不看心跳計時器是否仍在(被接手至下一次心跳之間，心跳仍在而鎖已屬他人)；尚未取得、已釋放、已被他行程接手、鎖已消失，與owner.json讀不到(無從確認)者皆為false。
+ * 只反映呼叫當下：長時間持有而期間未能心跳(事件迴圈被同步工作占住逾staleMs)者，於寫入共用資源之前呼叫以確認未被接手。
  * 建鎖遇EPERM、EBUSY、EACCES(Windows刪除或建立進行中)而鎖資料夾仍在者視為占用(回傳false)；鎖資料夾不在而連續被拒100次者拋出原錯誤(中間遇鎖資料夾存在即重新計數)。
  * 建了鎖資料夾卻寫不出owner.json者不遺留無主之鎖(他行程須等殘留判定時長才能回收)，刪除後回傳false。
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(原型為Object.prototype或null，只讀其自有屬性)；非一般物件(陣列、函數、類別實例等)視為未給，因必給之opt.lockDir缺而拋錯
  * @param {String} opt.lockDir 輸入鎖資料夾路徑字串(其上層資料夾須已存在)，必給(建立與刪除之目標)，未給或非非空字串即拋錯(invalid opt.lockDir: must be a non-empty string)，存取器讀取拋錯者同
  * @param {Number} [opt.staleMs=150000] 輸入殘留判定時長毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，非預期之輸入(含超過上限者)視為未給，預設150000；心跳間隔為其1/3(10毫秒至2秒)，故持有者之心跳必在被判殘留前更新
- * @param {Function} [opt.isAlive] 輸入判斷pid是否存在之函數，格式為(pid)=>Boolean，預設pidExists；非函數視為未給
+ * @param {Function} [opt.isAlive] 輸入判斷pid是否存在之函數(同步)，格式為(pid)=>Boolean，只有恰回傳false才視為該行程已不存在而可回收，預設pidExists；非函數視為未給
  * @param {Function} [opt.now=Date.now] 輸入取得現在時刻毫秒數之函數，預設Date.now；非函數視為未給
  * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
- * @returns {Object} 回傳物件{tryLock,release,judge,reclaim,lockDir,ownerFp}；tryLock()回傳是否取得；release()無回傳；judge()回傳null(非殘留或鎖已消失)或{token}(判定當下之持有者token，無owner檔者為空字串)；reclaim(judged)回傳是否由本呼叫回收成功
+ * @returns {Object} 回傳物件{tryLock,release,judge,reclaim,isHeld,lockDir,ownerFp}；tryLock()回傳是否取得；isHeld()回傳呼叫當下鎖是否仍為本實例所持有；release()無回傳；judge()回傳null(非殘留或鎖已消失)或{token}(判定當下之持有者token，無owner檔者為空字串)；reclaim(judged)回傳是否由本呼叫回收成功
  * @example
  *
  * import createDirLock from 'w-package-tools-e2e/src/createDirLock.mjs'
@@ -60,6 +62,8 @@ let readOwner = (fp) => {
  * if (lock.tryLock()) {
  *     try {
  *         //...只有一個行程會進到這裡...
+ *         console.log(lock.isHeld())
+ *         // => true
  *     }
  *     finally {
  *         lock.release()
@@ -90,6 +94,7 @@ function createDirLock(opt) {
     let token = ''
     let beat = null
     let denied = 0
+    let isTaken = false //本實例是否取得過而尚未釋放(釋放而刪不掉者, 鎖資料夾仍在且 token 相符, 但已不屬持有)
 
     let stopBeat = () => {
         if (beat) {
@@ -131,6 +136,7 @@ function createDirLock(opt) {
             catch (e) {}
             return false
         }
+        isTaken = true
         stopBeat() //本實例先前之鎖若已被移除(例如被他行程視為殘留而回收)後再取得，先前之心跳不得留下
         beat = setInterval(() => {
             try {
@@ -157,6 +163,7 @@ function createDirLock(opt) {
 
     let release = () => {
         stopBeat()
+        isTaken = false
         try {
             let o = readOwner(ownerFp)
             if (o.token !== token) {
@@ -170,6 +177,28 @@ function createDirLock(opt) {
             rm(lockDir)
         }
         catch (err) {} //刪不掉者留待殘留判定(行程結束或心跳逾時)，不遮蔽呼叫端自己之結果
+    }
+
+    let isHeld = () => {
+        if (!isTaken) {
+            return false
+        }
+        try {
+            return readOwner(ownerFp).token === token
+        }
+        catch (err) {
+            return false //鎖已消失或暫時讀不到: 無從確認即不視為持有
+        }
+    }
+
+    //持有者行程是否確認已不存在: 只認明確之 false(此值決定是否奪走他人之鎖, 不以猜測放行); 其他值與拋錯皆視為仍在, 由心跳逾時判定
+    let isDead = (pid) => {
+        try {
+            return isAlive(pid) === false
+        }
+        catch (err) {
+            return false
+        }
     }
 
     let judge = () => {
@@ -189,7 +218,7 @@ function createDirLock(opt) {
             catch (err) {
                 t = fs.statSync(lockDir).mtimeMs //owner檔不在(剛建立而尚未寫入)：以鎖資料夾之修改時間判定；鎖已消失時拋錯，由外層回傳null
             }
-            if ((pid && !isAlive(pid)) || now() - t > staleMs) {
+            if ((pid && isDead(pid)) || now() - t > staleMs) {
                 return { token: tok }
             }
             return null
@@ -228,7 +257,7 @@ function createDirLock(opt) {
         return true
     }
 
-    return { tryLock, release, judge, reclaim, lockDir, ownerFp }
+    return { tryLock, release, judge, reclaim, isHeld, lockDir, ownerFp }
 }
 
 

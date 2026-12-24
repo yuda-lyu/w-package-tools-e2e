@@ -42,9 +42,10 @@ function readStrictArray(name, opt, key, def) {
 
 //以 wsemi 取行程表之原始列(不取命令列: 命令列可能含憑證): 元素為{pid,ppid,name,startMs,memBytes,cpuMs}(依 PID 由小到大, startMs 系統未提供者為 null), 查詢失敗回傳 null(不拋錯)
 //  exec 為 spawnSync 形之注入函數, 其 src 為 'powershell'(win32)或 'ps'(其他); 非函數視為未給(用 wsemi 內建執行函數); platform 非空字串才採用
+//  timeout 為該子指令之逾時毫秒數, 未給為 PORT_QUERY_TIMEOUT_MS
 //  同步模式(useSync: true)失敗即拋錯(新形式), 本函數之契約為查詢失敗回傳 null, 故於此攔下
-function queryProcessRows(exec, platform) {
-    let o = { timeout: PORT_QUERY_TIMEOUT_MS, useSync: true }
+function queryProcessRows(exec, platform, timeout = PORT_QUERY_TIMEOUT_MS) {
+    let o = { timeout, useSync: true }
     if (isfun(exec)) {
         o.exec = exec
     }
@@ -108,6 +109,42 @@ function psArgs(script) {
 
 
 /**
+ * 依PID下殺之共用出口：當場重取行程表，PID仍在且起始時間與先前取得者完全相同才下殺；不符、已不在或無從確認(行程表查詢失敗、起始時間不明)皆不下殺
+ *
+ * 行程結束後其PID可能立即被他行程取得(Windows會回收PID)，只憑先前查得之PID下殺會殺到無關行程，故查得PID時須一併取得起始時間，於下殺之前再核對。
+ * 核對與下殺之間仍有極短空隙(兩個操作)；Windows下之reapShardProcesses改以同一handle核對並終止而無此空隙，不經本函數。
+ * 使用處：killPortListeners(全部平台)、reapShardProcesses之非Windows分支。wsemi之execProcessKillPid只收PID、不核對起始時間，故核對寫於本套件，行程表之查詢與下殺仍用wsemi
+ *
+ * @param {Object} target 輸入下殺對象物件，元素為{pid,startMs}，startMs為查得該PID時行程表所列之起始時間毫秒數
+ * @param {Function} kill 輸入下殺函數(pid)，恰回傳true為成功，拋錯視為失敗
+ * @param {Object} [ctx={}] 輸入設定物件{exec,platform,timeout}，意義同listProcessTable，timeout為取行程表之逾時毫秒數，預設{}
+ * @returns {String} 回傳結果字串，'killed'(已下殺)、'gone'(PID已不在)、'mismatch'(PID已屬他行程，未下殺)、'exec-failed'(無從確認而未下殺，或下殺失敗)
+ */
+export function killIfSame(target, kill, ctx = {}) {
+    let rows = queryProcessRows(ctx.exec, ctx.platform, ctx.timeout)
+    if (rows === null) {
+        return 'exec-failed'
+    }
+    let row = rows.find((p) => p.pid === target.pid)
+    if (!row) {
+        return 'gone'
+    }
+    if (!Number.isFinite(row.startMs) || !Number.isFinite(target.startMs)) {
+        return 'exec-failed'
+    }
+    if (row.startMs !== target.startMs) {
+        return 'mismatch'
+    }
+    try {
+        return kill(target.pid) === true ? 'killed' : 'exec-failed'
+    }
+    catch (err) {
+        return 'exec-failed'
+    }
+}
+
+
+/**
  * 取行程表：PID、父PID、起始時間與映像名，不取命令列(命令列可能含憑證)
  *
  * 查詢由wsemi之execProcessList(useSync: true)執行(Windows優先以作業系統API，退回Get-CimInstance；其他平台為ps)，本函數只改欄名(name→image)並濾除起始時間不明者(身分比對須有起始時間)；列依PID由小到大
@@ -116,6 +153,7 @@ function psArgs(script) {
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {Function} [opt.exec] 輸入同步執行子指令函數，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形，stdout為wsemi execProcessList所定之行程表輸出)，src為'powershell'(win32)或'ps'(其他)，預設為wsemi內建執行函數(不經shell、隱藏視窗、帶逾時)
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串，預設process.platform
+ * @param {Number} [opt.timeout=60000] 輸入該子指令之逾時毫秒數(1至2147483647之整數)，預設60000
  * @returns {Array|null} 回傳行程陣列，元素為{pid,ppid,startMs,image}；查詢失敗或查無任何行程回傳null(呼叫端不得把null當成無行程)
  * @example
  *
@@ -128,7 +166,8 @@ function psArgs(script) {
  */
 export function listProcessTable(opt = {}) {
     let { exec, platform } = readCtx('listProcessTable', opt, process.platform)
-    let rows = queryProcessRows(exec, platform)
+    let timeout = getOptReader('w-package-tools-e2e listProcessTable', opt).int('timeout', PORT_QUERY_TIMEOUT_MS, { use: 'timer', min: 1 }, 'an integer from 1 to 2147483647')
+    let rows = queryProcessRows(exec, platform, timeout)
     return rows === null ? null : toProcessTable(rows)
 }
 
@@ -284,7 +323,8 @@ function protectedPids(table, selfPid, parentPid) {
 }
 
 
-//下殺已確認身分之行程(不帶 /T: 子孫已自行走訪、逐筆留紀錄)。Windows 先取 handle 釘住行程再比對起始時間, 比對與下殺之間 PID 不可能被回收。回傳 Map(pid → 結果)
+//下殺已確認身分之行程(不帶 /T: 子孫已自行走訪、逐筆留紀錄)。Windows 先取 handle 釘住行程再比對起始時間, 比對與下殺之間 PID 不可能被回收;
+//其他平台逐筆於下殺前重取行程表比對(killIfSame): 逐筆下殺期間, 其後各筆之 PID 可能已被他行程取得。回傳 Map(pid → 結果)
 function killIdentified(rows, ctx = {}) {
     let { exec, platform } = readCtx('killIdentified', ctx, process.platform)
     let run = exec || execDef
@@ -328,14 +368,11 @@ function killIdentified(rows, ctx = {}) {
         return res
     }
     for (let v of rows) {
-        let r
-        try {
-            r = run('sh', ['-c', 'kill -9 "$1"', 'sh', String(v.pid)], { src: 'kill', targets: [{ pid: v.pid, startMs: v.startMs }], timeout: 15000, maxBuffer: 1024 * 1024 })
+        let kill = () => {
+            let r = run('sh', ['-c', 'kill -9 "$1"', 'sh', String(v.pid)], { src: 'kill', targets: [{ pid: v.pid, startMs: v.startMs }], timeout: 15000, maxBuffer: 1024 * 1024 })
+            return !!r && !r.error && r.status === 0
         }
-        catch (err) {
-            r = null
-        }
-        res.set(v.pid, r && !r.error && r.status === 0 ? 'killed' : 'exec-failed')
+        res.set(v.pid, killIfSame(v, kill, { exec, platform }))
     }
     return res
 }
@@ -367,7 +404,7 @@ export function fmtKillRecord(rec) {
  * 可下殺者：①PID與起始時間皆與存活時之紀錄完全相同(依據identity)；②由身分已確認之存活行程沿存活父子鏈走到之子孫(依據chain:<父PID>)。
  * 其餘一律不殺：沒有行程表、未曾被取樣之孤兒、舊紀錄之PID已被回收皆然。本行程與祖先鏈永不下殺，亦不經其往下走。
  * 未曾被取樣之孤兒無從辨識(不讀其他行程之環境區塊與工作目錄)，父已結束且起始不早於since者與extra所列之監聽者只記入skipped。
- * 下殺不帶/T；Windows於同一handle上比對起始時間後才終止。
+ * 下殺不帶/T；Windows於同一handle上比對起始時間後才終止，其他平台逐筆於下殺前重取行程表比對(同killPortListeners之核對)，不符者不殺(result為'mismatch')、已不在者為'gone'。
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(undefined、null視為{})，只讀其自有屬性；known、only、selfPid、parentPid為下殺對象或保護設定，給了而無效或opt非一般物件(陣列、字串、函數、類別實例、Map、已撤銷之Proxy等)即拋錯(reapShardProcesses: invalid opt.<鍵>: must be ... 或 invalid opt: must be a readable object，先於取行程表與任何下殺)，其餘鍵給了而無效取預設
  * @param {Array} [opt.known=[]] 輸入存活時記下之行程陣列，元素為{pid,startMs}

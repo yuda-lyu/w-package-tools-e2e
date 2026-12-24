@@ -454,13 +454,10 @@ describe('unit-inputChecks', function() {
                 }
             }
             let roots = { a: 'https://cdn.example.invalid/a.txt' }
-            let t0 = Date.now()
-            await genCdnManifest({ roots, fetch: mkFetch(), retryDelayMs: 3e9 })
-            let dt = Date.now() - t0
-            assert.ok(dt >= 800, `超限值應取預設 1000ms 後才重試, 實際 ${dt}ms`)
-            let t1 = Date.now()
-            await genCdnManifest({ roots, fetch: mkFetch(), retryDelayMs: 0 })
-            assert.ok(Date.now() - t1 < 800, '0 為有效值: 不等待即重試')
+            //看交給計時器之毫秒數, 不看實際耗時: 整機滿載時不等待者亦可能耗時逾秒
+            let msOf = async (retryDelayMs) => (await timerLog(() => genCdnManifest({ roots, fetch: mkFetch(), retryDelayMs }), (ms) => ms === 1000)).filter((s) => s.delay).map((s) => s.ms)
+            assert.deepStrictEqual(await msOf(3e9), [1000], '超限值應取預設 1000ms 後才重試')
+            assert.deepStrictEqual((await msOf(0)).filter((ms) => ms !== 0), [], '0 為有效值: 不等待即重試')
         })
 
     })
@@ -720,12 +717,13 @@ describe('unit-inputChecks', function() {
 
         it('[IC17] timeout 須為大於 0 且不超過 2147483647 之數字或十進位數字字串(小數進位), 其餘視為未給取預設 10000(超界交給 spawnSync 即失效, 十六進位字串與布林不得被轉型放行)', function() {
             let tos = (timeout) => runKp({ exclude: [], timeout }).calls.map((c) => c.timeout)
-            assert.deepStrictEqual(tos(2500), [2500, 2500], '數字')
-            assert.deepStrictEqual(tos('2500'), [2500, 2500], '數字字串轉換一次後使用')
-            assert.deepStrictEqual(tos(2500.2), [2501, 2501], '小數進位')
-            assert.deepStrictEqual(tos(TIMER_MAX), [TIMER_MAX, TIMER_MAX], '上限值本身有效')
+            let x4 = (n) => [n, n, n, n] //lsof、行程表二次(取得起始時間、下殺前核對)、kill
+            assert.deepStrictEqual(tos(2500), x4(2500), '數字')
+            assert.deepStrictEqual(tos('2500'), x4(2500), '數字字串轉換一次後使用')
+            assert.deepStrictEqual(tos(2500.2), x4(2501), '小數進位')
+            assert.deepStrictEqual(tos(TIMER_MAX), x4(TIMER_MAX), '上限值本身有效')
             for (let bad of ['0x10', true, [5], 3e9, TIMER_MAX + 1, 0, -1, NaN, Infinity, 'abc', '']) {
-                assert.deepStrictEqual(tos(bad), [10000, 10000], `timeout=${String(bad)} 應取預設 10000`)
+                assert.deepStrictEqual(tos(bad), x4(10000), `timeout=${String(bad)} 應取預設 10000`)
             }
         })
 
@@ -1302,8 +1300,8 @@ describe('unit-inputChecks', function() {
                 killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: [], timeout })
                 return calls.map((c) => c.timeout)
             }
-            assert.deepStrictEqual(tos(1), [1, 1], 'timeout 1')
-            assert.deepStrictEqual(tos(0.5), [1, 1], 'timeout 0.5 進位為 1')
+            assert.deepStrictEqual(tos(1), [1, 1, 1, 1], 'timeout 1(lsof、行程表二次、kill)')
+            assert.deepStrictEqual(tos(0.5), [1, 1, 1, 1], 'timeout 0.5 進位為 1')
             calls = []
             let r2 = killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: [0] })
             assert.deepStrictEqual(r2.killed, ['321'], 'exclude [0] 為合格元素, 其餘照殺')
@@ -1418,16 +1416,32 @@ describe('unit-inputChecks', function() {
             let srv = net.createServer()
             await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve))
             let port = srv.address().port
+            //以假時鐘計時: 每一次 300ms 之睡眠觸發時才前進 300(實際只等 50ms). 用真時鐘者, 整機滿載時探測一次即耗去數百毫秒而睡眠次數不定
+            let realNow = Date.now
+            let realSet = globalThis.setTimeout
+            let base = realNow()
+            let fired = 0
+            Date.now = () => base + 300 * fired
+            globalThis.setTimeout = function(f, ms, ...args) {
+                if (ms !== 300) {
+                    return realSet.call(this, f, ms, ...args)
+                }
+                return realSet.call(this, (...vs) => {
+                    fired++
+                    f(...vs)
+                }, 50, ...args)
+            }
             try {
                 let busy = null
                 let seen = await timerLog(async () => {
                     busy = await waitPortsFree([port], 700)
                 })
                 assert.deepStrictEqual(busy.map((b) => [b.port, b.free]), [[port, false]], '逾時後回報仍被占用之埠')
-                let ds = seen.filter((s) => s.delay).map((s) => s.ms)
-                assert.ok(ds.length >= 2 && ds.length <= 4 && ds.every((ms) => ms === 300), `700ms 內應每 300ms 重查(睡 2 至 4 次, 每次 300ms; 實得 ${JSON.stringify(ds)})`)
+                assert.deepStrictEqual(seen.filter((s) => s.delay).map((s) => s.ms), [300, 300, 300], '於 0、300、600 時各睡 300ms 後重查, 900 時已逾 700 而結束')
             }
             finally {
+                Date.now = realNow
+                globalThis.setTimeout = realSet
                 await new Promise((resolve) => srv.close(resolve))
             }
         })

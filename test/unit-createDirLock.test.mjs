@@ -150,22 +150,67 @@ describe('unit-createDirLock', function() {
         a.release()
     })
 
-    it('[DL07] 心跳: 持有期間 owner.json 之修改時間持續更新, 持有逾 staleMs 數倍仍不被判殘留; 釋放後停止心跳', async function() {
+    //以事件判斷而不與殘留時長對賭: 殘留時長取 60 秒(停頓不致使活鎖被判殘留), 每輪把修改時間倒回 2 倍時長(等同已持有這麼久)再等心跳把它更新;
+    //  心跳計時器由替身縮短間隔並記下原間隔, 不必真的持有數倍時長
+    it('[DL07] 心跳: 持有期間 owner.json 與鎖資料夾之修改時間持續更新, 持有逾 staleMs 數倍仍不被判殘留; 釋放後停止心跳; 心跳間隔為 staleMs 之 1/3(10 毫秒至 2 秒)', async function() {
         let lockDir = dirOf()
-        let staleMs = 300
-        let a = createDirLock({ lockDir, staleMs })
-        assert.strictEqual(a.tryLock(), true)
+        let staleMs = 60000
         let fp = path.join(lockDir, 'owner.json')
-        setMtime(fp, 10000) //把修改時間倒回: 若沒有心跳, 立即會被判殘留
-        let t0 = Date.now()
-        setMtime(lockDir, 10000)
-        await waitUntil(() => fs.statSync(fp).mtimeMs > t0 - 1000, 20000, '心跳把 owner.json 之修改時間更新')
-        await waitUntil(() => fs.statSync(lockDir).mtimeMs > t0 - 1000, 20000, '心跳亦更新鎖資料夾之修改時間(owner.json 暫時讀不到時之判定依據)')
-        let t1 = Date.now()
-        await waitUntil(() => Date.now() - t1 > staleMs * 4, 20000, '持有已逾殘留判定時長之 4 倍')
-        assert.strictEqual(createDirLock({ lockDir, staleMs }).judge(), null, '持有者持續心跳, 不得被判殘留')
-        a.release()
+        let orig = globalThis.setInterval
+        let gaps = []
+        let beats = 0
+        //取鎖(同步), 其間所起之計時器記下間隔並改為每 20 毫秒一次
+        let lockWith = (o) => {
+            let l = createDirLock(o)
+            globalThis.setInterval = (fn, ms) => {
+                gaps.push(ms)
+                return orig(() => {
+                    beats++
+                    fn()
+                }, 20)
+            }
+            try {
+                assert.strictEqual(l.tryLock(), true)
+            }
+            finally {
+                globalThis.setInterval = orig
+            }
+            return l
+        }
+        let a = lockWith({ lockDir, staleMs })
+        try {
+            let judge = () => createDirLock({ lockDir, staleMs }).judge()
+            for (let i = 1; i <= 4; i++) {
+                setMtime(lockDir, staleMs * 2)
+                setMtime(fp, staleMs * 2)
+                let t0 = Date.now()
+                assert.ok(judge(), '前提: 沒有心跳者此時即被判殘留')
+                await waitUntil(() => fs.statSync(fp).mtimeMs > t0 - staleMs, 20000, `第 ${i} 輪: 心跳把 owner.json 之修改時間更新`)
+                await waitUntil(() => fs.statSync(lockDir).mtimeMs > t0 - staleMs, 20000, `第 ${i} 輪: 心跳亦更新鎖資料夾之修改時間(owner.json 暫時讀不到時之判定依據)`)
+                assert.strictEqual(judge(), null, '持有者持續心跳, 不得被判殘留')
+            }
+        }
+        finally {
+            a.release()
+        }
         assert.strictEqual(fs.existsSync(lockDir), false)
+        //釋放後不再心跳: 以同間隔之計時器跑滿 5 次為屏障
+        let n0 = beats
+        let ticks = 0
+        let t = orig(() => {
+            ticks++
+        }, 20)
+        try {
+            await waitUntil(() => ticks >= 5, 20000, '屏障')
+        }
+        finally {
+            clearInterval(t)
+        }
+        assert.strictEqual(beats, n0, '釋放後心跳計時器須已停止')
+        for (let ms of [300, 9, 6300]) {
+            lockWith({ lockDir: dirOf(), staleMs: ms }).release()
+        }
+        assert.deepStrictEqual(gaps, [2000, 100, 10, 2000])
     })
 
     it('[DL08] 取鎖時 mkdir 遇 EPERM／EBUSY／EACCES: 鎖資料夾仍在視為占用(false); 鎖資料夾不在而連續被拒滿 100 次才拋出原錯誤', function() {
@@ -361,6 +406,80 @@ describe('unit-createDirLock', function() {
             global.clearInterval = orig
         }
         a.release() //已無鎖: 不拋錯
+    })
+
+    it('[DL17] isHeld: 未取得、他人持有、釋放後為 false; 取得後為 true; 每次呼叫皆當場讀 owner.json 核對 token', function() {
+        let lockDir = dirOf()
+        let a = createDirLock({ lockDir })
+        let b = createDirLock({ lockDir })
+        assert.strictEqual(a.isHeld(), false, '未取得')
+        assert.strictEqual(a.tryLock(), true)
+        assert.strictEqual(a.isHeld(), true)
+        assert.strictEqual(b.isHeld(), false, '他人持有(同一行程之另一實例亦然)')
+        a.release()
+        assert.strictEqual(a.isHeld(), false, '已釋放')
+        assert.strictEqual(b.tryLock(), true)
+        assert.deepStrictEqual([a.isHeld(), b.isHeld()], [false, true], '釋放後由他人取得')
+        b.release()
+    })
+
+    it('[DL18] isHeld: 被接手之當下(心跳尚未發現)即為 false; 鎖消失、owner.json 讀不到亦為 false, 恢復可讀且仍為自己者回到 true', function() {
+        let lockDir = dirOf()
+        let a = createDirLock({ lockDir }) //預設 staleMs: 心跳間隔 2 秒, 本案同步執行, 其間不會有任何一次心跳
+        let b = createDirLock({ lockDir, isAlive: () => false })
+        assert.strictEqual(a.tryLock(), true)
+        assert.strictEqual(b.reclaim(b.judge()), true)
+        assert.strictEqual(a.isHeld(), false, '鎖已被搬走')
+        assert.strictEqual(b.tryLock(), true)
+        assert.deepStrictEqual([a.isHeld(), b.isHeld()], [false, true], '已由他人接手')
+        let fp = path.join(lockDir, 'owner.json')
+        let raw = fs.readFileSync(fp, 'utf8')
+        fs.writeFileSync(fp, raw.slice(0, 5)) //寫到一半、無法解析
+        assert.strictEqual(b.isHeld(), false, '讀不到時無從確認, 不視為持有')
+        fs.writeFileSync(fp, raw)
+        assert.strictEqual(b.isHeld(), true)
+        b.release()
+    })
+
+    it('[DL19] isHeld: 已呼叫 release 而鎖資料夾刪不掉(owner.json 仍為自己之 token)者為 false', function() {
+        let lockDir = dirOf()
+        let a = createDirLock({ lockDir })
+        assert.strictEqual(a.tryLock(), true)
+        let tok = readOwner(lockDir).token
+        a.release()
+        fs.mkdirSync(lockDir)
+        fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, token: tok })) //如同刪除失敗而留在原處
+        assert.strictEqual(a.isHeld(), false)
+    })
+
+    it('[DL20] isAlive 只有恰回傳 false 才視為持有者已死: 其他值(undefined、null、0、空字串、NaN、Promise、物件、true)與拋錯皆視為仍在, 心跳新鮮時不判殘留; 但心跳逾 staleMs 者照判', function() {
+        let kp = {
+            'undefined': () => undefined,
+            'null': () => null,
+            '0': () => 0,
+            '空字串': () => '',
+            'NaN': () => NaN,
+            'Promise(false)': async () => false,
+            '物件': () => ({}),
+            'Boolean 物件(false)': () => Object(false),
+            'true': () => true,
+            '拋錯': () => {
+                throw new Error('x')
+            },
+        }
+        let lockDir = dirOf()
+        let fp = path.join(lockDir, 'owner.json')
+        fs.mkdirSync(lockDir)
+        fs.writeFileSync(fp, JSON.stringify({ pid: process.pid, token: 'held' }))
+        for (let [name, isAlive] of Object.entries(kp)) {
+            let j = createDirLock({ lockDir, staleMs: 60000, isAlive })
+            setMtime(fp, 0)
+            assert.strictEqual(j.judge(), null, `${name}: 心跳新鮮不得判殘留`)
+            setMtime(fp, 120000)
+            assert.deepStrictEqual(j.judge(), { token: 'held' }, `${name}: 心跳逾 staleMs 照判殘留`)
+        }
+        setMtime(fp, 0)
+        assert.deepStrictEqual(createDirLock({ lockDir, staleMs: 60000, isAlive: () => false }).judge(), { token: 'held' }, '對照: 恰為 false 者立即可回收')
     })
 
 })

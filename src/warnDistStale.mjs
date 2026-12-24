@@ -16,11 +16,7 @@ function newestFile(root, rel, ignore) {
                 continue
             }
             let shown = rel === '' ? r : `${rel}/${r}`
-            //帶 g／y 旗標之 RegExp 之 test 會沿用 lastIndex, 每次歸零
-            if (ignore.some((re) => {
-                re.lastIndex = 0
-                return re.test(shown)
-            })) {
+            if (ignore.some((re) => re.test(shown))) {
                 continue
             }
             if (d.isDirectory()) {
@@ -53,7 +49,7 @@ function newestFile(root, rel, ignore) {
  * @param {String} [opt.projRoot=process.cwd()] 輸入專案根目錄字串，預設process.cwd()
  * @param {String|Array} [opt.srcDirs=['src']] 輸入原始碼目錄字串或其陣列(相對projRoot或絕對)，預設['src']，不存在者略過
  * @param {String} [opt.distDir='dist'] 輸入建置輸出目錄字串(相對projRoot或絕對)，預設'dist'
- * @param {Array} [opt.ignore=[]] 輸入不計入之路徑樣式RegExp陣列，以「目錄參數原字串/相對路徑」(正斜線，例如'src/assets/x.png')比對，預設[]
+ * @param {Array} [opt.ignore=[]] 輸入不計入之路徑樣式RegExp陣列，以「目錄參數原字串/相對路徑」(正斜線，例如'src/assets/x.png')比對；帶g或y旗標者以去除該兩旗標之複本比對(兩者會使比對自上次命中處續找而漏判)，不改動傳入之物件(含lastIndex)，預設[]
  * @param {Function} [opt.log=console.warn] 輸入告警輸出函數，預設console.warn；傳null不印
  * @returns {Object} 回傳物件{stale,reason,srcNewest,distNewest}，stale為true(過期或dist不存在)、false(未過期)或null(無從判定)；reason為'stale'、'ok'、'no-dist'、'no-src'、'error'；srcNewest／distNewest為{file,mtimeMs}或null
  * @example
@@ -100,6 +96,8 @@ function warnDistStale(opt = {}) {
     let norm = (s) => s.replace(/\\/g, '/').replace(/\/+$/, '')
     let fmt = (ms) => new Date(ms).toISOString()
     try {
+        //g、y 旗標使 test 自 lastIndex 起找而逐檔不一致: 以去除兩者之複本比對, 傳入之物件不動(置於 try 內: 取不到 source 之仿冒物件不使本函數拋錯)
+        ignore = ignore.map((re) => new RegExp(re.source, re.flags.replace(/[gy]/g, '')))
         let srcNewest = null
         for (let s of srcDirs) {
             let abs = path.resolve(projRoot, s)

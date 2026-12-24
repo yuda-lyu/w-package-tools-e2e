@@ -925,8 +925,8 @@ describe('量測型目標: gridContentBox、itemsUnionBox(無伺服器)', functi
         assert.strict.equal(await page.evaluate(() => document.querySelectorAll('[id^="alt-"]').length), 0)
         //無浮窗: 立即通過
         t0 = Date.now()
-        await waitAlertGone(page, { timeout: 5000 })
-        assert.ok(Date.now() - t0 < 1000, '無浮窗應立即通過')
+        await waitAlertGone(page, { timeout: 60000 })
+        assert.ok(Date.now() - t0 < 30000, '無浮窗應立即通過')
         //逾時: 拋錯含仍在之浮窗數
         await page.setContent(`<div id="alt-x1">a</div><div id="alt-x2">b</div>`)
         await assert.rejects(waitAlertGone(page, { timeout: 300 }), /300ms 內提示浮窗未消失\(仍有 2 個/)

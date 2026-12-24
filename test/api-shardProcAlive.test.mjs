@@ -27,6 +27,7 @@ describe('procAlive(分組多開測試輔助)', function() {
     before(async function() {
         atOld = Date.now() - 5000
         child = await holder()
+        await new Promise((resolve) => setTimeout(resolve, 100)) //Date.now() 可較系統時間(行程表之起始時間)慢數毫秒, spawn 當下即取會早於起始; 真實紀錄由行程自己於起始後才寫
         atNow = Date.now()
         let d = await holder()
         deadPid = d.pid

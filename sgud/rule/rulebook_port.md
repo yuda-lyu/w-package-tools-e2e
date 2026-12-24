@@ -13,10 +13,11 @@
 | P-05 | `useBoth`／`timeout`／`onTrace`／`exec`／`platform` 逐項透傳至 wsemi; 未傳 `useBoth` 時 netstat 有列即不再查 PowerShell | `src/listenerPids.mjs` | `[LP10]`～`[LP13]`(M03～M07 變異) |
 | P-06 | `killPortListeners` 查詢固定傳 `useBoth: true`(殺行程要完整集合), 不可由呼叫端關閉 | `src/killPortListeners.mjs` | `[KP01]`、`[KP02]`(M08、M09 變異) |
 | P-07 | 查詢失敗(`pids === null`)一律不下殺, 回 `{ pids: null, killed: [] }`; 無人不下殺; `exclude`(預設本行程)內之 PID 不殺 | 同上 | `[KP03]`、`[KP04]`、`[KP06]` |
-| P-08 | 下殺成功之判準: 執行函數回傳物件、無 `error`、`status === 0`; 其餘(含拋錯、非物件、`status≠0`)不列 `killed` 且不拋錯, 是否釋放由呼叫端回驗 | 同上 | `[KP08]`(M11、M17、M18 變異) |
-| P-09 | `opt.exec` 為 spawnSync 形 `(prog, args, { src, timeout, maxBuffer }) => { status, stdout, error }`, `killPortListeners` 之 `exec` 查詢與下殺共用; 預設執行函數不經 shell、隱藏視窗、stdin 不開、帶逾時 | 同上 | `[KP07]`、`[KP08]`、`[RP04]`(攔截 `spawnSync` 驗選項; M19～M21 變異) |
+| P-08 | 下殺成功之判準: 執行函數回傳物件、無 `error`、`status === 0`; 其餘(含拋錯、非物件、`status≠0`)不列 `killed` 且不拋錯, 是否釋放由呼叫端回驗(下殺前之核對見 P-12) | 同上 | `[KP08]`(M11、M17、M18 變異) |
+| P-09 | `opt.exec` 為 spawnSync 形 `(prog, args, { src, timeout, maxBuffer }) => { status, stdout, error }`, `killPortListeners` 之 `exec` 查詢、取行程表(`src` 為 `powershell` 或 `ps`)與下殺共用; 預設執行函數不經 shell、隱藏視窗、stdin 不開、帶逾時 | 同上 | `[KP07]`、`[KP08]`、`[RP04]`(攔截 `spawnSync` 驗選項; M19～M21 變異) |
 | P-10 | `timeout`: 非正數／非數字為 10000, 小數進位(spawnSync 之 `timeout` 須為整數), 同時用於查詢與下殺 | 同上 | `[KP09]`(M22、M23 變異) |
 | P-11 | 本套件不匯出 netstat／lsof 文字解析器(`parseListenerPids` 已於 2026-10-30 移除), 下游不得再自行解析 | — | `unit-WPackageToolsE2e`(入口目錄列舉守門) |
+| P-12 | **依 PID 下殺前比對起始時間**(2026-12-24): `killPortListeners` 查得監聽者後即取行程表記下各 PID 之起始時間(起始晚於查詢開始時刻者視為已換人); 每個目標於下殺前再取一次行程表, PID 仍在且起始時間完全相同才殺. 不符、已不在、起始時間不明、核對當下查不到者不殺、不列入 `killed`; 判定用之行程表取不到者視同查詢失敗(`{ pids: null, killed: [] }`). 無人監聽或全在 `exclude` 內者不查行程表. 核對之唯一實作為 `killIfSame`, `reapShardProcesses` 之非 Windows 分支共用. 盤點(以 PID 下殺之站點, `Grep "execProcessKillPid\|kill -9\|killIfSame" src`): 已套上列二處; `killOwnTree`、`runIsolatedE2e` 之逾時終止為刻意不套(持有之子行程尚未 exit, 其 PID 不會被回收); `reapShardProcesses` 之 Windows 分支於同一 handle 上比對(`rulebook_shard.md` S-V7) | `src/killPortListeners.mjs`、`src/reapShardProcesses.mjs` 之 `killIfSame` | `[KP16]`～`[KP19]`、`[S-V14d]`、`[RP04]`(真實子程序) |
 
 ## 2. 輸入空間表(Windows 路徑)
 
@@ -43,6 +44,7 @@
 - 本機真實案(`[RP01]`～`[RP04]`)只在 Windows 保證必過; 非 Windows 且 lsof 不可用時 `this.skip()`.
 - PowerShell 固定輸出之格式屬 wsemi 內部(`test/tools/portPidsFake.mjs`), wsemi 改版時須同步.
 - `killOwnTree` 之 `opt.exec` 仍為 execSync 形, 與 `killPortListeners` 不一致(本輪未改, 可另案統一).
+- P-12 之核對與下殺為兩個操作, 其間仍有極短空隙(wsemi `execProcessKillPid` 只收 PID, 不核對起始時間; 已列回饋); Linux 之 `ps` 起始時間只到秒, 同一秒內換人者分不出. Windows 每次取行程表約 1 秒, 每個目標多一次查詢. 沒有 `ps` 之環境一律視同查詢失敗, 不下殺.
 - 變異 M24(下殺不用注入之 `exec`)刻意不做, 見 `sgud/exp/experience.md`.
 
 ## 4. 下游(依 wsemi 報告 `run01-修正報告.md` §6)
@@ -55,6 +57,7 @@
 
 ## 5. 變更紀錄
 
+- 2026-12-24: 新增 P-12(下殺前比對起始時間); 對應 README §5 之 2026-12-24 條.
 - 2026-10-30(使用端之回饋): 初編; 對應 README §5 Breaking changes.
 - 2026-11-05(使用端之回饋): 新增 §6 自動換埠(`reserveE2ePorts`); 對應 README §2.12、§5.
 - 2026-11-05(使用端之回饋): §6 新增 R-15～R-24(就緒核對、`restart` 查不到不續行、`reselect` 用盡之訊息、查埠逾時、行程表改 OS API、查無監聽者之訊息); 對應 README §2.4、§2.12、§5.

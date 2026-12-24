@@ -11,6 +11,7 @@ import sleepSync from '../src/sleepSync.mjs'
 import killOwnTree from '../src/killOwnTree.mjs'
 import killPortListeners from '../src/killPortListeners.mjs'
 import { psOut, ok, err, THROW, fakeExec } from './tools/portPidsFake.mjs'
+import { isTableSpawn, procTableOk, procTableFail, procTableStdout } from './tools/procTableFake.mjs'
 
 
 //行程原語之單元測試(不需server/browser, 以注入之假依賴執行; 另有[真實]案以本機真實子指令與子程序驗證)
@@ -402,8 +403,8 @@ describe('killPortListeners', function() {
         let calls = []
         let r = killPortListeners(11108, { exec: fakeExec({ ...OUTS(), powershell: ok(psOut([[11108, '0.0.0.0', 0, 15816]])) }, calls), platform: 'win32', exclude: [] })
         assert.strict.deepStrictEqual(r, { pids: ['15816'], killed: ['15816'] })
-        assert.strict.deepStrictEqual(calls.map((c) => c.src), ['netstat', 'powershell', 'taskkill'])
-        assert.strict.deepStrictEqual([calls[2].prog, calls[2].args], ['taskkill', ['/F', '/T', '/PID', '15816']])
+        assert.strict.deepStrictEqual(calls.map((c) => c.src), ['netstat', 'powershell', 'table', 'table', 'taskkill'], '查埠後取行程表記下起始時間, 下殺前再取一次核對')
+        assert.strict.deepStrictEqual([calls[4].prog, calls[4].args], ['taskkill', ['/F', '/T', '/PID', '15816']])
     })
 
     it('[KP02] 查詢傳useBoth:true: netstat漏列之監聽者(僅Get-NetTCPConnection查得)亦一併下殺', function() {
@@ -460,8 +461,8 @@ describe('killPortListeners', function() {
         let calls = []
         let r = killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: [] })
         assert.strict.deepStrictEqual(r, { pids: ['321'], killed: ['321'] })
-        assert.strict.deepStrictEqual(calls.map((c) => c.src), ['lsof', 'kill'])
-        assert.strict.deepStrictEqual([calls[1].prog, calls[1].args], ['sh', ['-c', 'kill -9 "$1"', 'sh', '321']])
+        assert.strict.deepStrictEqual(calls.map((c) => c.src), ['lsof', 'table', 'table', 'kill'])
+        assert.strict.deepStrictEqual([calls[3].prog, calls[3].args], ['sh', ['-c', 'kill -9 "$1"', 'sh', '321']])
     })
 
     it('[KP08] 下殺失敗(離開碼非0/無法啟動/拋錯; 已結束或無權限)不拋錯, 不列入killed', function() {
@@ -482,13 +483,14 @@ describe('killPortListeners', function() {
             killPortListeners(11108, { exec: fakeExec({ ...OUTS(), powershell: ok(psOut([[11108, '0.0.0.0', 0, 15816]])) }, calls), platform: 'win32', exclude: [], timeout })
             return calls.map((c) => c.timeout)
         }
-        assert.strict.deepStrictEqual(run(2500), [2500, 2500, 2500])
-        assert.strict.deepStrictEqual(run(2500.2), [2501, 2501, 2501])
-        assert.strict.deepStrictEqual(run(undefined), [10000, 10000, 10000])
-        assert.strict.deepStrictEqual(run(0), [10000, 10000, 10000])
-        assert.strict.deepStrictEqual(run('abc'), [10000, 10000, 10000])
-        assert.strict.deepStrictEqual(run(Infinity), [10000, 10000, 10000]) //spawnSync之timeout非有限值即拋錯, 下殺會被靜默吞掉
-        assert.strict.deepStrictEqual(run('3000'), [3000, 3000, 3000]) //字串型數字
+        let x5 = (n) => [n, n, n, n, n] //netstat、powershell、行程表二次、taskkill
+        assert.strict.deepStrictEqual(run(2500), x5(2500))
+        assert.strict.deepStrictEqual(run(2500.2), x5(2501))
+        assert.strict.deepStrictEqual(run(undefined), x5(10000))
+        assert.strict.deepStrictEqual(run(0), x5(10000))
+        assert.strict.deepStrictEqual(run('abc'), x5(10000))
+        assert.strict.deepStrictEqual(run(Infinity), x5(10000)) //spawnSync之timeout非有限值即拋錯, 下殺會被靜默吞掉
+        assert.strict.deepStrictEqual(run('3000'), x5(3000)) //字串型數字
     })
 
     it('[KP15] 注入 exec 之下殺子指令帶 maxBuffer: 1048576(1 MiB; win32 之 taskkill 與 posix 之 sh -c kill 皆然)', function() {
@@ -502,6 +504,49 @@ describe('killPortListeners', function() {
         let killPosix = callsPosix.filter((c) => c.src === 'kill')
         assert.strict.equal(killPosix.length, 1)
         assert.strict.equal(killPosix[0].maxBuffer, 1048576)
+    })
+
+    //規格(JSDoc 與帳本 rulebook_port.md P-12): 查得 PID 時一併取得起始時間, 下殺前再核對; 不符、已不在、無從確認者不殺。以下以替身模擬 PID 於各時點換人
+    let MS0 = Date.UTC(2026, 0, 1)
+    let rowsOf = (...items) => items.map(([pid, startMs]) => ({ pid, ppid: 1, startMs }))
+    for (let platform of ['win32', 'linux']) {
+        let outsOf = (pids, table) => (platform === 'win32'
+            ? { netstat: ok(pids.map((p) => `  TCP    0.0.0.0:11108          0.0.0.0:0              LISTENING       ${p}`).join('\r\n')), powershell: ok(psOut(pids.map((p) => [11108, '0.0.0.0', 0, p]))), taskkill: ok(''), table }
+            : { lsof: ok(pids.join('\n') + '\n'), kill: ok(''), table })
+        let runTable = (pids, table) => {
+            let calls = []
+            let r = killPortListeners(11108, { exec: fakeExec(outsOf(pids, table), calls), platform, exclude: [] })
+            return { r, kills: calls.filter((c) => c.src === 'taskkill' || c.src === 'kill').map((c) => c.args[c.args.length - 1]) }
+        }
+
+        it(`[KP16] ${platform}: 監聽者於查詢之後結束而 PID 已屬他行程(行程表內之起始時間晚於查詢開始)、或行程表內已無該 PID: 不殺, 不列入 killed; 其餘監聽者照殺`, function() {
+            let recycled = runTable([321, 654], () => procTableOk(rowsOf([321, Date.now() + 60000], [654, MS0]), platform))
+            assert.strict.deepStrictEqual(recycled, { r: { pids: ['321', '654'], killed: ['654'] }, kills: ['654'] })
+            let gone = runTable([321, 654], () => procTableOk(rowsOf([654, MS0]), platform))
+            assert.strict.deepStrictEqual(gone, { r: { pids: ['321', '654'], killed: ['654'] }, kills: ['654'] })
+        })
+
+        it(`[KP17] ${platform}: 下殺前再取一次行程表: 起始時間不同(PID 換人)、PID 已不在、該次查詢失敗者皆不殺; 逐一核對(前一個下殺後才核對下一個)`, function() {
+            let first = procTableOk(rowsOf([321, MS0], [654, MS0]), platform)
+            //第 2 次為 321 之核對, 第 3 次為 654 之核對
+            let changed = runTable([321, 654], (n) => (n === 3 ? procTableOk(rowsOf([321, MS0], [654, MS0 + 1000]), platform) : first))
+            assert.strict.deepStrictEqual(changed, { r: { pids: ['321', '654'], killed: ['321'] }, kills: ['321'] })
+            let gone = runTable([321, 654], (n) => (n === 2 ? procTableOk(rowsOf([654, MS0]), platform) : first))
+            assert.strict.deepStrictEqual(gone, { r: { pids: ['321', '654'], killed: ['654'] }, kills: ['654'] })
+            let failed = runTable([321, 654], (n) => (n === 2 ? procTableFail() : first))
+            assert.strict.deepStrictEqual(failed, { r: { pids: ['321', '654'], killed: ['654'] }, kills: ['654'] })
+        })
+
+        it(`[KP18] ${platform}: 查得監聽者而取不到行程表(無從核對身分): 視同查詢失敗, 回 { pids: null, killed: [] }, 不下殺`, function() {
+            assert.strict.deepStrictEqual(runTable([321], procTableFail()), { r: { pids: null, killed: [] }, kills: [] })
+        })
+    }
+
+    it('[KP19] win32: 系統未提供起始時間(行程表該欄為 0)者無從核對, 不殺', function() {
+        let outs = { netstat: ok('  TCP    0.0.0.0:11108          0.0.0.0:0              LISTENING       321'), powershell: ok(psOut([[11108, '0.0.0.0', 0, 321]])), taskkill: ok(''), table: procTableOk([{ pid: 321, ppid: 1, startMs: null }, { pid: 400, ppid: 1, startMs: MS0 }], 'win32') }
+        let calls = []
+        assert.strict.deepStrictEqual(killPortListeners(11108, { exec: fakeExec(outs, calls), platform: 'win32', exclude: [] }), { pids: ['321'], killed: [] })
+        assert.strict.ok(!calls.some((c) => c.src === 'taskkill'))
     })
 
 })
@@ -546,12 +591,17 @@ describe('killPortListeners 預設下殺含行程樹(使用端之回饋; 替身,
 
     //行程表: 4242 為監聽者(其下 4300、4301, 4300 之下 4400); 999 與其父 1 不相干
     let PS = '    1     0\n 4242     1\n 4300  4242\n 4301  4242\n 4400  4300\n  999     1\n'
+    //身分核對用之行程表(含起始時間; 與列舉子孫之 ps 為不同之呼叫, 見 isTableSpawn)
+    let tableOut = (pids, platform) => out(procTableStdout(pids.map((pid) => ({ pid, ppid: 1, startMs: Date.UTC(2026, 0, 1) })), platform))
 
     it('[KP10] posix(預設下殺): 監聽者之全部子孫由深至淺發 SIGKILL, 最後才殺監聽者本身; 不相干之行程不殺; 不經 sh -c kill', function() {
         //spec 句: killPortListeners 殺「監聽者及其行程樹」(JSDoc「含其行程樹」); 修前 POSIX 只 kill -9 監聽者, 子孫成為孤兒
-        let { calls, signals, result } = withStubs('linux', (prog) => {
+        let { calls, signals, result } = withStubs('linux', (prog, args) => {
             if (prog === 'lsof') {
                 return out('4242\n')
+            }
+            if (isTableSpawn(prog, args)) {
+                return tableOut([4242], 'linux')
             }
             if (prog === 'ps') {
                 return out(PS)
@@ -571,7 +621,7 @@ describe('killPortListeners 預設下殺含行程樹(使用端之回饋; 替身,
     })
 
     it('[KP11] posix(預設下殺): exclude 內之監聽者不殺(含其子孫皆不發 signal); 多個監聽者各自連同子孫', function() {
-        let spawn = (prog) => (prog === 'lsof' ? out('4242\n5000\n') : prog === 'ps' ? out(PS + ' 5000     1\n 5100  5000\n') : out('', 1))
+        let spawn = (prog, args) => (prog === 'lsof' ? out('4242\n5000\n') : isTableSpawn(prog, args) ? tableOut([4242, 5000], 'linux') : prog === 'ps' ? out(PS + ' 5000     1\n 5100  5000\n') : out('', 1))
         let r1 = withStubs('linux', spawn, () => killPortListeners(11007, { platform: 'linux', exclude: [4242] }))
         assert.strict.deepStrictEqual(r1.result, { pids: ['4242', '5000'], killed: ['5000'] })
         assert.strict.deepStrictEqual(r1.signals.map(([pid]) => pid), [5100, 5000], '只殺 5000 之樹(深者先); 4242 之樹不動')
@@ -580,17 +630,24 @@ describe('killPortListeners 預設下殺含行程樹(使用端之回饋; 替身,
         assert.strict.deepStrictEqual(r2.signals.map(([pid]) => pid), [4400, 4301, 4300, 4242, 5100, 5000])
     })
 
-    it('[KP12] posix(預設下殺): ps 失敗時仍對監聽者本身發 SIGKILL(盡力), 不拋錯', function() {
-        let { signals, result } = withStubs('linux', (prog) => (prog === 'lsof' ? out('4242\n') : out('', 1)), () => killPortListeners(11007, { platform: 'linux', exclude: [] }))
-        assert.strict.deepStrictEqual(result.pids, ['4242'])
-        assert.strict.deepStrictEqual(signals, [[4242, 'SIGKILL']])
+    it('[KP12] posix(預設下殺): 身分已核對而列舉子孫失敗時, 仍對監聽者本身發 SIGKILL(盡力), 不拋錯; 取不到行程表(無從核對身分)則不發任何 signal, 視同查詢失敗', function() {
+        let spawn = (prog, args) => (prog === 'lsof' ? out('4242\n') : isTableSpawn(prog, args) ? tableOut([4242], 'linux') : out('', 1))
+        let r1 = withStubs('linux', spawn, () => killPortListeners(11007, { platform: 'linux', exclude: [] }))
+        assert.strict.deepStrictEqual(r1.result.pids, ['4242'])
+        assert.strict.deepStrictEqual(r1.signals, [[4242, 'SIGKILL']])
+        let r2 = withStubs('linux', (prog) => (prog === 'lsof' ? out('4242\n') : out('', 1)), () => killPortListeners(11007, { platform: 'linux', exclude: [] }))
+        assert.strict.deepStrictEqual(r2.result, { pids: null, killed: [] })
+        assert.strict.deepStrictEqual(r2.signals, [])
     })
 
     it('[KP13] win32(預設下殺): 以絕對路徑之 taskkill.exe /pid <pid> /T /F 樹殺(不經 shell、隱藏視窗、帶逾時)', function() {
         let NS = '  TCP    0.0.0.0:11108          0.0.0.0:0              LISTENING       4242\r\n'
-        let { calls, result, signals } = withStubs('win32', (prog) => {
+        let { calls, result, signals } = withStubs('win32', (prog, args) => {
             if (/netstat/i.test(prog)) {
                 return out(NS)
+            }
+            if (isTableSpawn(prog, args)) {
+                return tableOut([4242], 'win32')
             }
             if (/powershell/i.test(prog)) {
                 return out(psOut([[11108, '0.0.0.0', 0, 4242]]))
@@ -612,7 +669,7 @@ describe('killPortListeners 預設下殺含行程樹(使用端之回饋; 替身,
     it('[KP14] 注入 exec 時(測試縫)下殺仍走 exec 單行程形, 不碰真實 spawnSync 與 process.kill(假 PID 不得到達真實殺行程)', function() {
         let calls = []
         let { calls: real, signals } = withStubs('linux', () => out('', 1), () => killPortListeners(11007, { exec: fakeExec({ lsof: ok('321\n'), kill: ok('') }, calls), platform: 'linux', exclude: [] }))
-        assert.strict.deepStrictEqual(calls.map((c) => c.src), ['lsof', 'kill'])
+        assert.strict.deepStrictEqual(calls.map((c) => c.src), ['lsof', 'table', 'table', 'kill'])
         assert.strict.deepStrictEqual(real, [], '未呼叫真實 spawnSync')
         assert.strict.deepStrictEqual(signals, [], '未發真實 signal')
     })

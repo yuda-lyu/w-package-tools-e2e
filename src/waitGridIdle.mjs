@@ -10,7 +10,8 @@ import isstr from 'wsemi/src/isstr.mjs'
  * 簽章：.ag-cell總數、指定列(rowIndex)各儲存格之欄位id與前30字、中央欄容器／標頭／首列之矩形、水平與垂直捲動量。
  * why：只看文字之簽章抓不到1px位移，兩次雙重requestAnimationFrame(約4個frame)之觀察窗太短，技能列為已驗證無效之手法；
  * 本函數取代各測試檔手寫之雙重rAF判斷。頁面無表格(.ag-center-cols-viewport)時立即放行，但minCells大於0時視為未就緒(等表格出現)；
- * requireSelector未出現、儲存格數少於minCells或(requireScrollLeftZero時)水平捲動量不為0之取樣視為未就緒並重新計時；逾時拋錯
+ * requireSelector未出現、儲存格數少於minCells或(requireScrollLeftZero時)水平捲動量不為0之取樣視為未就緒並重新計時；逾時拋錯。
+ * 逾時與靜止時間以頁面之performance.now計(2026-12-24起；原為Date.now)，於withAlertHeld停住Date.now之期間照常成立與逾時
  *
  * @param {Page} page 輸入Playwright之Page
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性；給了而無效(型別不符、超出範圍)之鍵取預設、不拋錯，預設{}
@@ -69,13 +70,13 @@ async function waitGridIdle(page, opt = {}) {
                 ]),
             }
         }
-        let deadline = Date.now() + o.timeout
+        let deadline = performance.now() + o.timeout //不用 Date.now: withAlertHeld 會停住它, 停住期間將永不逾時亦永不滿足靜止時間
         let prev = null
         let since = 0
-        while (Date.now() < deadline) {
+        while (performance.now() < deadline) {
             let s = sample()
             if (s && s.skip) return true
-            let now = Date.now()
+            let now = performance.now()
             if (!s) {
                 prev = null
             }

@@ -8,6 +8,7 @@ import killPortListeners from '../src/killPortListeners.mjs'
 import planE2eShards from '../src/planE2eShards.mjs'
 import reserveE2ePorts, { createE2ePortClaimer, assertE2eBasePort, getActiveE2ePortReservation } from '../src/reserveE2ePorts.mjs'
 import { psOut, ok, fakeExec } from './tools/portPidsFake.mjs'
+import { isTableSpawn, procTableStdout } from './tools/procTableFake.mjs'
 
 
 //opt 讀取統一改用 wsemi getOptReader(pollUntil、killPortListeners、planE2eShards、reserveE2ePorts 與其 claimer、assertE2eBasePort)後之行為釘死:
@@ -175,7 +176,8 @@ describe('opt 讀取改用 getOptReader(pollUntil、killPortListeners、planE2eS
 
         it('[OP04] V4(exclude 為保護清單, K3 例外鍵): opt 為 undefined、null 視為未給(exclude 取預設[process.pid]); 為類別實例、已撤銷之 Proxy、陣列、函數、字串、數字、Map 者拒(killPortListeners: invalid opt: must be a readable object), 先於查詢與下殺(不起任何子指令、不發任何訊號); 以 spawnSync 與 process.kill 替身驗, 不殺真實行程', function() {
             //行程表: 4242 為監聽者(無子孫); 其餘指令一律失敗
-            let spawn = (prog) => (prog === 'lsof' ? out('4242\n') : prog === 'ps' ? out('    1     0\n 4242     1\n') : out('', 1))
+            let table = out(procTableStdout([{ pid: 4242, ppid: 1, startMs: Date.UTC(2026, 0, 1) }], 'linux')) //身分核對用
+            let spawn = (prog, args) => (prog === 'lsof' ? out('4242\n') : isTableSpawn(prog, args) ? table : prog === 'ps' ? out('    1     0\n 4242     1\n') : out('', 1))
             for (let [name, o] of [['null', null], ['undefined', undefined]]) {
                 let { result, signals } = withStubs('linux', spawn, () => killPortListeners(11007, o))
                 assert.deepStrictEqual(result, { pids: ['4242'], killed: ['4242'] }, name)

@@ -188,6 +188,132 @@ describe('removeE2eInstance', function() {
         cleanupCase(c)
     })
 
+    it('[S-R14] targets 之路徑不存在(路徑寫錯、指向已不存在處之連結)而未給 expect, 或 expect 取自不存在之路徑(不論現在是否存在); 或 expect 不是快照; 或陣列有空洞: 先於搬移、拆除與刪除即拒絕, 一項都不動; 訊息只列項次、不含路徑', function() {
+        let c = mk()
+        let from = path.join(c.dst, 'testPending')
+        let to = path.join(c.proj, 'testPending')
+        fs.mkdirSync(from, { recursive: true })
+        fs.writeFileSync(path.join(from, 'ev.png'), 'ev')
+        let gone = path.join(c.base, 'gone')
+        let dangling = path.join(c.base, 'dangling')
+        fs.mkdirSync(gone)
+        fs.symlinkSync(gone, dangling, 'junction')
+        fs.rmdirSync(gone)
+        let lack = path.join(c.proj, 'node_modulez')
+        let none = snapshotLinkTarget(lack)
+        assert.strict.deepEqual([none.exists, none.entries], [false, {}])
+        let M_LACK = (idx) => `連結目標不存在, 或 expect 取自不存在之路徑(targets 第 ${idx} 項); 允許不存在者於該項明給 optional: true`
+        let M_BAD = (idx) => `expect 不是快照, 須為一般物件且 exists 為布林值、entries 為一般物件(targets 第 ${idx} 項)`
+        //expect 給了而不是快照之形狀: 缺 exists 者原會照刪; 其餘者原於搬回證據、拆完連結後才拋錯
+        let pics = c.targets[1]
+        class Snap {
+            exists = true
+            entries = {}
+        }
+        let bads = [
+            {}, { entries: {} }, { exists: true }, { exists: false }, { exists: 0, entries: {} }, { exists: 1, entries: {} }, { exists: 'true', entries: {} }, { exists: null, entries: {} },
+            { exists: true, entries: null }, { exists: true, entries: [] }, { exists: true, entries: 'x' }, { exists: false, entries: new Map() },
+            true, false, 0, 1, '', 'x', [], [none], new Map(), new Snap(), () => none,
+        ]
+        let rows = [
+            [[{ path: lack }], M_LACK('0')],
+            [[c.targets[0], { path: lack }, c.targets[1], { path: dangling }], M_LACK('1, 3')],
+            [[{ path: lack, expect: null }], M_LACK('0')],
+            [[{ path: lack, optional: 'true' }], M_LACK('0')], //optional 只認恰為 true
+            [[{ path: lack, optional: 1 }], M_LACK('0')],
+            [[{ path: lack, optional: false }], M_LACK('0')],
+            //expect 取自不存在之路徑: 基準為空, 比對必過, 同未給 expect
+            [[{ path: lack, expect: none }], M_LACK('0')],
+            [[c.targets[0], { path: lack, expect: none, optional: 'true' }, { path: dangling, expect: snapshotLinkTarget(dangling) }], M_LACK('1, 2')],
+            [[{ path: lack, expect: { exists: false, entries: {} } }], M_LACK('0')],
+            //其路徑現已存在者: 比對只能報多出(allowAdded 時必過), 保護不到其內容
+            [[{ ...pics, expect: none }], M_LACK('0')],
+            [[{ ...pics, expect: none, allowAdded: true }], M_LACK('0')],
+            [[c.targets[0], { ...pics, expect: JSON.parse(JSON.stringify(none)), allowAdded: true, optional: 'true' }], M_LACK('1')],
+            //形狀不合
+            ...bads.map((expect) => [[{ ...pics, expect }], M_BAD('0')]),
+            [[{ path: lack, expect: { entries: {} } }], M_BAD('0')],
+            [[{ path: lack, expect: { entries: {} }, optional: true, allowAdded: true }], M_BAD('0')], //optional 不放行形狀不合者
+            [[{ path: lack }, { ...pics, expect: true }, pics, { path: lack, expect: {} }], M_BAD('1, 3')],
+        ]
+        //稀疏陣列之空洞(在前、在中、在後、整個皆是): 同明給 undefined 之項, 不得略過(略過即該項沒有保護而無提示)
+        let sparse = (n, kv) => Object.assign(new Array(n), kv)
+        for (let targets of [sparse(3, { 1: c.targets[0], 2: pics }), sparse(3, { 0: c.targets[0], 2: pics }), sparse(3, { 0: c.targets[0], 1: pics }), new Array(1)]) {
+            assert.strict.equal(Object.keys(targets).length, targets.length - 1, '前提: 確有一個空洞')
+            rows.push([targets, 'Cannot read'])
+        }
+        rows.push([[c.targets[0], undefined, pics], 'Cannot read'])
+        for (let [targets, msg] of rows) {
+            assert.throws(() => removeE2eInstance({
+                instRoot: c.inst,
+                workDir: c.work,
+                pendingMoves: [{ from, to }],
+                targets,
+                log: () => {},
+                rmDir: () => assert.fail('不得刪除'),
+            }), (err) => {
+                assert.strict.equal(err.step, 'targets')
+                if (msg === 'Cannot read') { //空洞與 undefined: 括號內為執行環境之訊息, 只認其起首
+                    assert.ok(err.message.startsWith('removeE2eInstance: [targets] 檢查連結目標失敗(Cannot read'), err.message)
+                    return true
+                }
+                assert.strict.equal(err.message, `removeE2eInstance: [targets] ${msg}; 實例未刪除: ${c.inst}`)
+                return true
+            })
+            assert.strict.deepEqual(listDirLinks(c.inst).map((l) => l.rel).sort(), ['proj/node_modules', 'proj/test/pics'], '連結未拆')
+            assert.strict.equal(fs.readFileSync(path.join(from, 'ev.png'), 'utf8'), 'ev', '證據未搬')
+            assert.strict.equal(fs.existsSync(to), false)
+        }
+        assert.strict.equal(c.intact(), true)
+        fs.rmSync(dangling, { force: true })
+        cleanupCase(c)
+    })
+
+    it('[S-R15] optional: true 者路徑不存在時照常移除(刪除過程中冒出者仍報不完好); 存在者同一般項目受保護; expect 取自存在之路徑者不受此檢查, 由比對把關', function() {
+        let c = mk()
+        let lack = path.join(c.proj, 'test', 'pics2')
+        let r = removeE2eInstance({ instRoot: c.inst, workDir: c.work, targets: [...c.targets, { path: lack, optional: true }], log: () => {} })
+        assert.strict.deepEqual(r.links.slice().sort(), ['proj/node_modules', 'proj/test/pics'])
+        assert.strict.equal(fs.existsSync(c.inst), false)
+        assert.strict.equal(c.intact(), true)
+        cleanupCase(c)
+        let c2 = mk()
+        assert.throws(() => removeE2eInstance({
+            instRoot: c2.inst,
+            workDir: c2.work,
+            targets: [{ ...c2.targets[1], optional: true }],
+            log: () => {},
+            rmDir: (d) => {
+                fs.rmSync(d, { recursive: true, force: true })
+                fs.rmSync(path.join(c2.proj, 'test', 'pics', 'flow'), { recursive: true, force: true })
+            },
+        }), (err) => err.step === 'targetsAfter' && /缺少 2 項/.test(err.message))
+        cleanupCase(c2)
+        let c3 = mk()
+        let p3 = path.join(c3.proj, 'test', 'pics3')
+        fs.mkdirSync(p3)
+        fs.writeFileSync(path.join(p3, 'a.png'), 'a')
+        let expect = snapshotLinkTarget(p3)
+        fs.rmSync(p3, { recursive: true })
+        assert.throws(() => removeE2eInstance({ instRoot: c3.inst, workDir: c3.work, targets: [{ path: p3, expect }], log: () => {}, rmDir: () => assert.fail('不得刪除') }), (err) => err.step === 'targets' && /連結目標不完好/.test(err.message) && /缺少 2 項/.test(err.message))
+        cleanupCase(c3)
+        //expect 取自不存在之路徑: 明給 optional: true 者允許; 路徑其後已存在者由比對判為多出
+        let c4 = mk()
+        let p4 = path.join(c4.proj, 'test', 'pics4')
+        let none = snapshotLinkTarget(p4)
+        assert.strict.equal(none.exists, false)
+        fs.mkdirSync(p4)
+        fs.writeFileSync(path.join(p4, 'a.png'), 'a')
+        assert.throws(() => removeE2eInstance({ instRoot: c4.inst, workDir: c4.work, targets: [{ path: p4, expect: none, optional: true }], log: () => {}, rmDir: () => assert.fail('不得刪除') }), (err) => err.step === 'targets' && /連結目標不完好/.test(err.message) && /多出 1 項/.test(err.message))
+        cleanupCase(c4)
+        let c5 = mk()
+        let p5 = path.join(c5.proj, 'test', 'pics5')
+        removeE2eInstance({ instRoot: c5.inst, workDir: c5.work, targets: [...c5.targets, { path: p5, expect: snapshotLinkTarget(p5), optional: true }], log: () => {} })
+        assert.strict.equal(fs.existsSync(c5.inst), false)
+        assert.strict.equal(c5.intact(), true)
+        cleanupCase(c5)
+    })
+
     it('[S-R6] 刪除失敗或刪除後仍存在 → 大聲報錯', function() {
         let c = mk()
         assert.throws(() => removeE2eInstance({
