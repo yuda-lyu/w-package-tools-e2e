@@ -70,7 +70,7 @@ function lockSummary(fx) {
     return () => fs.chmodSync(fp, 0o666)
 }
 
-//summary.json 之位置預先放一個資料夾(寫入失敗而無系統錯誤碼)
+//summary.json 之位置預先放一個資料夾(寫入失敗, 錯誤碼 EISDIR; wsemi 1.9.127 以前無碼)
 function dirSummary(fx) {
     fs.mkdirSync(path.join(fx.outDir, 'summary.json'), { recursive: true })
 }
@@ -151,13 +151,13 @@ describe('api-shardSummaryWrites', function() {
         }
     })
 
-    it('[SW03] 彙整之寫入失敗(無系統錯誤碼: 目標為資料夾): 警告不帶括號, 不印出 undefined, 不影響結果', async function() {
+    it('[SW03] 彙整之寫入失敗(目標為資料夾): 警告帶(EISDIR), 不影響結果', async function() {
         let fx = mkProj()
         dirSummary(fx)
         let { pm, logs } = run(fx)
         let r = await pm
         assert.strict.equal(r.exitCode, 0)
-        assert.deepStrictEqual(warnsOf(logs), [W])
+        assert.deepStrictEqual(warnsOf(logs), [`${W}(EISDIR)`])
         assert.ok(fs.statSync(path.join(fx.outDir, 'summary.json')).isDirectory())
     })
 
@@ -190,15 +190,20 @@ describe('api-shardSummaryWrites', function() {
             assert.ok(text.startsWith('{\n  "planned": false,\n  "fatal": '), JSON.stringify(text.slice(0, 80)))
             assert.strict.equal(text, JSON.stringify(JSON.parse(text), null, 2))
             assert.deepStrictEqual(warnsOf(a.logs), [])
-            //失敗(無碼: 目標為資料夾)
+            //失敗(有碼: 目標為資料夾)
             let b = await go((fx) => {
                 dirSummary(fx)
             })
-            assert.deepStrictEqual(warnsOf(b.logs), [W])
-            //失敗(有碼: 唯讀檔, Windows)
+            assert.deepStrictEqual(warnsOf(b.logs), [`${W}(EISDIR)`])
             if (isWin) {
+                //失敗(有碼: 唯讀檔)
                 let c = await go(lockSummary)
                 assert.deepStrictEqual(warnsOf(c.logs), [`${W}(EPERM)`])
+                //失敗(無碼: 輸出夾名稱以點結尾, wsemi 以固定字串拒絕寫入): 不帶括號, 不印出 undefined
+                let d = await go((fx) => {
+                    fx.outDir = `${fx.outDir}.`
+                })
+                assert.deepStrictEqual(warnsOf(d.logs), [W])
             }
         }
         finally {
