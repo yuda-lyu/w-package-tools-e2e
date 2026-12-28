@@ -7,6 +7,7 @@ import composeBox from './composeBox.mjs'
 import waitStyleSheets from './waitStyleSheets.mjs'
 import waitScrollIdle from './waitScrollIdle.mjs'
 import { isRect as isNumRect, shotFrame, toRect } from './rectKit.mjs'
+import releaseHandle from './releaseHandle.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
@@ -306,7 +307,12 @@ async function captureStableWithBox(page, target, opt) {
             }
             else {
                 let h = await page.$(it).catch(() => null)
-                hit = h ? await h.evaluate(inspectInPage, arg).catch(() => null) : null
+                try {
+                    hit = h ? await h.evaluate(inspectInPage, arg).catch(() => null) : null
+                }
+                finally {
+                    await releaseHandle(h)
+                }
             }
             if (hit) {
                 //同一目標只報一次(中心優先: 中心與上緣皆被蓋住時為整片遮罩, 訊息同改版前)

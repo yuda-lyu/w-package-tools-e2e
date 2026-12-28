@@ -1,12 +1,12 @@
 import sharp from 'sharp'
-import { clipRect } from './rectKit.mjs'
+import { clipRect, hasArea } from './rectKit.mjs'
 
 
 /**
  * 對截圖buffer之指定矩形填色(截圖後以sharp合成，不改動被測頁DOM)
  *
  * 用途限於DOM層凍不到之動態內容(例如img內SVG SMIL動畫、無法固定之即時數值)；絕不用來遮應被偵測之靜態UI。
- * 預設黑色，一眼可辨為刻意遮蔽。矩形座標為buffer座標(全頁截圖時為視窗座標加捲動量)，超出buffer之部分自動裁切(含左緣或上緣為負者：只填落在圖內之部分)，寬或高為0者與完全在圖外者略過
+ * 預設黑色，一眼可辨為刻意遮蔽。矩形座標為buffer座標(全頁截圖時為視窗座標加捲動量)，超出buffer之部分自動裁切(含左緣或上緣為負者：只填落在圖內之部分)，寬或高為0者、完全在圖外者與座標、寬高不是數字者略過
  *
  * @param {Buffer} buf 輸入PNG之Buffer
  * @param {Array} rects 輸入矩形陣列，每個元素為{x,y,w,h}
@@ -28,7 +28,7 @@ async function maskRegions(buf, rects, color = { r: 0, g: 0, b: 0 }) {
     let composite = (rects || [])
         .filter((r) => r.w > 0 && r.h > 0)
         .map((r) => clipRect(r, imgW, imgH))
-        .filter((c) => c.width > 0 && c.height > 0)
+        .filter(hasArea)
         .map((c) => ({
             input: {
                 create: {

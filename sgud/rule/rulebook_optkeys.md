@@ -31,10 +31,10 @@
 | collectDomText | sep | 字串 | ' \| ' | 一般 | |
 | collectDomText | maxLen | 數字 ≥ 0(含 `Infinity` 表不截斷) | 2000 | 一般(自訂檢查,非 `isenum`) | `Infinity` 於此為「不截斷」之有意義值,與 `maxDiffPixels` 不同;第三輪只改 `compareImageDirs` 系之 `maxDiffPixels`,此處保留 |
 | compareImageDirs | maxDiffPixels | 數字 ≥ 0 | 100 | 一般(`ro.num`;`Infinity` 為無效,取預設;規格 §11 第 20 項) | 第三輪:原視 `Infinity` 為有效(不限差異像素) |
-| compareImageDirs | sideBySideDir | 路徑(寫入目標) | null | 嚴格(`strictPath`;訊息沿用 `must be a non-empty path string`) | 第二輪既有 |
+| compareImageDirs | sideBySideDir | 路徑(寫入目標) | null | 嚴格(`strictPath`;訊息沿用 `must be a non-empty path string`;另以 `winName` 檢核,`rulebook_input.md` R-IC-16) | 第二輪既有 |
 | compareImageDirs | threshold | 數字 0–1(或十進位數字字串) | pixelmatch 預設 | 一般(`ro.num`) | 容差(`rulebook_compare.md` R-CI-13) |
 | compareImageDirs | pattern、drift | `RegExp`、物件陣列 | `/\.png$/i`、`[]` | 一般(給了而無效取預設,`rulebook_compare.md` R-CI-14) | 篩選與等價判定,不寫刪殺 |
-| createBaselineCollector | pendingDir | 路徑(寫入目標: 證據落點) | `./testPending` | 嚴格(`strictPath`) | 收集模式寫證據 |
+| createBaselineCollector | pendingDir | 路徑(寫入目標: 證據落點) | `./testPending` | 嚴格(`strictPath` 加 `winName`,R-IC-16;`assertBaselineMatch`、`runBaselineCase` 之 `pendingDir` 與 `reviewPendingShots` 之 `cropDir` 同) | 收集模式寫證據 |
 | createBaselineCollector | caseKey、env、enabled、manifest、log | 字串、物件、布林、函數 | '', process.env, 未給, true | 一般 | |
 | createBaselineGate | langs、cases、argv、env、idPattern、outDirEnv、threshold、maxDiffPixels、log、pathOf | 陣列、物件、RegExp、字串、數字、函數 | 見 JSDoc | 一般(`maxDiffPixels` 之 `Infinity` 為無效) | 篩選與參數;無寫刪殺 |
 | createDistGuard | projRoot、distDir、snapDir | 路徑(遞迴刪除與覆寫目標) | cwd、'dist'、'test/_tmp/dist-guard' | 嚴格(`strict` 加非空字串;`null` 亦拒;含 NUL 者維持原固定訊息) | `dist/` 之暫時覆蓋與還原,刪除對象 |

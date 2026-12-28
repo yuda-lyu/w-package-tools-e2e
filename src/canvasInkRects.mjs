@@ -3,6 +3,7 @@ import isbol from 'wsemi/src/isbol.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import { isRect, toRect } from './rectKit.mjs'
+import releaseHandle from './releaseHandle.mjs'
 
 
 /**
@@ -147,9 +148,7 @@ async function canvasInkRects(page, rects, opt) {
         }, { rects, handle, alpha, bg, trimY })
     }
     finally {
-        if (handle) {
-            await handle.dispose()
-        }
+        await releaseHandle(handle)
     }
 }
 

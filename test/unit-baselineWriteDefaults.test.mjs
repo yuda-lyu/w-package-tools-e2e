@@ -83,7 +83,7 @@ describe('writeBaselineIfChanged 選項讀取細節(補強)', function() {
         let funLog = (m, info) => logs.push([m, info])
         let r = resolveKeepSame({ keepSame: true, env: {}, maxDiffPixels: 'x', debug: true, funLog })
         assert.strict.deepStrictEqual(r, { keepSame: true, keepMaxDiff: 100 })
-        assert.strict.deepStrictEqual(logs, [[`${P('resolveKeepSame')}invalid opt.maxDiffPixels: must be a non-negative integer, using default 100`, { fn: FN('resolveKeepSame'), reason: 'invalid', key: 'maxDiffPixels' }]])
+        assert.strict.deepStrictEqual(logs, [[`${P('resolveKeepSame')}invalid opt.maxDiffPixels: must be a non-negative number, using default 100`, { fn: FN('resolveKeepSame'), reason: 'invalid', key: 'maxDiffPixels' }]])
         assert.strict.deepStrictEqual(resolveKeepSame({ keepSame: true, env: {}, maxDiffPixels: 7 }), { keepSame: true, keepMaxDiff: 7 })
         assert.strict.deepStrictEqual(resolveKeepSame({ keepSame: true, env: {}, maxDiffPixels: '0' }), { keepSame: true, keepMaxDiff: 0 })
     })

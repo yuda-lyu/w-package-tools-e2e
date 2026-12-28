@@ -66,6 +66,8 @@ describe('createCdnLocal 之並行掛接與對外副本', function() {
     }
 
     before(function() {
+        //先清前次被強制終止者之殘留: 留下之 .lock 會使取用同名資料夾之案一直等待
+        fs.rmSync(fdTmp, { recursive: true, force: true })
         fs.mkdirSync(fdTmp, { recursive: true })
     })
 
@@ -226,6 +228,122 @@ describe('createCdnLocal 之並行掛接與對外副本', function() {
         assert.equal(ctx.routes.length, 1)
         assert.deepEqual([cdn.isRouted(b), cdn.isRouted(ctx)], [true, true])
         assert.deepEqual(cdn.stats().routed, { calls: 2, attached: 2, repeated: 0, failed: 0 })
+    })
+
+    //spec 句(JSDoc): browser.close() 於其任一 context 曾有違規時拋 E_CDN_EXTERNAL; 掛失敗者可重試
+    describe('同一個 browser 之違規歸同一處, 不論第幾次才掛成', function() {
+
+        let X = 'https://other.example.test/x.js'
+        let hit = (ctx, u = X) => ctx.routes[0][1](mkRoute(u))
+        let isExternal = (n) => (err) => err.code === 'E_CDN_EXTERNAL' && err.violations.length === n && err.violations.every((v) => v.url === X)
+        //第 2 個 context 首次掛接失敗之 browser
+        let mkHalf = async (opt = {}) => {
+            let cdn = await cdnOf()
+            let b = mkBrowser()
+            let [c1, c2] = [mkCtx(), mkCtx()]
+            b.made.push(c1, c2)
+            let route = c2.route
+            c2.route = async () => {
+                throw new Error('route failed')
+            }
+            await assert.rejects(cdn.routeBrowser(b, opt), { message: 'route failed' })
+            assert.deepEqual([c1.routes.length, c2.routes.length, cdn.isRouted(b)], [1, 0, false], '前提: 第 1 個已掛, 第 2 個未掛')
+            c2.route = route
+            return { cdn, b, c1, c2 }
+        }
+
+        it('[RO09] 首次掛接中途失敗、重試後掛成: 首次已掛成之 context 於重試之前與之後之違規, 皆使 browser.close() 拋 E_CDN_EXTERNAL', async function() {
+            for (let when of ['before', 'after', 'both']) {
+                let { cdn, b, c1, c2 } = await mkHalf()
+                if (when !== 'after') {
+                    await hit(c1)
+                }
+                await cdn.routeBrowser(b)
+                assert.deepEqual([c1.routes.length, c2.routes.length], [1, 1], '已掛者不重掛')
+                if (when !== 'before') {
+                    await hit(c1)
+                }
+                await assert.rejects(b.close(), isExternal(when === 'both' ? 2 : 1), when)
+                assert.equal(b.closed, 1)
+                await b.close()
+                assert.equal(b.closed, 2, '同一筆違規只拋一次')
+            }
+        })
+
+        it('[RO10] 各來源之 context(首次掛成、重試掛成、其後新建、先前個別掛接)各有一筆違規: 一次拋出全部, 沒有違規者正常關閉', async function() {
+            let { cdn, b, c1, c2 } = await mkHalf()
+            let own = mkCtx()
+            b.made.push(own)
+            await cdn.routeBrowser(own, { failOnClose: false })
+            await cdn.routeBrowser(b)
+            let c3 = await b.newContext()
+            let c4 = (await b.newPage()).context()
+            for (let ctx of [c1, c2, own, c3, c4]) {
+                assert.equal(ctx.routes.length, 1)
+                await hit(ctx)
+            }
+            await assert.rejects(b.close(), isExternal(5))
+            let clean = await mkHalf()
+            await clean.cdn.routeBrowser(clean.b)
+            await clean.b.close()
+            assert.equal(clean.b.closed, 1)
+        })
+
+        it('[RO11] 先前個別掛接之 context 自行關閉時已拋出其違規者, 其後 browser.close() 不重複拋出; 不同 browser 之違規互不相混', async function() {
+            let cdn = await cdnOf()
+            let b = mkBrowser()
+            let own = mkCtx()
+            b.made.push(own)
+            await cdn.routeBrowser(own)
+            await cdn.routeBrowser(b)
+            await hit(own)
+            await assert.rejects(own.close(), isExternal(1))
+            await b.close()
+            let b2 = mkBrowser()
+            let c2 = mkCtx()
+            b2.made.push(c2)
+            await cdn.routeBrowser(b2)
+            let b3 = mkBrowser()
+            await cdn.routeBrowser(b3)
+            await hit(c2)
+            await b3.close()
+            await assert.rejects(b2.close(), isExternal(1))
+        })
+
+        it('[RO12] 首次掛成之 context 於重試前已關閉(不再列於 contexts())者, 其違規仍使 browser.close() 拋出', async function() {
+            let { cdn, b, c1 } = await mkHalf()
+            await hit(c1)
+            b.made.length = 0
+            await cdn.routeBrowser(b)
+            await assert.rejects(b.close(), isExternal(1))
+        })
+
+        it('[RO13] 多個 context 之違規依發生先後列出; newPage 不經 newContext 而自建 context 者, 於掛接完成後才交出', async function() {
+            let cdn = await cdnOf()
+            let b = mkBrowser()
+            let [c1, c3] = [mkCtx(), mkCtx()]
+            b.made.push(c1)
+            let route = c3.route
+            c3.route = async (...a) => {
+                await new Promise((resolve) => setImmediate(resolve))
+                return route(...a)
+            }
+            b.newPage = async () => {
+                b.made.push(c3)
+                return { context: () => c3 }
+            }
+            await cdn.routeBrowser(b)
+            let c2 = await b.newContext()
+            await b.newPage()
+            assert.equal(c3.routes.length, 1)
+            let seq = [c1, c2, c3, c1, c2, c3].map((ctx, i) => [ctx, `https://other.example.test/${i}.js`])
+            for (let [ctx, u] of seq) {
+                await hit(ctx, u)
+            }
+            let err = await b.close().then(() => null, (e) => e)
+            assert.deepEqual(err.violations.map((v) => v.url), seq.map(([, u]) => u))
+        })
+
     })
 
 })

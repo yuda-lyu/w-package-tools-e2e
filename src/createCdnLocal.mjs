@@ -258,12 +258,12 @@ let canonOf = (u) => {
  *
  * @param {Object} opt 輸入設定物件
  * @param {Object|String} opt.manifest 輸入清單物件，或清單JSON檔之路徑字串，必給，格式見loadCdnManifest
- * @param {String} [opt.cacheDir='test/_cache/cdn'] 輸入快取資料夾路徑字串(相對於process.cwd()解析)，多行程須用同一資料夾才能共用，預設'test/_cache/cdn'；使用端須自行將其列入.gitignore(與.npmignore)
+ * @param {String} [opt.cacheDir='test/_cache/cdn'] 輸入快取資料夾路徑字串(相對於process.cwd()解析)，多行程須用同一資料夾才能共用，於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設'test/_cache/cdn'；使用端須自行將其列入.gitignore(與.npmignore)
  * @param {Boolean} [opt.offline] 輸入是否離線之布林值，未給(含非布林值)時由環境變數W_CDN_OFFLINE(1或true)決定，預設false
  * @param {Number} [opt.budgetMs=900000] 輸入下載預算毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，預設900000(15分鐘)；超界或非預期之輸入視為未給
  * @param {Number} [opt.fileTimeoutMs=120000] 輸入單檔下載整體上限毫秒數(含重試；範圍同budgetMs)，預設120000(2分鐘)；超界或非預期之輸入視為未給
- * @param {Number} [opt.staleMs] 輸入殘留判定時長毫秒數(範圍同budgetMs)，預設fileTimeoutMs + 30000(建議大於單檔上限，使慢檔不被誤判為殘留；明確給定者不檢查)；超界或非預期之輸入視為未給
- * @param {Number} [opt.waitMs] 輸入等候他行程之上限毫秒數(範圍同budgetMs)，預設max(budgetMs + fileTimeoutMs + 30000, staleMs + 30000)(建議涵蓋持鎖者之最壞結束時刻並大於殘留判定時長；明確給定者不檢查)；超界或非預期之輸入視為未給
+ * @param {Number} [opt.staleMs] 輸入殘留判定時長毫秒數(範圍同budgetMs)，預設fileTimeoutMs + 30000(超過2147483647者以2147483647計；建議大於單檔上限，使慢檔不被誤判為殘留；明確給定者不檢查)；超界或非預期之輸入視為未給
+ * @param {Number} [opt.waitMs] 輸入等候他行程之上限毫秒數(範圍同budgetMs)，預設max(budgetMs + fileTimeoutMs + 30000, staleMs + 30000)(超過2147483647者以2147483647計；建議涵蓋持鎖者之最壞結束時刻並大於殘留判定時長；明確給定者不檢查)；超界或非預期之輸入視為未給
  * @param {Number} [opt.pollMs=200] 輸入等候輪詢間隔毫秒數(範圍同budgetMs)，預設200；超界或非預期之輸入視為未給
  * @param {Number} [opt.concurrency=6] 輸入並行下載數(1至32之整數或其十進位數字字串)，預設6；非預期之輸入視為未給
  * @param {Number} [opt.maxAttempts=3] 輸入單檔最多嘗試次數(1至10之整數或其十進位數字字串)，預設3；非預期之輸入視為未給
@@ -450,6 +450,11 @@ function createCdnLocal(opt) {
     let cacheDir = path.resolve('test', '_cache', 'cdn')
     let cacheDirIn = strict('cacheDir', null, (v) => chkPath(v, 'opt.cacheDir') === '', 'a non-empty string without NUL') //非空字串且不含 NUL
     if (cacheDirIn !== null) {
+        //內容留給使用者自行清理: 於 Windows 另拒收其他程式無法開啟或刪除之名稱(同 runShardedE2e 之 outDir)
+        let msg = chkPath(cacheDirIn, 'opt.cacheDir', { winName: true })
+        if (msg !== '') {
+            throw argErr(msg)
+        }
         cacheDir = path.resolve(cacheDirIn)
     }
 
@@ -508,8 +513,9 @@ function createCdnLocal(opt) {
     let descMs = 'a number greater than 0 and at most 2147483647'
     let budgetMs = rd.num('budgetMs', CDN_BUDGET_MS, { gt: 0, max: MAX_TIMER_MS }, descMs)
     let fileTimeoutMs = rd.num('fileTimeoutMs', CDN_FILE_TOTAL_MS, { gt: 0, max: MAX_TIMER_MS }, descMs)
-    let staleMs = rd.num('staleMs', fileTimeoutMs + 30 * 1000, { gt: 0, max: MAX_TIMER_MS }, descMs)
-    let waitMs = rd.num('waitMs', Math.max(budgetMs + fileTimeoutMs + 30 * 1000, staleMs + 30 * 1000), { gt: 0, max: MAX_TIMER_MS }, descMs)
+    //由其他時限相加而得之預設以計時器上限為上限: 超過者 createDirLock 視為未給而改用其預設(150 秒), 與 timeouts 所示不同, 且短於單檔上限而把下載中之鎖判為殘留
+    let staleMs = rd.num('staleMs', Math.min(fileTimeoutMs + 30 * 1000, MAX_TIMER_MS), { gt: 0, max: MAX_TIMER_MS }, descMs)
+    let waitMs = rd.num('waitMs', Math.min(Math.max(budgetMs + fileTimeoutMs + 30 * 1000, staleMs + 30 * 1000), MAX_TIMER_MS), { gt: 0, max: MAX_TIMER_MS }, descMs)
     let pollMs = rd.num('pollMs', 200, { gt: 0, max: MAX_TIMER_MS }, descMs)
     let concurrency = rd.int('concurrency', 6, { use: 'safe', min: 1, max: 32 }, 'an integer from 1 to 32')
     let maxAttempts = rd.int('maxAttempts', 3, { use: 'safe', min: 1, max: 10 }, 'an integer from 1 to 10')
@@ -921,6 +927,15 @@ function createCdnLocal(opt) {
     //掛接進行中之browser/context與其Promise(並行之呼叫共用同一次掛接)
     let routing = new WeakMap()
 
+    //browser/context 之違規桶：每個目標一個，跨次掛接沿用(掛接失敗而重試者，先前已掛成之 context 仍寫入原桶)；def 為尚無桶時所用者(browser 之 context 用 browser 之桶)
+    let bucketOf = new WeakMap()
+    let bucketFor = (target, def = []) => {
+        if (!bucketOf.has(target)) {
+            bucketOf.set(target, def)
+        }
+        return bucketOf.get(target)
+    }
+
     //對target掛接一次：已完成者不再做；進行中者等同一次，成敗相同；fn完成後才記入routedBy，失敗則不留紀錄(可重試)
     let attachOnce = (target, bucket, fn) => {
         if (routedBy.has(target)) {
@@ -1034,10 +1049,15 @@ function createCdnLocal(opt) {
         }
     }
 
-    let attachContext = (ctx, bucket) => attachOnce(ctx, bucket, () => attachContextCore(ctx, bucket))
+    //掛接 browser 之一個 context：已有自己之桶者(先前個別掛接過)沿用該桶，並列入 browser 之 buckets，使 browser.close() 亦看得到
+    let attachContext = (ctx, bucket, buckets) => {
+        let b = bucketFor(ctx, bucket)
+        buckets.add(b)
+        return attachOnce(ctx, b, () => attachContextCore(ctx, b))
+    }
 
-    //關閉後若該bucket有違規即拋E_CDN_EXTERNAL(包裝close)
-    let wrapClose = (target, bucket) => {
+    //關閉後若buckets(違規桶之集合)內有違規即拋E_CDN_EXTERNAL(包裝close)
+    let wrapClose = (target, buckets) => {
         let close = target.close.bind(target)
         target.close = async (...a) => {
             let r
@@ -1048,8 +1068,8 @@ function createCdnLocal(opt) {
             catch (err) {
                 closeErr = err
             }
-            if (bucket.length) {
-                let vs = bucket.splice(0)
+            let vs = [...buckets].flatMap((b) => b.splice(0))
+            if (vs.length) {
                 throw mkErr('E_CDN_EXTERNAL', `createCdnLocal: 瀏覽器載入了 ${vs.length} 筆未列入 CDN 本地對照表之外部請求: ${vs.slice(0, 5).map((v) => `${v.url}(${v.reason})`).join(', ')}`, { violations: vs })
             }
             if (closeErr) {
@@ -1075,29 +1095,30 @@ function createCdnLocal(opt) {
         if (isContext) {
             await attachContextCore(target, bucket)
             if (failOnClose && isfun(target.close)) {
-                wrapClose(target, bucket)
+                wrapClose(target, new Set([bucket]))
             }
             return
         }
 
         //browser：先(同步)包裝 newContext／newPage，使其後建立者必掛路由，再掛已存在之 context；掛失敗則還原包裝與標記(可重試)
+        let buckets = new Set([bucket])
         let own = (k) => Object.prototype.hasOwnProperty.call(target, k)
         let saved = { newContext: target.newContext, newPage: target.newPage, hadNewContext: own('newContext'), hadNewPage: own('newPage') }
         let newContext = saved.newContext.bind(target)
         target.newContext = async (...a) => {
             let ctx = await newContext(...a)
-            await attachContext(ctx, bucket)
+            await attachContext(ctx, bucket, buckets)
             return ctx
         }
         let newPage = saved.newPage.bind(target)
         target.newPage = async (...a) => {
             let page = await newPage(...a)
-            await attachContext(page.context(), bucket)
+            await attachContext(page.context(), bucket, buckets)
             return page
         }
         try {
             for (let ctx of target.contexts()) {
-                await attachContext(ctx, bucket)
+                await attachContext(ctx, bucket, buckets)
             }
         }
         catch (err) {
@@ -1112,7 +1133,7 @@ function createCdnLocal(opt) {
             throw err
         }
         if (failOnClose) {
-            wrapClose(target, bucket)
+            wrapClose(target, buckets)
         }
     }
 
@@ -1131,7 +1152,7 @@ function createCdnLocal(opt) {
             return target
         }
         let joined = routing.has(target)
-        let bucket = []
+        let bucket = bucketFor(target)
         try {
             await attachOnce(target, bucket, () => attachTarget(target, isContext, failOnClose, bucket))
         }

@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
 import { fileURLToPath } from 'url'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import createCdnLocal, { cdnMimeOf, cdnNativeFetch, CDN_BUDGET_MS, CDN_FILE_TOTAL_MS, CDN_LOCK_STALE_MS, CDN_WAIT_MS, CDN_HOOK_TIMEOUT_MS } from '../src/createCdnLocal.mjs'
 import loadCdnManifest from '../src/loadCdnManifest.mjs'
 import createDirLock from '../src/createDirLock.mjs'
@@ -24,6 +25,8 @@ describe('unit-createCdnLocal', function() {
     let fx = makeFixture(6) //確定性之夾具(無隨機), 各案不改動其內容
 
     before(function() {
+        //先清前次被強制終止者之殘留: 留下之 .lock 會使取用同名資料夾之案一直等待
+        fs.rmSync(fdTmp, { recursive: true, force: true })
         fs.mkdirSync(fdTmp, { recursive: true })
     })
 
@@ -152,6 +155,32 @@ describe('unit-createCdnLocal', function() {
             let s2 = createCdnLocal({ manifest: fx.manifest, budgetMs: 1000, fileTimeoutMs: 1000, staleMs: 600000 })
             assert.ok(s2.timeouts.waitMs > s2.timeouts.staleMs, '明確給大之 staleMs 時, 衍生之等候上限仍大於殘留判定: ' + JSON.stringify(s2.timeouts))
             assert.strictEqual(createCdnLocal({ manifest: fx.manifest, waitMs: 12345 }).timeouts.waitMs, 12345, '明確給定之 waitMs 不被改寫')
+        })
+
+        it('[CL48] 由其他時限相加而得之 staleMs、waitMs 以計時器上限 2147483647 為上限; 恰為上限以內者照算', function() {
+            let MAX = 2147483647
+            let of = (opt) => {
+                let { staleMs, waitMs } = createCdnLocal({ manifest: fx.manifest, ...opt }).timeouts
+                return [staleMs, waitMs]
+            }
+            assert.deepStrictEqual(of({ fileTimeoutMs: MAX }), [MAX, MAX])
+            assert.deepStrictEqual(of({ fileTimeoutMs: MAX - 30000, budgetMs: 1 }), [MAX, MAX])
+            assert.deepStrictEqual(of({ fileTimeoutMs: MAX - 60001, budgetMs: 1 }), [MAX - 30001, MAX - 1])
+            assert.deepStrictEqual(of({ budgetMs: MAX }), [CDN_LOCK_STALE_MS, MAX])
+            assert.deepStrictEqual(of({ staleMs: MAX }), [MAX, MAX])
+        })
+
+        it('[CL50] staleMs、waitMs 給了而無效: debug 時各輸出一則警告, 寫明有效範圍與所取之預設', function() {
+            getOptReader.resetWarned()
+            let msgs = []
+            createCdnLocal({ manifest: fx.manifest, staleMs: -1, waitMs: 2147483648, debug: true, funLog: (m) => msgs.push(m) })
+            let line = (k, v) => `[w-package-tools-e2e createCdnLocal] invalid opt.${k}: must be a number greater than 0 and at most 2147483647, using default ${v}`
+            assert.deepStrictEqual(msgs, [line('staleMs', CDN_LOCK_STALE_MS), line('waitMs', CDN_WAIT_MS)])
+            //大於 0 即有效, 含不大於 1 者
+            for (let ok of [0.5, 1]) {
+                let { staleMs, waitMs } = createCdnLocal({ manifest: fx.manifest, staleMs: ok, waitMs: ok }).timeouts
+                assert.deepStrictEqual([staleMs, waitMs], [ok, ok])
+            }
         })
 
     })
@@ -460,6 +489,29 @@ describe('unit-createCdnLocal', function() {
             finally {
                 await srv.close()
             }
+        })
+
+        it('[CL49] 殘留判定所用之時長與 timeouts.staleMs 相同: fileTimeoutMs 為上限值時, 持有者仍在而心跳為 200 秒前之鎖不判為殘留; 明給 staleMs 150 秒者判為殘留而接手', async function() {
+            let run = async (opt) => {
+                let cache = dirOf('staleMax')
+                let lockDir = path.join(cache, '.lock')
+                fs.mkdirSync(lockDir, { recursive: true })
+                let old = new Date(Date.now() - 200000)
+                fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'other', t: old.getTime() }))
+                fs.utimesSync(path.join(lockDir, 'owner.json'), old, old)
+                fs.utimesSync(lockDir, old, old)
+                let srv = await startServer(fx.bodies)
+                try {
+                    let cdn = createCdnLocal({ manifest: fx.manifest, cacheDir: cache, fetch: srv.fetch, waitMs: 300, pollMs: 20, retryDelayMs: 10, ...opt })
+                    let err = await cdn.ensure().then(() => null, (e) => e)
+                    return { code: err && err.code, held: fs.existsSync(lockDir) }
+                }
+                finally {
+                    await srv.close()
+                }
+            }
+            assert.deepStrictEqual(await run({ fileTimeoutMs: 2147483647 }), { code: 'E_CDN_ACQUIRE_TIMEOUT', held: true })
+            assert.deepStrictEqual(await run({ staleMs: 150000 }), { code: null, held: false })
         })
 
         it('[CL13] 下載內容與清單之 sha256 不符即拒收(E_HASH_MISMATCH): 不留未驗證之檔、鎖已釋放、無暫存檔', async function() {

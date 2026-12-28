@@ -8,6 +8,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 
 
 //以讀取器rd解析「有變更才改寫」之設定(resolveKeepSame與writeBaselineIfChanged共用同一個讀取器: 每鍵只讀一次、debug警告不重複)
@@ -28,8 +29,8 @@ function resolveWith(rd) {
     if (keepMaxDiff === null) {
         let raw = env.E2E_BASELINE_KEEP_MAXDIFF
         if (raw === undefined || raw === null || String(raw).trim() === '') {
-            //maxDiffPixels: 非負整數(數字或十進位數字字串), 無效取預設100
-            keepMaxDiff = rd.int('maxDiffPixels', 100, { min: 0 }, 'a non-negative integer')
+            //以比對端容差為上限: 與比對端同一讀法(不小於 0 之有限數字, 含小數; 無效取預設 100)
+            keepMaxDiff = readMaxDiffPixels(rd)
         }
         else {
             let s = String(raw).trim()
@@ -57,11 +58,11 @@ function resolveWith(rd) {
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給；給了而非一般物件者於啟用時拋錯)，預設{}
  * @param {Boolean} [opt.keepSame] 輸入是否啟用布林值，恰為布林才採用，未給或非布林(如字串'false'、數字0)視為未給，預設依環境變數
  * @param {Number} [opt.keepMaxDiff] 輸入保留之差異上限(真不同像素數，非負整數或其十進位數字字串)，預設依環境變數，再預設為maxDiffPixels；給了而無效即拋錯
- * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(非負整數或其十進位數字字串)，無效取預設，預設100
+ * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(不小於0之有限數字或其十進位數字字串，同assertBaselineMatch)，無效取預設，預設100
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，非物件視為未給，預設process.env
  * @param {Boolean} [opt.debug=false] 輸入是否輸出無效之鍵之警告，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
- * @returns {Object} 回傳{keepSame,keepMaxDiff}
+ * @returns {Object} 回傳{keepSame,keepMaxDiff}，keepMaxDiff取自maxDiffPixels者可為小數
  */
 export function resolveKeepSame(opt) {
     return resolveWith(getOptReader('w-package-tools-e2e resolveKeepSame', opt))
@@ -100,7 +101,7 @@ export function writeBaselineFile(p, buf) {
  * @param {Number} [opt.keepMaxDiff] 輸入保留之差異上限(非負整數或其十進位數字字串)，預設依環境變數E2E_BASELINE_KEEP_MAXDIFF，再預設為maxDiffPixels；0代表只保留RGBA完全相同者；啟用時給了而無效即拋錯'invalid opt.keepMaxDiff: must be a non-negative integer'
  * @param {Boolean} [opt.transient=false] 輸入是否為暫時狀態圖布林值(啟用時既有者不改寫)，恰為布林才採用，無效取預設，預設false
  * @param {Function} [opt.toCompare=null] 輸入比對端覆蓋函數async(buf,baselinePath)=>Buffer，非函數視為未給，預設null代表不覆蓋
- * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(keepMaxDiff之預設；非負整數或其十進位數字字串)，無效取預設，預設100
+ * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(keepMaxDiff之預設；不小於0之有限數字或其十進位數字字串，同assertBaselineMatch)，無效取預設，預設100
  * @param {Number} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(須同比對端；0至1之數字或十進位數字字串)，無效取預設，預設0.1
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，非物件視為未給，預設process.env
  * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，非函數視為未給，預設writeBaselineFile(以原子寫入，先寫同資料夾暫存檔再改名，上層資料夾不存在時建立，失敗以固定訊息拋錯)
@@ -123,7 +124,7 @@ async function writeBaselineIfChanged(buf, baselinePath, opt) {
     let outPath = rd.strictPath('outPath', baselinePath)
     let transient = rd('transient', false, isbol, 'a boolean', 'false')
     let toCompare = rd('toCompare', null, isfun, 'a function', 'null')
-    let threshold = rd.num('threshold', pixelmatchOpt.threshold, { min: 0, max: 1 }, 'a number from 0 to 1')
+    let threshold = readThreshold(rd)
     let writeFile = rd('writeFile', writeBaselineFile, isfun, 'a function', 'writeBaselineFile')
     let { keepSame, keepMaxDiff } = resolveWith(rd)
     let write = (reason, numDiff = null) => {

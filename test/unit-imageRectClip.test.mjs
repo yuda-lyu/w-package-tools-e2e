@@ -4,12 +4,15 @@ import maskRegions from '../src/maskRegions.mjs'
 import overlayRegions from '../src/overlayRegions.mjs'
 import overlayImageAt from '../src/overlayImageAt.mjs'
 import cropRegion from '../src/cropRegion.mjs'
-import { clipRect, shotFrame } from '../src/rectKit.mjs'
+import * as rectKit from '../src/rectKit.mjs'
 
 
 //矩形與圖片取交集(規格 sgud/rule/rulebook_input.md R-IMG-1): maskRegions、overlayRegions、overlayImageAt、cropRegion 四者以像素驗
 //  spec 句(JSDoc): 超出 buffer 之部分自動裁切, 左緣或上緣為負者只處理落在圖內之部分, 其餘部分位置不變
 //  對照值由本檔逐像素算出(像素是否在矩形內), 不取自被測函數; 完全在圖內者與改前逐位元組相同見 unit-imageOps
+
+
+let { clipRect, shotFrame } = rectKit
 
 
 let W = 40
@@ -210,6 +213,37 @@ describe('unit-imageRectClip', function() {
             assert.deepEqual(shotFrame({ clip: { width: 5, height: 5 } }), { fullPage: true, x: 0, y: 0, clip: true })
         })
 
+        it('[RC12] hasArea: 寬與高皆大於 0 才是有交集; 0、負數、NaN(任一值)皆為沒有', function() {
+            let { hasArea } = rectKit
+            assert.equal(hasArea({ width: 1, height: 1 }), true)
+            for (let [width, height] of [[0, 1], [1, 0], [-1, 1], [1, -1], [NaN, 1], [1, NaN], [NaN, NaN]]) {
+                assert.equal(hasArea({ width, height }), false, `${width}, ${height}`)
+            }
+            for (let k of ['x', 'y', 'w', 'h']) {
+                assert.equal(hasArea(clipRect({ x: 1, y: 1, w: 5, h: 5, [k]: NaN }, W, H)), false, k)
+            }
+        })
+
+    })
+
+    //spec 句(JSDoc): 與圖片無交集者 maskRegions、overlayRegions、overlayImageAt 略過(回原圖), cropRegion 拋錯; 座標不是有限數字者視同無交集
+    it('[RC13] 座標或寬高為 NaN 者視同與圖片無交集: 三個覆蓋函數回傳原 Buffer, cropRegion 以既有訊息拒絕, 皆不把 NaN 交給影像函式庫', async function() {
+        let buf = await mkPng(W, H, colorOf)
+        let ref = await mkPng(W, H, refOf)
+        let piece = await mkPng(5, 5, pieceOf)
+        for (let k of ['x', 'y', 'w', 'h']) {
+            let bad = { x: 2, y: 3, w: 5, h: 5, [k]: NaN }
+            assert.ok(await maskRegions(buf, [bad]) === buf, `maskRegions ${k}`)
+            assert.ok(await overlayRegions(buf, [bad], ref) === buf, `overlayRegions ${k}`)
+            await assert.rejects(cropRegion(buf, bad), { message: 'cropRegion: invalid rect: must overlap the image' }, `cropRegion ${k}`)
+        }
+        assert.ok(await overlayImageAt(buf, piece, NaN, 0) === buf, 'overlayImageAt x')
+        assert.ok(await overlayImageAt(buf, piece, 0, NaN) === buf, 'overlayImageAt y')
+        //同批之有效者照常處理
+        let good = { x: 2, y: 3, w: 5, h: 5 }
+        let inGood = (x, y) => x >= 2 && x < 7 && y >= 3 && y < 8
+        assert.equal(await diffOf(await maskRegions(buf, [{ ...good, x: NaN }, good]), W, H, (x, y) => (inGood(x, y) ? BLACK : colorOf(x, y))), '')
+        assert.equal(await diffOf(await overlayRegions(buf, [{ ...good, x: NaN }, good], ref), W, H, (x, y) => (inGood(x, y) ? refOf(x, y) : colorOf(x, y))), '')
     })
 
 })

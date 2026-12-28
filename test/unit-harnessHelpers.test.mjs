@@ -62,8 +62,13 @@ describe('createTempSettings', function() {
         let ts = createTempSettings({ basePath: fpBase, tmpDir })
         let p1 = ts.genTempSettings({ language: 'cht' })
         let p2 = ts.genTempSettings({ extra: { a: 1 } })
-        assert.strict.deepStrictEqual(path.basename(p1), `settings-e2e-${process.pid}-0.json`)
-        assert.strict.deepStrictEqual(path.basename(p2), `settings-e2e-${process.pid}-1.json`)
+        //序號由同一行程內之全部產生器共用, 故只驗格式與遞增
+        let [n1, n2] = [p1, p2].map((p) => {
+            let m = /^settings-e2e-(\d+)-(\d+)\.json$/.exec(path.basename(p))
+            assert.strict.equal(m && m[1], String(process.pid), path.basename(p))
+            return Number(m[2])
+        })
+        assert.strict.equal(n2, n1 + 1)
         assert.strict.deepStrictEqual(JSON.parse(fs.readFileSync(p1, 'utf8')), { serverPort: 11007, language: 'cht', logFd: './logs' })
         assert.strict.deepStrictEqual(JSON.parse(fs.readFileSync(p2, 'utf8')).extra, { a: 1 })
         assert.strict.deepStrictEqual(ts.files(), [p1, p2])

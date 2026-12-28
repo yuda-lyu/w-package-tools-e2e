@@ -613,6 +613,26 @@ describe('收集模式(collect)', function() {
             assert.strict.equal(listPending().filter((f) => f.endsWith('__collect.json')).length, 1)
         })
 
+        it('[C36] 未給 pendingDir 者, 證據與案例清單落於工作目錄下之 testPending', function() {
+            let cwd = process.cwd()
+            let fdCwd = path.join(fdTmp, 'cwd')
+            fs.mkdirSync(fdCwd, { recursive: true })
+            process.chdir(fdCwd)
+            try {
+                assert.throws(() => assertBaselineMatch(png(300, 200, 150), picOf('E2E-009-1-a'), 'lab'), /截圖與標準圖不一致/)
+                assert.strict.equal(fs.readdirSync(path.join(fdCwd, 'testPending')).filter((f) => f.endsWith('.png')).length, 3)
+                fs.rmSync(path.join(fdCwd, 'testPending'), { recursive: true, force: true })
+                let col = createBaselineCollector({ caseKey: 'k', enabled: true, log: () => {} })
+                col.add({ label: 'x', status: 'error', message: 'bad' })
+                assert.throws(() => col.flush(), /截圖與標準圖不一致 ×1\/1 \[k\]/)
+                assert.strict.equal(fs.readdirSync(path.join(fdCwd, 'testPending')).filter((f) => /^k__.+__collect\.json$/.test(f)).length, 1)
+            }
+            finally {
+                process.chdir(cwd)
+                fs.rmSync(fdCwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+            }
+        })
+
         it('[C24] 證據分落多個目錄時, 每個目錄各寫一份案例清單(外審 F14)', async function() {
             let fdP2 = path.join(fdTmp, 'testPending2')
             let o = caseOpt([], {

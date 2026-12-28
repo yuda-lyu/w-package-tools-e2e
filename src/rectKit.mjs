@@ -47,7 +47,7 @@ export function toRect(r) {
  * 矩形與圖片(左上角為原點)之交集：四值先各自四捨五入，再取落在圖內之部分；左緣或上緣在圖外時，被裁掉多少寬高就減多少
  *
  * 本套件內部共用(maskRegions、overlayRegions、overlayImageAt、cropRegion單一實作)，不屬對外介面。
- * 沒有交集時width或height不大於0，由使用端判定；任一輸入非有限數字時對應之值為NaN，亦由使用端處理
+ * 沒有交集時width或height不大於0，任一輸入非有限數字時對應之值為NaN；兩者皆由使用端以hasArea判定
  *
  * @param {Object} r 輸入矩形物件{x,y,w,h}(圖片座標，可在圖外)
  * @param {Number} imgW 輸入圖片寬度像素
@@ -68,6 +68,26 @@ export function clipRect(r, imgW, imgH) {
     let width = Math.min(x + Math.round(r.w), imgW) - left
     let height = Math.min(y + Math.round(r.h), imgH) - top
     return { left, top, width, height, cutLeft: left - x, cutTop: top - y }
+}
+
+
+/**
+ * clipRect之結果是否確有交集：寬與高皆大於0才是(NaN與任何數比較皆為false，故以「大於0」判定；以「不大於0即沒有」判定時NaN會被當成有)
+ *
+ * 本套件內部共用(maskRegions、overlayRegions、overlayImageAt、cropRegion單一實作)，不屬對外介面
+ *
+ * @param {Object} c 輸入clipRect回傳之物件(取其width與height)
+ * @returns {Boolean} 回傳判斷布林值
+ * @example
+ *
+ * import { clipRect, hasArea } from './rectKit.mjs'
+ *
+ * hasArea(clipRect({ x: 90, y: 5, w: 30, h: 20 }, 100, 100)) //true
+ * hasArea(clipRect({ x: NaN, y: 5, w: 30, h: 20 }, 100, 100)) //false
+ *
+ */
+export function hasArea(c) {
+    return c.width > 0 && c.height > 0
 }
 
 

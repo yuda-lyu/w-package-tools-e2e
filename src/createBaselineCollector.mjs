@@ -131,7 +131,7 @@ function detailText(r) {
  * @param {String} [opt.caseKey=''] 輸入案例鍵字串(彙整訊息與清單檔名用)，非字串視為未給，預設''
  * @param {Boolean} [opt.enabled] 輸入是否啟用布林值，非布林(含未給、null)時依環境變數E2E_COLLECT==='1'
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，非物件或為陣列視為未給，預設process.env
- * @param {String} [opt.pendingDir='./testPending'] 輸入案例清單之預設目錄字串(寫入目標，嚴格)，給了而非非空字串或含NUL即拋錯，預設'./testPending'
+ * @param {String} [opt.pendingDir='./testPending'] 輸入案例清單之預設目錄字串(寫入目標，嚴格)，給了而非非空字串或含NUL即拋錯；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設'./testPending'
  * @param {Boolean} [opt.manifest=true] 輸入有不符時是否寫案例清單布林值，非布林視為未給，預設true
  * @param {Function} [opt.log=console.log] 輸入輸出函數，未給取console.log，給了而非函數則不輸出，預設console.log
  * @returns {Object} 回傳收集器物件{caseKey,enabled,open,runId,records,add(rec),mismatches(),summary(),flush(),attach(err),deferIfMismatch(),run(fn)}
@@ -155,7 +155,7 @@ function createBaselineCollector(opt = {}) {
     //pendingDir為案例清單之寫入目標: 給了而無效或opt非一般物件即拒, 先於任何寫入(不靜默改寫到預設夾)
     let pendingDir
     try {
-        pendingDir = rd.strictPath('pendingDir', './testPending')
+        pendingDir = rd.strictPath('pendingDir', './testPending', { winName: true })
     }
     catch (err) {
         throw new Error(`createBaselineCollector: ${err.message}`)

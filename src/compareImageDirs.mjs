@@ -7,6 +7,7 @@ import chkPath from 'wsemi/src/chkPath.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 
 
 /**
@@ -64,7 +65,7 @@ import pixelmatchOpt from './pixelmatchOpt.mjs'
  * @param {Number|String} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(0至1之數字或十進位數字字串)，無效取預設，預設0.1
  * @param {Number|String} [opt.maxDiffPixels=100] 輸入容許之真不同像素數(不小於0之有限數字或十進位數字字串；Infinity無效)，無效取預設，預設100
  * @param {Array} [opt.drift=[]] 輸入登錄漂移點陣列[{x,y,maxDelta,files}]，x,y為像素座標、maxDelta為各通道差上限、files為適用檔名之RegExp(省略則全部；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex))，無效取預設，預設[]
- * @param {String} [opt.sideBySideDir] 輸入並排圖(左A、中B、右為差異遮罩)之輸出目錄字串，未給(undefined、null)則不寫任何檔；給了須為非空路徑字串且不得與dirA、dirB同一目錄，否則拋錯
+ * @param {String} [opt.sideBySideDir] 輸入並排圖(左A、中B、右為差異遮罩)之輸出目錄字串，未給(undefined、null)則不寫任何檔；給了須為非空路徑字串且不得與dirA、dirB同一目錄，否則拋錯；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)
  * @param {Boolean} [opt.debug=false] 輸入是否輸出無效之鍵之警告，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{files,onlyInA,onlyInB,summary}，files為各檔結果陣列[{file,status,bytesEqual,rgbaEqual,rgbaDiff,rgbaDiffBox,maxChannelDelta,equivalent,numDiff,withinTolerance,sideBySide,sizeA,sizeB}]，status為'ok'、'missingInB'或'sizeMismatch'，sizeA、sizeB為{width,height}或null(僅sizeMismatch有值)；onlyInA為只在dirA之檔名陣列、onlyInB為只在dirB之檔名陣列；summary含total、bytesEqual、rgbaEqual、equivalent、withinTolerance、exceeded、missingInB、sizeMismatch、onlyInB、onlyInA
@@ -111,12 +112,19 @@ function compareImageDirs(dirA, dirB, opt) {
         let msg = String(err && err.message)
         throw new Error(msg.startsWith('invalid opt.sideBySideDir:') ? 'compareImageDirs: invalid opt.sideBySideDir: must be a non-empty path string' : `compareImageDirs: ${msg}`)
     }
+    //輸出留給使用者自行清理: 於 Windows 另拒收其他程式無法開啟或刪除之名稱(同 runShardedE2e 之 outDir, 訊息同其字樣); 其餘條件已於上方檢過
+    try {
+        ro.strictPath('sideBySideDir', null, { winName: true })
+    }
+    catch (err) {
+        throw new Error(`compareImageDirs: ${err.message}`)
+    }
     let patternOpt = ro('pattern', /\.png$/i, (v) => v instanceof RegExp, 'a RegExp', '/\\.png$/i')
     let pattern = new RegExp(patternOpt.source, patternOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之副本(有狀態之 lastIndex 會使交替之檔漏列), 不改動使用端之正規式
     //threshold、maxDiffPixels: 有效數字或十進位數字字串(去頭尾空白, 與 wsemi isenum 同一規則; 檢測之值即使用之值, ro.num 一次轉為數值), 無效取預設(K3)
-    let threshold = ro.num('threshold', pixelmatchOpt.threshold, { min: 0, max: 1 }, 'a number from 0 to 1')
+    let threshold = readThreshold(ro)
     //Infinity 非有效數字(跨套件規則: 只收有限數), 與其餘無效值同取預設(2026-12-21 起; 之前數字型 Infinity 為有效, 見 JSDoc 該日之追加)
-    let maxDiffPixels = ro.num('maxDiffPixels', 100, { min: 0 }, 'a non-negative number')
+    let maxDiffPixels = readMaxDiffPixels(ro)
     let driftOpt = ro('drift', [], (v) => Array.isArray(v) && v.every((p) => p !== null && typeof p === 'object' && (p.files === undefined || p.files === null || p.files instanceof RegExp)), 'an array of objects', '[]')
 
     //並排圖輸出目錄(寫入目標路徑: 給了而無效即拋錯, 固定詞彙不回顯值, 先於讀取來源檔與任何寫入; 驗證只查路徑中繼資料)

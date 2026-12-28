@@ -178,8 +178,8 @@ describe('WPackageToolsE2e', function() {
         assert.strict.deepEqual(r, rr)
     })
 
-    //套件內部共用模組(不屬公開介面, 不登錄於入口; rectKit 收斂三份 isRect/toRect 與矩形之裁切, lockFileKit 為鎖檔之核對與釋放, waitInPage 為頁面內等待之逾時處置), 新增者須明列於此
-    let internalMods = ['rectKit', 'lockFileKit', 'waitInPage']
+    //套件內部共用模組(不屬公開介面, 不登錄於入口; rectKit 收斂三份 isRect/toRect 與矩形之裁切, lockFileKit 為鎖檔之核對與釋放, waitInPage 為頁面內等待之逾時處置, releaseHandle 為 ElementHandle 之釋放, compareTolKit 為比對容差之讀取), 新增者須明列於此
+    let internalMods = ['rectKit', 'lockFileKit', 'waitInPage', 'releaseHandle', 'compareTolKit']
 
     it('src 內其他模組皆已匯入(新增模組未登錄於入口即失敗; 內部共用模組須明列於 internalMods)', function() {
         let r = fs.readdirSync(fdSrc)

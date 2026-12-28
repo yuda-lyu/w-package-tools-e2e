@@ -81,9 +81,10 @@ describe('測試輔助函數之輸入檢核與收尾', function() {
                 assert.throws(() => mk({ prefix: bad }), (err) => /^createTempSettings: invalid opt\.prefix: must be /.test(err.message) && !err.message.includes('up'), JSON.stringify(bad))
             }
             let p = mk({ prefix: 'case-7' }).genTempSettings({})
-            assert.equal(p, path.join(tmpDir, `case-7-${process.pid}-0.json`))
+            assert.equal(path.dirname(p), tmpDir)
+            assert.match(path.basename(p), new RegExp(`^case-7-${process.pid}-\\d+\\.json$`))
             for (let none of [undefined, null]) {
-                assert.equal(path.basename(mk({ prefix: none }).genTempSettings({})), `settings-e2e-${process.pid}-0.json`)
+                assert.match(path.basename(mk({ prefix: none }).genTempSettings({})), new RegExp(`^settings-e2e-${process.pid}-\\d+\\.json$`))
             }
         })
 
@@ -92,6 +93,60 @@ describe('測試輔助函數之輸入檢核與收尾', function() {
                 assert.throws(() => mk({ forbiddenKeys: bad }), { message: 'createTempSettings: invalid opt.forbiddenKeys: must be an array' }, Object.prototype.toString.call(bad))
             }
             assert.deepEqual(listOut(), [])
+        })
+
+        //spec 句(JSDoc): 序號由同一行程內之全部產生器共用, 並以獨占方式建立(同名檔已存在者不覆寫, 取下一號), 故多個產生器可共用同一個 tmpDir; cleanup 只刪本產生器建立之檔案
+        let read = (p) => JSON.parse(fs.readFileSync(p, 'utf8'))
+
+        it('[TG07] 同一行程之兩個產生器共用 tmpDir 與 prefix: 各得不同之檔與各自之內容, 其一 cleanup 不動另一者之檔', function() {
+            let a = mk()
+            let b = mk()
+            let pa1 = a.genTempSettings({ language: 'a1' })
+            let pb1 = b.genTempSettings({ language: 'b1' })
+            let pb2 = b.genTempSettings({ language: 'b2' })
+            let pa2 = a.genTempSettings({ language: 'a2' })
+            assert.equal(new Set([pa1, pb1, pb2, pa2]).size, 4)
+            assert.deepEqual([pa1, pb1, pb2, pa2].map((p) => read(p).language), ['a1', 'b1', 'b2', 'a2'])
+            a.cleanupTempSettings()
+            assert.deepEqual([pa1, pb1, pb2, pa2].map((p) => fs.existsSync(p)), [false, true, true, false])
+            assert.deepEqual([a.files(), b.files()], [[], [pb1, pb2]])
+            b.cleanupTempSettings()
+            assert.equal(fs.existsSync(tmpDir), false, '最後一者清完即刪空資料夾')
+        })
+
+        it('[TG08] 下一號之檔已存在(他人所留)者不覆寫, 取其後第一個未用之號; cleanup 不刪該檔', function() {
+            let ts = mk()
+            let n = Number(/-(\d+)\.json$/.exec(ts.genTempSettings({}))[1])
+            let nameOf = (k) => path.join(tmpDir, `settings-e2e-${process.pid}-${k}.json`)
+            for (let k of [1, 2]) {
+                fs.writeFileSync(nameOf(n + k), 'other')
+            }
+            let p = ts.genTempSettings({ language: 'cht' })
+            assert.equal(p, nameOf(n + 3))
+            assert.equal(read(p).language, 'cht')
+            ts.cleanupTempSettings()
+            assert.deepEqual(listOut().sort(), [n + 1, n + 2].map((k) => path.basename(nameOf(k))).sort())
+            assert.deepEqual([n + 1, n + 2].map((k) => fs.readFileSync(nameOf(k), 'utf8')), ['other', 'other'])
+        })
+
+        it('[TG09] 寫不出(同名檔已存在以外之錯誤)者照拋原錯誤, 不另取號重試, 亦不計入自己所建之檔', function() {
+            fs.writeFileSync(tmpDir, 'x') //tmpDir 為既有之檔案: 其下寫不出任何檔
+            let ts = mk()
+            assert.throws(() => ts.genTempSettings({}), (err) => err.code === 'ENOENT' || err.code === 'ENOTDIR')
+            assert.deepEqual(ts.files(), [])
+            assert.equal(fs.readFileSync(tmpDir, 'utf8'), 'x')
+        })
+
+        it('[TG10] 序號於模組載入時自 0 起、逐檔加 1(檔名同前版); 內容為縮排 2 格之純 JSON', async function() {
+            //以查詢字串載入另一份模組實例: 本檔之模組已被前面各案取過號
+            let fresh = (await import('../src/createTempSettings.mjs?fresh')).default
+            let basePath = path.join(fdTmp, 'base.json')
+            fs.writeFileSync(basePath, '{ serverPort: 11007, list: [1] }')
+            let ts = fresh({ basePath, tmpDir })
+            let ps = [ts.genTempSettings({ a: { b: 1 } }), ts.genTempSettings({})]
+            assert.deepEqual(ps.map((p) => path.basename(p)), [0, 1].map((k) => `settings-e2e-${process.pid}-${k}.json`))
+            assert.equal(fs.readFileSync(ps[0], 'utf8'), '{\n  "serverPort": 11007,\n  "list": [\n    1\n  ],\n  "a": {\n    "b": 1\n  }\n}')
+            ts.cleanupTempSettings()
         })
 
     })

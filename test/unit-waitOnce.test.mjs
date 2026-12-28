@@ -231,6 +231,60 @@ describe('timeout 為 0: 只檢查一次', function() {
 
     })
 
+    it('[WO12] pollUntil 之單次期限: timeout 為 0 時恰為所給之 attemptTimeout(大於 30000 者亦然); timeout 不為 0 時取 attemptTimeout 與剩餘時間之較小者', async function() {
+        for (let [opt, ms] of [
+            [{ timeout: 0, attemptTimeout: 45000 }, 45000],
+            [{ timeout: 0, attemptTimeout: 2147483647 }, 2147483647],
+            [{ timeout: 0, attemptTimeout: 30000 }, 30000],
+            [{ timeout: 40, attemptTimeout: 45000, interval: 10 }, 40],
+            [{ timeout: 1, attemptTimeout: 45000, interval: 10 }, 1],
+        ]) {
+            mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+            try {
+                let sig
+                let p = pollUntil('x', ({ signal }) => {
+                    sig = signal
+                    return new Promise(() => {})
+                }, opt).then(() => null, (err) => err)
+                mock.timers.tick(ms - 1)
+                await new Promise((resolve) => setImmediate(resolve))
+                assert.equal(sig.aborted, false, JSON.stringify(opt))
+                mock.timers.tick(1)
+                await new Promise((resolve) => setImmediate(resolve))
+                assert.equal(sig.aborted, true, JSON.stringify(opt))
+                let err = await p
+                assert.ok(/^pollUntil 超過 \d+ms\(判斷 1 次\).*未於期限內完成/.test(err.message), err.message)
+            }
+            finally {
+                mock.timers.reset()
+            }
+        }
+    })
+
+    it('[WO13] pollUntil 之最後一次判斷開始時已過整體期限者, 期限以 0 計(不為負、不另給時間), 放棄之原因寫 0ms', async function() {
+        mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+        try {
+            let flush = () => new Promise((resolve) => setImmediate(resolve))
+            let sigs = []
+            let p = pollUntil('x', ({ signal, attempt }) => {
+                sigs.push(signal)
+                return attempt === 1 ? false : new Promise(() => {})
+            }, { timeout: 40, interval: 10 }).then(() => null, (err) => err)
+            await flush()
+            mock.timers.tick(100) //間隔之等待被拖到整體期限之後才繼續
+            await flush()
+            assert.equal(sigs.length, 2)
+            mock.timers.tick(1)
+            await flush()
+            assert.equal(sigs[1].aborted, true)
+            assert.equal(sigs[1].reason.message, 'pollUntil: 單次判斷超過 0ms 未完成, 已放棄')
+            assert.ok(/判斷 2 次/.test((await p).message))
+        }
+        finally {
+            mock.timers.reset()
+        }
+    })
+
     it('[WO11] captureStableWithBox 之 scrollTimeoutMs: 0 時目標此刻可見才捲入(操作以 8000 為上限, 不交出 0), 不可見或查詢失敗者不捲入; 大於 0 者照原值且不查可見性', async function() {
         let run = async (scrollTimeoutMs, visible) => {
             let rec = { scrolls: [], tall: [], asked: 0 }

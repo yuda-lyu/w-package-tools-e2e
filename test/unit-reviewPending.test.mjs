@@ -562,6 +562,45 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
             })
         }
 
+        it('[R17g] 同批多張互為上下層: 每一張皆列為不合, 並指名同批中序號最小之上層; 不同名、僅名稱互為前綴、同一資料夾者不誤判', async function() {
+            let kp = {
+                other: at('tree', 'b.png'),
+                a: at('tree', 'a.png'),
+                ab: at('tree', 'a.png', 'b.png'),
+                abc: at('tree', 'a.png', 'b.png', 'x', 'c.png'),
+                pre: at('tree', 'a.pngx', 'c.png'),
+            }
+            await collect(Object.fromEntries(Object.entries(kp).map(([k, fp]) => [k, [fp, imgA]])))
+            let msgsOf = (labels) => accept(labels, { dryRun: true }).then(() => [], (e) => e.message.split('\n').slice(1))
+            let line = (k, up) => `  - ${k}: 正式標準圖 ${kp[k]} 之資料夾與 ${up} 之標準圖檔 ${kp[up]} 為同一路徑，請先修好其一`
+            assert.strict.deepStrictEqual(await msgsOf(['other', 'a', 'ab', 'abc', 'pre']), [line('ab', 'a'), line('abc', 'a')])
+            assert.strict.deepStrictEqual(await msgsOf(['abc', 'ab', 'pre', 'a', 'other']), [line('abc', 'ab'), line('ab', 'a')])
+            assert.strict.deepStrictEqual(await msgsOf(['other', 'a', 'pre']), [])
+            assert.strict.deepStrictEqual(await msgsOf(['ab', 'a', 'abc']), [line('ab', 'a'), line('abc', 'ab')])
+            //同一路徑有兩張者, 其下之張指名先列者
+            kp.a2 = kp.a
+            await collect({ a2: [kp.a2, imgA] })
+            assert.strict.deepStrictEqual(await msgsOf(['a', 'a2', 'ab']), [`  - a2: 與 a 指向同一標準圖 ${kp.a}，請只採用其一`, line('ab', 'a')])
+            assert.strict.deepStrictEqual(await msgsOf(['a2', 'a', 'ab']), [`  - a: 與 a2 指向同一標準圖 ${kp.a}，請只採用其一`, line('ab', 'a2')])
+        })
+
+        it('[R17h] 上下層之判定於 Windows 視長路徑前綴與大小寫不同者為同一路徑', async function() {
+            if (!win) {
+                this.skip()
+            }
+            let fpUp = at('LongP', 'good.png')
+            for (let [up, low] of [
+                [`\\\\?\\${fpUp}`, path.join(fpUp, 'b.png')],
+                [fpUp, `\\\\?\\${path.join(fpUp, 'b.png')}`],
+                [fpUp.toLowerCase(), `\\\\?\\${path.join(fpUp, 'b.png')}`],
+            ]) {
+                await collect({ up: [up, imgA], low: [low, imgB] })
+                for (let labels of [['up', 'low'], ['low', 'up']]) {
+                    await assert.rejects(accept(labels, { dryRun: true }), (e) => e.message.split('\n').length === 2 && e.message.includes('  - low: ') && e.message.includes('之資料夾與 up 之標準圖檔'), `${up} ${low}`)
+                }
+            }
+        })
+
         //spec 句(JSDoc ⑨): 正被他程式以不共用寫入之方式開著者於檢查即整批拒收, 不落到就位途中之部分採用
         //  cmd 之 >> 以可讀、不可寫之共用方式開著該檔; 等 stdin 之一行才結束, 期間不寫入任何內容
         it('[R17b] 既有標準圖正被他程式以不共用寫入之方式開著(可讀): 不分先後整批拒收且全部不變; 放開後同一批照常採用', async function() {

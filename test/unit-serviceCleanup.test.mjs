@@ -517,6 +517,176 @@ describe('unit-serviceCleanup', function() {
         assert.deepEqual([e.spawns, e.queries], [[], 0])
     })
 
+    //spec 句(JSDoc): 已導入 reserveE2ePorts 時, 埠於保留後被他人占用不沿用, 拋錯寫明占用者; 自己所起而尚未收回者不在此限
+    describe('自動換埠(保留)時, 已收回自建行程之服務不再視為自己所起', function() {
+
+        let isTaken = (err) => /^服務 backend 之埠 11007 於保留後被他人占用\(.*\), 不沿用、不下殺; 重跑即重選埠$/.test(err.message)
+        //exec: 訊息內之占用者查詢以替身回報失敗(不查真實之埠)
+        //  portReleaseTimeoutMs 為 0: 收回後之等候只探測一次(等候本身見 [SG34])
+        let mkAuto = (over = {}) => mkEnv({ ...over, opt: { portReleaseTimeoutMs: 0, exec: () => ({ status: 1, stdout: '', stderr: '' }), reservation: { source: 'auto', noteOwn: () => {}, killOwnListeners: () => ({ pids: [], killed: [], skipped: [] }) }, ...over.opt } })
+        let only = { only: ['backend'] }
+        //他人占用: 該埠有回應, 而不是本行程所起(沒有存活之自建行程)
+        let occupy = (e) => {
+            assert.equal(e.alive.size, 0, '前提: 自建行程已收回')
+            e.up[11007] = true
+        }
+
+        it('[SG30] 對照: 自己所起而尚未收回者, 其後再啟動與 restart 之後皆沿用, 不另起行程', async function() {
+            let e = mkAuto()
+            await e.sm.startServersOnce(only)
+            await e.sm.startServersOnce(only)
+            assert.equal(e.spawns.length, 1)
+            let r = mkAuto()
+            await r.sm.restart('backend')
+            await r.sm.startServersOnce(only)
+            assert.equal(r.spawns.length, 1)
+        })
+
+        it('[SG31] cleanup 之後埠被他人占用: 再啟動即拒絕, 不沿用, 不起行程', async function() {
+            let e = mkAuto()
+            await e.sm.startServersOnce(only)
+            e.sm.cleanup()
+            occupy(e)
+            await assert.rejects(e.sm.startServersOnce(only), isTaken)
+            assert.deepEqual([e.spawns.length, e.kills], [1, [1001]])
+            //spawn 沒有回傳行程物件(無從下殺)者亦清回
+            let n = mkAuto({
+                backend: {
+                    spawn: () => {
+                        n.up[11007] = true
+                    },
+                },
+            })
+            await n.sm.startServersOnce(only)
+            n.sm.cleanup()
+            await assert.rejects(n.sm.startServersOnce(only), isTaken)
+            //埠未被占用者照常再啟動
+            let f = mkAuto()
+            await f.sm.startServersOnce(only)
+            f.sm.cleanup()
+            await f.sm.startServersOnce(only)
+            assert.equal(f.spawns.length, 2)
+        })
+
+        it('[SG32] 就緒失敗而已收回行程後埠被他人占用: restart 失敗之後、啟動失敗且 cleanup 之後, 再啟動皆拒絕沿用', async function() {
+            for (let how of ['start', 'restart']) {
+                let fail = true
+                let e = mkAuto({
+                    opt: {
+                        verifyOwner: async () => {
+                            if (fail) {
+                                throw new Error('verify failed')
+                            }
+                        },
+                    },
+                })
+                await assert.rejects(how === 'start' ? e.sm.startServersOnce(only) : e.sm.restart('backend'), { message: 'verify failed' }, how)
+                fail = false
+                occupy(e)
+                if (how === 'start') {
+                    await assert.rejects(e.sm.startServersOnce(only), { code: 'E2E_START_FAILED' }, '啟動只試一次')
+                    e.sm.cleanup()
+                }
+                await assert.rejects(e.sm.startServersOnce(only), isTaken, how)
+                assert.equal(e.spawns.length, 1, how)
+            }
+        })
+
+        it('[SG33] restart 已收回舊行程而新行程未起(beforeSpawn 或 spawn 拋錯)後埠被他人占用: 拒絕沿用', async function() {
+            for (let k of ['beforeSpawn', 'spawn']) {
+                let bad = false
+                let e = mkAuto({
+                    backend: {
+                        [k]: k === 'spawn'
+                            ? () => {
+                                if (bad) {
+                                    throw new Error('spawn failed')
+                                }
+                                let child = { pid: 1001, name: 'backend', port: 11007, exitCode: null, signalCode: null }
+                                e.alive.add(child)
+                                e.up[11007] = true
+                                return child
+                            }
+                            : async () => {
+                                if (bad) {
+                                    throw new Error('beforeSpawn failed')
+                                }
+                            },
+                    },
+                })
+                await e.sm.restart('backend')
+                bad = true
+                await assert.rejects(e.sm.restart('backend'), { message: `${k} failed` })
+                occupy(e)
+                await assert.rejects(e.sm.startServersOnce(only), isTaken, k)
+            }
+        })
+
+        it('[SG34] 收回自建行程後之首次啟動先等舊實例放開埠(同 restart 之輪詢): 放開即起新的; 逾上限才視為他人, 且不印「照常繼續」; 只等一次; 沒有收回過者不等', async function() {
+            let sleeps = 0
+            let logs = []
+            let mk = (ms) => {
+                sleeps = 0
+                logs = []
+                let e = mkAuto({ opt: { portReleaseTimeoutMs: ms, portReleasePollMs: 7, log: (s) => logs.push(s) } })
+                return e
+            }
+            //第 3 次等候後放開
+            let e = mk(60000)
+            await e.sm.startServersOnce(only)
+            e.sm.cleanup()
+            occupy(e)
+            let polls = []
+            e.hook.sleep = (ms) => {
+                polls.push(ms)
+                if (polls.length === 3) {
+                    e.up[11007] = false
+                }
+            }
+            await e.sm.startServersOnce(only)
+            assert.deepEqual([e.spawns.length, polls], [2, [7, 7, 7]])
+            //一直不放開: 等到上限(以真時鐘 20 毫秒)才拒絕; 收尾後再試不再等
+            let f = mk(20)
+            await f.sm.startServersOnce(only)
+            f.sm.cleanup()
+            occupy(f)
+            f.hook.sleep = async () => {
+                sleeps++
+                await new Promise((resolve) => setTimeout(resolve, 5))
+            }
+            await assert.rejects(f.sm.startServersOnce(only), isTaken)
+            assert.ok(sleeps >= 1)
+            assert.ok(logs.every((s) => !s.includes('照常繼續')), logs.join(' '))
+            f.sm.cleanup()
+            sleeps = 0
+            await assert.rejects(f.sm.startServersOnce(only), isTaken)
+            assert.equal(sleeps, 0)
+            //從未起過: 不等
+            let n = mk(60000)
+            n.up[11007] = true
+            n.hook.sleep = () => {
+                sleeps++
+            }
+            await assert.rejects(n.sm.startServersOnce(only), isTaken)
+            assert.equal(sleeps, 0)
+            //等候途中收尾: 以固定訊息中止, 不起行程
+            let c = mk(60000)
+            await c.sm.startServersOnce(only)
+            c.sm.cleanup()
+            occupy(c)
+            let done = cleanupAt(c, 'sleep')
+            await assert.rejects(c.sm.startServersOnce(only), isAborted('backend'))
+            assert.deepEqual([done(), c.spawns.length], [true, 1])
+            //該次等候未完成: 其後之啟動仍先等
+            c.hook.sleep = () => {
+                c.up[11007] = false
+            }
+            await c.sm.startServersOnce(only)
+            assert.equal(c.spawns.length, 2)
+        })
+
+    })
+
     it('[SG26] beforeSpawn 與 spawn 之參數皆附該服務之實際埠', async function() {
         let ports = []
         let e = mkEnv({

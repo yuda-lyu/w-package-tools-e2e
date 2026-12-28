@@ -670,6 +670,7 @@ describe('敵意 opt 之矩陣(一般鍵): 非一般物件或讀取拋錯之 opt
 let COVERED_ELSEWHERE = {
     captureStableWithBox: 'unit-optReaderBoxes.test.mjs', //需完整頁面替身與量測流程, 非一般物件之 opt 與各鍵之處置由該專檔逐一釘住
     runShardedE2e: 'unit-optReaderShard.test.mjs', //root 為必給, 非一般物件之 opt 以固定詞彙拒絕(含 Map、已撤銷之 Proxy)
+    compareTolKit: 'unit-maxDiffPixels.test.mjs', //內部模組: 收呼叫端之讀取函數而不自行建立(字樣只在 JSDoc 之範例), 其各呼叫端皆已列於矩陣
 }
 describe('敵意 opt 之矩陣: 覆蓋盤點', function() {
     it('src/ 內使用 getOptReader 之檔皆被矩陣或其專檔涵蓋', function() {

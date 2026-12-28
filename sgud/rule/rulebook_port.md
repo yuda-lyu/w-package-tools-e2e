@@ -57,6 +57,7 @@
 
 ## 5. 變更紀錄
 
+- 2026-12-29(pe1841): R-11 之登記改於取值成功時; 保留後被他人占用之守門於收回自建行程後仍有效, 見 `rulebook_ready.md` R-SM-4.
 - 2026-12-28(pe1770): `checkPortFree`、`waitPortsFree` 之參數檢核見 `rulebook_input.md` R-PF-1; `createServiceManager` 之收尾與次序見 `rulebook_ready.md` R-SM-1～R-SM-3.
 - 2026-12-24: 新增 P-12(下殺前比對起始時間); 對應 README §5 之 2026-12-24 條.
 - 2026-10-30(使用端之回饋): 初編; 對應 README §5 Breaking changes.
@@ -94,7 +95,7 @@
 | R-08 | 競爭: 每埠一檔, 排他建立, 由小到大取; 被預約之埠不做實際綁定; 取不齊全部撤回 | `claimPort`、`tryOffset` | `[PR10]`～`[PR13]`、`[RA2]`、`[RA2b]`、evidence `stress-*.json` |
 | R-09 | 預約殘留: PID 不存在、或 PID 存在而起始時間差逾 60 秒(PID 回收)為已死, 回收在守衛內; 行程表取不到視為仍在; 不可讀 60 秒內視為仍在; 守衛(`.takeover`)之釋放只刪內容仍為自己所寫者(停頓逾 60 秒而被他行程換掉者不刪; 核對與刪除之間之極短空隙同 `rulebook_shard.md` §4) | `holderAlive`、`judgeHolder`、`reclaim`、`lockFileKit` 之 `removeOwnLockFile` | `[PR14]`、`[PR14b]`、`[PR16]`、`[PR17]`、`[PR17b]`、`[RA4]`、`[S-A7]` |
 | R-10 | 與多開: 已設 `E2E_PORT_OFFSET` 不換埠(`pinned`); `E2E_PORT_HOLD` 沿用(`inherited`); 多開配發走同一預約, 互相避開 | `reserveE2ePorts`、`runShardedE2e` | `[PR30]`～`[PR33]`、`[RA9]`、`[S-A4]`、`[S-A5]`、`[S-A6]` |
-| R-11 | 誤用即拋錯: 保留前已呼叫 `resolveE2ePort`／`createServiceManager`(否則換埠時常數過期); 不合法之基準埠或位移 | `reserveE2ePorts` | `[RA5]`、`[PR32]`、`[PR60]` |
+| R-11 | 誤用即拋錯: 保留前已呼叫 `resolveE2ePort`／`createServiceManager`(否則換埠時常數過期); 不合法之基準埠或位移. `resolveE2ePort` 只在回傳實際埠時登記為已取值(單一出口 `done`), 拋錯者不登記: 修正環境變數後仍可保留(2026-12-29) | `reserveE2ePorts`、`resolveE2ePort` | `[RA5]`、`[PR32]`、`[PR60]`; `unit-inputChecks` `[IC34]`、`[IC50]` |
 | R-12 | 已導入時管理器: restart 只殺身分已確認之監聽者, 其餘拋錯; 服務就緒前結束立即拋錯; 就緒後記入預約. 未導入者完全不變 | `createServiceManager` | `[PR82]`～`[PR84]`、`unit-serviceManager`(不動) |
 | R-13 | `noteOwn` 背景取樣不阻塞測試、不重疊, 只記存活者與其子孫之真實起始時間; `killOwnListeners` 只殺該埠之監聽者(完成之觀察點與重試見 R-28～R-35) | `makeHandle` | `[PR70]`～`[PR74]`、`[PR73b]` |
 | R-14 | 選項非預期值用預設(K3); 登錄目錄不可建立時警告並只靠實際綁定; 偵測子行程失敗時警告並照預約繼續 | `reserveE2ePorts`、`createE2ePortClaimer` | `[PR62]`、`[PR19]`、`[PR20]` |

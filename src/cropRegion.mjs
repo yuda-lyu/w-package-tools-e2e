@@ -1,5 +1,5 @@
 import sharp from 'sharp'
-import { clipRect } from './rectKit.mjs'
+import { clipRect, hasArea } from './rectKit.mjs'
 
 
 /**
@@ -9,7 +9,7 @@ import { clipRect } from './rectKit.mjs'
  *
  * @param {Buffer} buf 輸入PNG之Buffer
  * @param {Object} rect 輸入矩形物件{x,y,w,h}(buffer座標)
- * @returns {Promise} 回傳Promise，resolve回傳裁切後之PNG Buffer，矩形與圖片沒有交集(完全在圖外，或寬高不大於0)時reject
+ * @returns {Promise} 回傳Promise，resolve回傳裁切後之PNG Buffer，矩形與圖片沒有交集(完全在圖外、寬高不大於0，或座標、寬高不是數字)時reject
  * @example
  *
  * import cropRegion from 'w-package-tools-e2e/src/cropRegion.mjs'
@@ -19,10 +19,11 @@ import { clipRect } from './rectKit.mjs'
  */
 async function cropRegion(buf, rect) {
     let meta = await sharp(buf).metadata()
-    let { left, top, width, height } = clipRect(rect, meta.width, meta.height)
-    if (width <= 0 || height <= 0) {
+    let c = clipRect(rect, meta.width, meta.height)
+    if (!hasArea(c)) {
         throw new Error('cropRegion: invalid rect: must overlap the image')
     }
+    let { left, top, width, height } = c
     return await sharp(buf).extract({ left, top, width, height }).png().toBuffer()
 }
 

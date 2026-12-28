@@ -9,11 +9,16 @@ import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 let hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
 
 
+//檔名之序號: 同一行程內全部產生器共用(各自自 0 起算時, 共用 tmpDir 與 prefix 之兩個產生器會得到同名檔)
+let seq = 0
+
+
 /**
  * 建立臨時設定檔之產生器：以基底設定(JSON5)淺合併overrides後寫出純JSON，供e2e以不同設定重啟後端
  *
  * 落點須為測試中介資料目錄(例如test/_tmp，gitignore)，絕不可為AI暫存區./tmp(隨時被整個清除，後端讀不到設定即假失敗)。
- * 檔名為`settings-e2e-<pid>-<序號>.json`；cleanupTempSettings逐一刪除本產生器建立之檔案，目錄空了再刪目錄。
+ * 檔名為`settings-e2e-<pid>-<序號>.json`，序號由同一行程內之全部產生器共用，並以獨占方式建立(同名檔已存在者不覆寫，取下一號)，故多個產生器可共用同一個tmpDir；
+ * cleanupTempSettings逐一刪除本產生器建立之檔案(不動其他產生器與他人之檔)，目錄空了再刪目錄。
  * forbiddenKeys內之鍵不可覆寫(例如測試實例固定之port與log目錄)，覆寫即拋錯；陣列於建立時複製，其後改動傳入之陣列不影響保護
  * genTempSettings(overrides)之overrides須為一般物件(未給為{})，其他(null、字串、陣列、類別實例等)拋錯；只看其自有屬性。基底設定檔之內容亦須為物件，否則拋錯。皆先於任何寫入
  *
@@ -56,7 +61,6 @@ function createTempSettings(opt = {}) {
     if (!isestr(tmpDir)) {
         throw new Error('createTempSettings: invalid opt.tmpDir: must be a non-empty string')
     }
-    let seq = 0
     let files = []
 
     function genTempSettings(overrides = {}) {
@@ -75,10 +79,22 @@ function createTempSettings(opt = {}) {
         if (!fs.existsSync(tmpDir)) {
             fs.mkdirSync(tmpDir, { recursive: true })
         }
-        let p = path.join(tmpDir, `${prefix}-${process.pid}-${seq++}.json`)
-        fs.writeFileSync(p, JSON.stringify(merged, null, 2))
-        files.push(p)
-        return p
+        let text = JSON.stringify(merged, null, 2)
+        for (;;) {
+            let p = path.join(tmpDir, `${prefix}-${process.pid}-${seq++}.json`)
+            try {
+                fs.writeFileSync(p, text, { flag: 'wx' })
+            }
+            catch (err) {
+                //同名檔已存在(前一個同 PID 之行程所留, 或本套件之另一份副本所寫): 不覆寫, 取下一號
+                if (err.code === 'EEXIST') {
+                    continue
+                }
+                throw err
+            }
+            files.push(p)
+            return p
+        }
     }
 
     function cleanupTempSettings() {

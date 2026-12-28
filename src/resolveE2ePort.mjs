@@ -2,7 +2,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 
 
-//本行程已取過實際埠之基準埠: reserveE2ePorts 據以擋下「保留前已取值」(其後換埠時那些值會過期)
+//本行程已取過實際埠之基準埠: reserveE2ePorts 據以擋下「保留前已取值」(其後換埠時那些值會過期); 拋錯者沒有取得值, 不記
 export let resolvedBasePorts = new Set()
 
 
@@ -33,12 +33,16 @@ function resolveE2ePort(basePort, opt) {
     let rd = getOptReader('w-package-tools-e2e resolveE2ePort', opt)
     let env = rd('env', process.env, (v) => v !== null && typeof v === 'object', 'an object', 'process.env')
     let offsetEnv = rd('offsetEnv', 'E2E_PORT_OFFSET', (v) => typeof v === 'string' && v !== '', 'a non-empty string', 'E2E_PORT_OFFSET')
-    if (env === process.env && offsetEnv === 'E2E_PORT_OFFSET') {
-        resolvedBasePorts.add(Number(basePort))
+    //回傳實際埠之唯一出口: 記下已取值之基準埠
+    let done = (port) => {
+        if (env === process.env && offsetEnv === 'E2E_PORT_OFFSET') {
+            resolvedBasePorts.add(Number(basePort))
+        }
+        return port
     }
     let raw = env[offsetEnv]
     if (raw === undefined || raw === null || String(raw).trim() === '') {
-        return basePort
+        return done(basePort)
     }
 
     //訊息為固定詞彙, 不回顯輸入值(位移之環境變數值、基準埠、算得之埠; K9); 環境變數名稱只在其為一般識別字時寫入訊息
@@ -49,7 +53,7 @@ function resolveE2ePort(basePort, opt) {
     }
     let offset = Number(s)
     if (offset === 0) {
-        return basePort
+        return done(basePort)
     }
 
     //基準埠須為 1 至 65535 之整數(或其十進位數字字串, 去頭尾空白後轉換一次, K4); 陣列、布林、十六進位字串、BigInt 等非預期之值無效
@@ -60,7 +64,7 @@ function resolveE2ePort(basePort, opt) {
     if (!iseint(port, { use: 'port' })) {
         throw new Error(`resolveE2ePort: invalid ${name}: must be an offset that keeps the port at most 65535`)
     }
-    return port
+    return done(port)
 }
 
 

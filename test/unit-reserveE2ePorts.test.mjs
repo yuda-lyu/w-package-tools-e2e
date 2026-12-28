@@ -1691,25 +1691,38 @@ describe('reserveE2ePorts', function() {
             assert.strict.equal(spawned, 0)
         })
 
-        it('[PR81] 啟動過之服務再次 startServersOnce 而埠有回應: 照舊沿用(cleanup 後舊實例片刻才結束)', async function() {
-            let ready = false
-            let sm = createServiceManager({
-                ...baseOpt,
-                reservation: fakeRes(),
-                probe: async () => ready,
-                services: [{
-                    name: 'a',
-                    port: 19712,
-                    spawn: () => {
-                        ready = true
-                        return mkChild(1234)
-                    }
-                }],
-            })
-            await sm.startServersOnce()
-            sm.cleanup()
-            await sm.startServersOnce()
-            assert.strict.equal(sm.state('a').attempted, true)
+        it('[PR81] cleanup 後再啟動而埠有回應: 舊實例片刻才結束者等其放開埠再起新的; 上限內仍有回應者為他人, 拋錯不沿用; 上層保留者照舊沿用', async function() {
+            let run = async (linger, source) => {
+                let left = Infinity //還有幾次探測會有回應(Infinity 為一直有)
+                let ready = false
+                let spawned = 0
+                let sm = createServiceManager({
+                    ...baseOpt,
+                    portReleaseTimeoutMs: linger === Infinity ? 5 : 60000,
+                    reservation: fakeRes(source ? { source } : {}),
+                    probe: async () => ready && left-- > 0,
+                    services: [{
+                        name: 'a',
+                        port: 19712,
+                        spawn: () => {
+                            spawned++
+                            ready = true
+                            left = Infinity
+                            return mkChild(1234)
+                        }
+                    }],
+                })
+                await sm.startServersOnce()
+                sm.cleanup()
+                left = linger
+                await sm.startServersOnce()
+                assert.strict.equal(sm.state('a').attempted, true)
+                return spawned
+            }
+            assert.strict.equal(await run(0), 2, '已放開')
+            assert.strict.equal(await run(3), 2, '片刻才放開')
+            await assert.rejects(run(Infinity), /服務 a 之埠 19712 於保留後被他人占用.*不沿用、不下殺/s)
+            assert.strict.equal(await run(Infinity, 'inherited'), 1, '上層保留者')
         })
 
         it('[PR82] 服務就緒後記入保留; restart 亦同', async function() {

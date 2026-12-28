@@ -80,8 +80,8 @@ async function pollUntil(label, fn, opt) {
     let lastHung = false //最後一次判斷是否因期限而被放棄
     for (;;) {
         n++
-        //timeout 為 0(只判斷一次): 該次判斷仍須有時間完成, 以預設之逾時為上限
-        let remain = timeout > 0 ? Math.max(0, deadline - Date.now()) : DEFAULT_TIMEOUT_MS
+        //timeout 為 0(只判斷一次): 沒有剩餘時間可比, 該次判斷仍須有時間完成, 期限為所給之 attemptTimeout, 未給才取預設之逾時
+        let remain = timeout > 0 ? Math.max(0, deadline - Date.now()) : (attemptTimeout ?? DEFAULT_TIMEOUT_MS)
         //timeout、attemptTimeout 皆已限於 2^31-1 毫秒內, limit 不超過 setTimeout 之上限
         let limit = attemptTimeout ? Math.min(attemptTimeout, remain) : remain
         let ac = new AbortController()

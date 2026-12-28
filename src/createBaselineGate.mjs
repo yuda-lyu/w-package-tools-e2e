@@ -5,6 +5,8 @@ import { PNG } from 'pngjs'
 import sep from 'wsemi/src/sep.mjs'
 import findOrphanBaselines from './findOrphanBaselines.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
@@ -49,7 +51,7 @@ function readFlag(argv, flag) {
  * 與mocha REGEN型專案一致(2026-09-28前直跑型專案之產製端從不執行只比對案例)。
  * 孤兒檢查：給pathOf(或由runBaselineCase經usePathOf告知)時，finalize()以findOrphanBaselines靜態比對宣告圖鍵與標準圖目錄，有孤兒即拋錯並列出。
  * --write-mode：all(預設，全寫)、missing(只寫標準圖不存在者，追加案例用)、changed(只寫與現行標準圖差異超過容差或尺寸不同者，避免重寫已審過之圖)。
- * E2E_BASELINE_OUT_DIR：有值時寫檔改導至該目錄(等價驗證用)，比對端讀取之標準圖路徑不受影響。
+ * E2E_BASELINE_OUT_DIR：有值時寫檔改導至該目錄(等價驗證用)，比對端讀取之標準圖路徑不受影響；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)。
  * 已知缺陷：runBaselineCase於已知缺陷分支自動呼叫noteKnownDefect(lang,caseName,{keys,message,ref})，記下因缺陷未產之圖鍵(keys省略或null代表整案未產)；
  * finalize()不再把這類--names項目當成未命中(整案缺陷：該案被選中之全部項目；部分缺陷：命中keys所列缺陷步圖鍵之項目)，改於有紀錄時先以log印出「已知缺陷未產」摘要並回傳{knownDefects}；
  * 前段圖鍵由noteProduced判已產，不因缺陷步而放過；案例根本未執行(沒有紀錄)者仍視為未命中。自寫包裝若不經runBaselineCase須自行呼叫noteKnownDefect
@@ -95,8 +97,8 @@ function createBaselineGate(opt = {}) {
     let idPatternOpt = rd('idPattern', /^(E2E-\d+)(?=-|$)/, isreg, 'a RegExp', '/^(E2E-\\d+)(?=-|$)/')
     let idPattern = new RegExp(idPatternOpt.source, idPatternOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之複本(g 使 match 不回傳群組, y 自 lastIndex 起比對), 不改動使用端之正則
     let outDirEnv = rd('outDirEnv', 'E2E_BASELINE_OUT_DIR', isestr, 'a non-empty string', '\'E2E_BASELINE_OUT_DIR\'')
-    let threshold = rd.num('threshold', pixelmatchOpt.threshold, { min: 0, max: 1 }, 'a number from 0 to 1')
-    let maxDiffPixels = rd.num('maxDiffPixels', 100, { min: 0 }, 'a non-negative number')
+    let threshold = readThreshold(rd)
+    let maxDiffPixels = readMaxDiffPixels(rd)
     let logRaw = rd.read('log')
     let log = logRaw === undefined ? console.log : logRaw //未給取console.log; 給null(或非函數)為不印(isfun判定)
     let pathOf = rd('pathOf', null, isfun, 'a function', 'null')
@@ -143,6 +145,14 @@ function createBaselineGate(opt = {}) {
     }
 
     let outDir = env[outDirEnv] ? String(env[outDirEnv]) : null
+    if (outDir !== null) {
+        //輸出留給使用者自行清理: 於 Windows 另拒收其他程式無法開啟或刪除之名稱(同 runShardedE2e 之 outDir); 於建立時即拒, 不待整案跑完才於寫檔時失敗
+        //  環境變數名稱只在其為一般識別字時寫入訊息
+        let msg = chkPath(outDir, /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(outDirEnv) ? outDirEnv : 'opt.outDirEnv', { winName: true })
+        if (msg !== '') {
+            throw new Error(msg)
+        }
+    }
 
     //--names
     let tokens = readFlag(argv, '--names')

@@ -1270,6 +1270,53 @@ describe('unit-inputChecks', function() {
             assert.strictEqual(msgOf(() => resolveE2ePort(65500, { env: { 'BAD NAME!': '137' }, offsetEnv: 'BAD NAME!' })), 'resolveE2ePort: invalid offsetEnv: must be an offset that keeps the port at most 65535', '非識別字之變數名以 offsetEnv 代稱')
         })
 
+        it('[IC50] resolveE2ePort 拋錯者(位移無效、基準埠無效、超過 65535)沒有取得實際埠, 不登記: 修正後 reserveE2ePorts 不以「保留前已取值」拒絕; 取值成功之三種出口皆登記', function() {
+            let KEY = 'E2E_PORT_OFFSET'
+            let saved = process.env[KEY]
+            let setEnv = (v) => {
+                if (v === undefined) {
+                    delete process.env[KEY]
+                }
+                else {
+                    process.env[KEY] = v
+                }
+            }
+            try {
+                setEnv('abc')
+                assert.throws(() => resolveE2ePort(54321), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be a non-negative integer' })
+                setEnv('20000')
+                assert.throws(() => resolveE2ePort(54322), { message: 'resolveE2ePort: invalid E2E_PORT_OFFSET: must be an offset that keeps the port at most 65535' })
+                assert.throws(() => resolveE2ePort('0x10'), /^Error: resolveE2ePort: invalid basePort: /)
+                assert.deepStrictEqual([54321, 54322, 16].map((p) => resolvedBasePorts.has(p)), [false, false, false])
+                //三種成功之出口: 未給位移、位移 0、位移大於 0
+                for (let [p, v, want] of [[54331, undefined, 54331], [54332, '0', 54332], [54333, '7', 54340]]) {
+                    setEnv(v)
+                    assert.strictEqual(resolveE2ePort(p), want)
+                    assert.strictEqual(resolvedBasePorts.has(p), true, String(v))
+                }
+                //保留: 未登記者走到偵測(以注入之偵測拋錯停在此處, 不碰真實埠、不寫環境變數), 已登記者於偵測之前即以「保留前已取值」拒絕
+                setEnv(undefined)
+                let envBefore = JSON.stringify(process.env)
+                let n = 0
+                let reserve = (ports) => reserveE2ePorts(ports, {
+                    regDir: dirOf(),
+                    log: () => {},
+                    probe: () => {
+                        n++
+                        throw new Error('probe reached')
+                    },
+                })
+                assert.throws(() => reserve([54321, 54322]), (err) => !/已於保留前呼叫/.test(err.message))
+                assert.strictEqual(n, 1)
+                assert.throws(() => reserve([54321, 54331]), /^Error: reserveE2ePorts: resolveE2ePort\(54331\) .*已於保留前呼叫/)
+                assert.strictEqual(n, 1)
+                assert.strictEqual(JSON.stringify(process.env), envBefore)
+            }
+            finally {
+                setEnv(saved)
+            }
+        })
+
         it('[IC35] getOptReader 之警告詞彙(opt.debug 為 true): pidExists.kill、resolveE2ePort.env 與 offsetEnv 無效時, 以固定詞彙警告(含 tag、鍵、期望之種類、預設值描述; 不含輸入值)', function() {
             let KEY = 'E2E_PORT_OFFSET'
             let saved = process.env[KEY]

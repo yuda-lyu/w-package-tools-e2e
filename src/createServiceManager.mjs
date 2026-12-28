@@ -58,7 +58,7 @@ function withPort(o, port) {
  * 埠位移(多開臨時實例)：services[].port為基準埠，實際埠＝resolveE2ePort(基準埠)(環境變數E2E_PORT_OFFSET，未設為0即原值)；
  * 探測、就緒逾時與日誌、killListeners皆用實際埠；spawn與beforeSpawn之參數物件另帶port(實際埠；不可列舉屬性，以解構或o.port取用，物件之鍵集合同前版)，專案以之啟動服務(命令列參數或環境變數)；
  * url給字串者其埠(含協定預設埠80/443)須等於基準埠(位移時改為實際埠，不等即拋錯，免探測到他實例)，給函數(port)=>網址者以實際埠呼叫；portOf(name)回傳實際埠(不可列舉屬性)
- * 已導入reserveE2ePorts(本行程有保留)時另有：①埠於保留後被他人占用不沿用，拋錯寫明占用者；②restart要殺非自建之監聽者時，只殺身分已確認屬本實例者(reservation.killOwnListeners)，其餘拋錯寫明占用者；③服務於就緒前結束即拋錯，不等到逾時；④就緒逾時之訊息寫明該埠之占用者。就緒後把服務行程記入預約(noteOwn)，供下次開跑依身分清除殘留
+ * 已導入reserveE2ePorts(本行程有保留)時另有：①埠於保留後被他人占用不沿用，拋錯寫明占用者(本行程所起而剛收回者，先等其放開埠，上限portReleaseTimeoutMs，仍有回應者才視為他人)；②restart要殺非自建之監聽者時，只殺身分已確認屬本實例者(reservation.killOwnListeners)，其餘拋錯寫明占用者；③服務於就緒前結束即拋錯，不等到逾時；④就緒逾時之訊息寫明該埠之占用者。就緒後把服務行程記入預約(noteOwn)，供下次開跑依身分清除殘留
  *
  * 設定物件opt須為一般物件(原型為Object.prototype或null，只讀其自有屬性、每鍵只讀一次)；非一般物件(陣列、函數、類別實例等)視為未給，因必給之opt.services缺而拋錯。
  * 各鍵給了而無效者視為未給、改用預設(不報錯；opt.debug為true時另輸出不含值之警告)，例外為services、failureMode、killTree、killListeners、reservation(決定失敗語意與下殺之執行者、範圍)：給了而無效(含存取器讀取拋錯)即拋錯，訊息為createServiceManager: invalid opt.<鍵>: must be <種類>。
@@ -194,9 +194,17 @@ function createServiceManager(opt = {}) {
         }
         return r
     }
+    //各服務之狀態: proc 為自建而尚未收回之行程; spawned 為「埠之回應可能來自本行程所起者」(起行程時設, 收回時清, 不隨 proc 推定: spawn 可能沒有回傳行程物件);
+    //  reaped 為曾收回自建行程而尚未等過其放開埠; pm 為 startServersOnce 之啟動(只試一次), busy 為進行中之啟動或重啟
     let states = {}
     for (let s of svcs) {
-        states[s.name] = { proc: null, pm: null, busy: null }
+        states[s.name] = { proc: null, spawned: false, reaped: false, pm: null, busy: null }
+    }
+    //自建行程已收回(結束或放棄): 其後該埠有回應者不是本行程所起, 或為片刻才結束之舊實例
+    let forget = (st) => {
+        st.reaped = st.reaped || st.spawned
+        st.proc = null
+        st.spawned = false
     }
     let byName = (name) => {
         let s = svcs.find((x) => x.name === name)
@@ -307,7 +315,7 @@ function createServiceManager(opt = {}) {
                     killTree(child)
                 }
                 catch (e2) {}
-                st.proc = null
+                forget(st)
             }
             checkGen(svc, g)
             throw err
@@ -315,7 +323,7 @@ function createServiceManager(opt = {}) {
         noteOwn(st, svc)
     }
 
-    async function waitReleased(svc, g) {
+    async function waitReleased(svc, g, say = log) {
         let start = Date.now()
         do {
             let up = await probeFn(svc)
@@ -329,7 +337,7 @@ function createServiceManager(opt = {}) {
             await sleep(portReleasePollMs)
             checkGen(svc, g)
         } while (Date.now() - start < portReleaseTimeoutMs)
-        log(`[e2e-setup] port ${svc.port} 於 ${portReleaseTimeoutMs}ms 內仍有回應, 照常繼續`)
+        say(`[e2e-setup] port ${svc.port} 於 ${portReleaseTimeoutMs}ms 內仍有回應, 照常繼續`)
         return false
     }
 
@@ -338,10 +346,16 @@ function createServiceManager(opt = {}) {
         checkGen(svc, g)
         let up = await probeFn(svc)
         checkGen(svc, g)
+        let res = resOf()
+        //本行程保留時已驗證此埠可綁定, 且沒有自己所起而尚未收回之服務(未起過, 或已由 cleanup、啟動失敗、restart 收回): 有回應者為他人, 沿用就是打到別人的服務
+        let foreign = !!res && res.source === 'auto' && !st.spawned
+        if (up && foreign && st.reaped) {
+            //剛收回之自建行程可能片刻才放開埠: 同 restart 先等一次, 不把它當成他人
+            up = !(await waitReleased(svc, g, () => {}))
+            st.reaped = false
+        }
         if (up) {
-            //本行程保留時已驗證此埠可綁定且尚未啟動過服務: 有回應者必為他人, 沿用就是打到別人的服務
-            let res = resOf()
-            if (res && res.source === 'auto' && !st.spawned) {
+            if (foreign) {
                 throw new Error(`服務 ${svc.name} 之埠 ${svc.port} 於保留後被他人占用(${ownersOf(svc.port)}), 不沿用、不下殺; 重跑即重選埠`)
             }
             log(`[e2e-setup] ${svc.name} already running on ${svc.port}, reusing`)
@@ -463,7 +477,7 @@ function createServiceManager(opt = {}) {
                 await waitReleased(svc, g)
             }
         }
-        st.proc = null
+        forget(st) //其後之 beforeSpawn、spawn 拋錯者亦不留「起過」之記號
         await launch(svc, { phase: 'restart', args, env: env ? { ...process.env, ...env } : process.env, hookArg }, g)
     }
 
@@ -476,8 +490,8 @@ function createServiceManager(opt = {}) {
                     killTree(st.proc)
                 }
                 catch (err) {}
-                st.proc = null
             }
+            forget(st)
             st.pm = null
             st.busy = null
         }

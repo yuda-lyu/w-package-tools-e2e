@@ -1,3 +1,6 @@
+import releaseHandle from './releaseHandle.mjs'
+
+
 /**
  * 以真人鍵盤輸入文字至輸入框(Pattern D)，供Vue v-model等受控輸入框
  *
@@ -26,7 +29,12 @@ async function typeIntoInput(page, locator, value) {
         await locator.click()
         //驗證焦點落在該輸入框
         let handle = await locator.elementHandle()
-        await page.waitForFunction((el) => document.activeElement === el, handle, { timeout: 3000 })
+        try {
+            await page.waitForFunction((el) => document.activeElement === el, handle, { timeout: 3000 })
+        }
+        finally {
+            await releaseHandle(handle)
+        }
         //清空既有值
         let cur = await locator.inputValue()
         if (cur) {

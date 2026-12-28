@@ -377,8 +377,11 @@ describe('標準圖寫檔入口(預設寫檔、存在判定、opt 讀取)', func
             assert.strict.deepStrictEqual([r.written, r.reason, w.calls.length], [true, 'diff=50px', 1], '上限 7 小於 50 像素差, 應寫')
         })
 
-        it('[BW15] maxDiffPixels(一般鍵)無效取預設 100(不拋錯): 負數、小數、NaN、Infinity、非數字字串、布林、陣列、物件; 數字字串採用其整數值', function() {
-            for (let bad of [-1, 1.5, NaN, Infinity, 'x', '', true, false, [], {}, 2 ** 53]) {
+        it('[BW15] maxDiffPixels(一般鍵)無效取預設 100(不拋錯): 負數、NaN、Infinity、非數字字串、布林、陣列、物件; 不小於 0 之有限數字(含小數)與數字字串採用其值(同比對端)', function() {
+            for (let [v, want] of [[1.5, 1.5], ['1.5', 1.5], [0.5, 0.5], [2 ** 53, 2 ** 53]]) {
+                assert.strict.deepStrictEqual(resolveKeepSame({ keepSame: true, env: {}, maxDiffPixels: v }), { keepSame: true, keepMaxDiff: want }, `maxDiffPixels=${String(v)}`)
+            }
+            for (let bad of [-1, -0.5, NaN, Infinity, 'x', '', true, false, [], {}]) {
                 assert.strict.deepStrictEqual(resolveKeepSame({ keepSame: true, env: {}, maxDiffPixels: bad }), { keepSame: true, keepMaxDiff: 100 }, `maxDiffPixels=${String(bad)}`)
             }
             assert.strict.deepStrictEqual(resolveKeepSame({ keepSame: true, env: {}, maxDiffPixels: '50' }), { keepSame: true, keepMaxDiff: 50 })

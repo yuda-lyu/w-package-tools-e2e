@@ -12,7 +12,6 @@ import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isFileName from 'wsemi/src/isFileName.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
-import isPathInside from 'wsemi/src/isPathInside.mjs'
 import sleepSync from './sleepSync.mjs'
 
 
@@ -46,6 +45,33 @@ function badNameOf(to) {
     let isWin = process.platform === 'win32'
     let segs = to.slice(path.parse(to).root.length).split(path.sep)
     return segs.find((s) => !isFileName(s, { win32Strict: true }) || (isWin ? s.length : Buffer.byteLength(s)) > NAME_MAX) ?? null
+}
+
+
+//各路徑之上層有無同批之另一個: 回傳同長陣列, 各元素為 ps(絕對路徑)中嚴格位於其上層者之最小序號, 沒有者為 -1
+//  逐層往上查表, 不兩兩比對(標籤數多時耗時依標籤數平方成長); Windows 不分大小寫, 長路徑前綴視同沒有
+function ancestorsOf(ps) {
+    let isWin = process.platform === 'win32'
+    let keys = ps.map((p) => {
+        let q = path.resolve(p)
+        return isWin ? q.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i, '').toLowerCase() : q
+    })
+    let first = new Map()
+    keys.forEach((k, i) => {
+        if (!first.has(k)) {
+            first.set(k, i)
+        }
+    })
+    return keys.map((k) => {
+        let r = -1
+        for (let up = path.dirname(k); up !== k; k = up, up = path.dirname(k)) {
+            let i = first.get(up)
+            if (i !== undefined && (r < 0 || i < r)) {
+                r = i
+            }
+        }
+        return r
+    })
 }
 
 
@@ -307,14 +333,14 @@ async function acceptPendingShots(opt = {}) {
         seen.set(k, p.label)
     }
     //每一張之資料夾須已存在或可建立, 且不得為同批另一張之標準圖檔(兩張皆尚不存在時, 先寫入者使後寫入者無法建立資料夾)
-    let positions = plan.map((p) => fsRealPath(p.to) ?? p.to)
+    let uppers = ancestorsOf(plan.map((p) => fsRealPath(p.to) ?? p.to))
     plan.forEach((p, i) => {
         let fdBlock = blockedBy(p.to)
         if (fdBlock !== null) {
             problems.push(`${p.label}: 正式標準圖 ${p.to} 之資料夾不存在且無法建立(${fdBlock} 為目標不存在之連結, 或不是資料夾)，請先修好該路徑`)
             return
         }
-        let k = positions.findIndex((q) => isPathInside(q, positions[i]))
+        let k = uppers[i]
         if (k >= 0) {
             problems.push(`${p.label}: 正式標準圖 ${p.to} 之資料夾與 ${plan[k].label} 之標準圖檔 ${plan[k].to} 為同一路徑，請先修好其一`)
         }

@@ -6,12 +6,16 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import assertBaselineMatch from '../src/assertBaselineMatch.mjs'
 import createBaselineGate from '../src/createBaselineGate.mjs'
 import reviewPendingShots from '../src/reviewPendingShots.mjs'
+import writeBaselineIfChanged from '../src/writeBaselineIfChanged.mjs'
+import runBaselineCase from '../src/runBaselineCase.mjs'
 
 
 //maxDiffPixels 之統一語意(使用端之回饋 2026-12-21 第三輪甲段, 任務 3(c)): 不小於 0 之有限數字才有效(0 有效、只容許零個真不同像素),
 //負數、Infinity、NaN、字串、null 皆為無效而取預設 100(不拋錯; opt.debug 恰為 true 時以 funLog 輸出不含值之警告)
-//compareImageDirs 另由 unit-compareImageDirsExt 逐案釘住; 本檔釘住其餘三處讀取者: assertBaselineMatch、createBaselineGate(write-mode=changed)、reviewPendingShots(NOISE 判定)
-//各站以「真不同像素數 n(0、1、5、6、100、101)是否在容差內」之判定表驅動, 同一張表套到三站(接線逐點測)
+//compareImageDirs 另由 unit-compareImageDirsExt 逐案釘住; 本檔釘住其餘讀取者: assertBaselineMatch、createBaselineGate(write-mode=changed)、reviewPendingShots(NOISE 判定)、
+//writeBaselineIfChanged(有變更才改寫之保留上限)、runBaselineCase(兩端各一)
+//六站共用內部模組 src/compareTolKit.mjs 之 readMaxDiffPixels; 各自另立判準者, 小數或數字字串之列即轉紅
+//各站以「真不同像素數 n(0、1、2、5、6、100、101)是否在容差內」之判定表驅動, 同一張表套到各站(接線逐點測)
 
 
 let fdTmp = path.resolve('./test/_tmp/maxDiffPixels')
@@ -39,7 +43,7 @@ function png(n) {
 }
 
 let fpBase = path.join(fdTmp, 'base.png')
-let NS = [0, 1, 5, 6, 100, 101]
+let NS = [0, 1, 2, 5, 6, 100, 101]
 
 //opt.maxDiffPixels 之各種給法 → 實際容差
 let TABLE = [
@@ -47,6 +51,8 @@ let TABLE = [
     { title: '數字 5', opt: { maxDiffPixels: 5 }, eff: 5 },
     { title: '數字 0(有效: 只容許零個真不同像素)', opt: { maxDiffPixels: 0 }, eff: 0 },
     { title: '數字 100(同預設)', opt: { maxDiffPixels: 100 }, eff: 100 },
+    { title: '小數 1.5(有效)', opt: { maxDiffPixels: 1.5 }, eff: 1.5 },
+    { title: '數字字串 1.5(有效)', opt: { maxDiffPixels: '1.5' }, eff: 1.5 },
     { title: '負數 -1(無效)→ 預設 100', opt: { maxDiffPixels: -1 }, eff: 100 },
     { title: '負數 -0.5(無效)→ 預設 100', opt: { maxDiffPixels: -0.5 }, eff: 100 },
     { title: 'Infinity(無效)→ 預設 100', opt: { maxDiffPixels: Infinity }, eff: 100 },
@@ -108,10 +114,37 @@ let SITES = {
             await reviewPendingShots({ pendingDir: path.join(fdTmp, 'pending-none'), ...opt })
         },
     },
+    writeBaselineIfChanged: {
+        tag: '[w-package-tools-e2e writeBaselineIfChanged]',
+        within: async (n, opt) => {
+            let r = await writeBaselineIfChanged(png(n), fpBase, { keepSame: true, env: {}, writeFile: () => {}, ...opt })
+            return !r.written
+        },
+        warns: async (opt) => {
+            await writeBaselineIfChanged(png(0), fpBase, { keepSame: true, env: {}, writeFile: () => {}, ...opt })
+        },
+    },
 }
 
 
-describe('maxDiffPixels 之統一語意(assertBaselineMatch、createBaselineGate、reviewPendingShots)', function() {
+//runBaselineCase 之一端: 截圖有 n 個真不同像素; 回傳是否在容差內(產製端為保留, 比對端為通過)
+let caseOf = (mode, n, opt) => runBaselineCase({
+    mode,
+    lang: 'eng',
+    name: 'E2E-001',
+    launch: async () => ({ close: async () => {} }),
+    openPage: async () => ({}),
+    run: async () => ({ a: png(n) }),
+    pathOf: () => fpBase,
+    writeFile: () => {},
+    log: () => {},
+    env: { E2E_BASELINE_KEEP_SAME: '1' },
+    pendingDir: path.join(fdTmp, 'pending-case'),
+    ...opt,
+})
+
+
+describe('maxDiffPixels 之統一語意(assertBaselineMatch、createBaselineGate、reviewPendingShots、writeBaselineIfChanged、runBaselineCase)', function() {
 
     before(function() {
         fs.rmSync(fdTmp, { recursive: true, force: true })
@@ -157,5 +190,75 @@ describe('maxDiffPixels 之統一語意(assertBaselineMatch、createBaselineGate
 
         })
     }
+
+    describe('runBaselineCase', function() {
+
+        for (let row of TABLE) {
+            it(`[MD-C] ${row.title}: 產製端(有變更才改寫)與比對端同為容差 ${row.eff}`, async function() {
+                for (let n of NS) {
+                    let r = await caseOf('regen', n, row.opt)
+                    let ok = await caseOf('compare', n, row.opt).then(() => true, (err) => {
+                        assert.ok(/> maxDiffPixels=/.test(err.message), `非預期之錯誤: ${err.message}`)
+                        return false
+                    })
+                    assert.deepStrictEqual([r.kept.length === 1, ok], [n <= row.eff, n <= row.eff], `n=${n}`)
+                }
+            })
+        }
+
+        it('[MD-D] 自訂 match 而啟用有變更才改寫: maxDiffPixels 給了而無效者同未給, 於開瀏覽器前拒絕; 有效者(含 0、小數、數字字串)放行', async function() {
+            let launched = 0
+            let run = (v) => caseOf('regen', 0, {
+                match: () => {},
+                maxDiffPixels: v,
+                launch: async () => {
+                    launched++
+                    return { close: async () => {} }
+                },
+            })
+            let M = { message: 'runBaselineCase: invalid opt.keepMaxDiff: must be given as the tolerance of the custom opt.match (or give opt.maxDiffPixels or E2E_BASELINE_KEEP_MAXDIFF)' }
+            for (let bad of [undefined, null, '', ' ', 'abc', -1, NaN, Infinity, true, [], {}]) {
+                await assert.rejects(run(bad), M, String(bad))
+            }
+            assert.strict.equal(launched, 0)
+            for (let good of [0, 1.5, '1.5', 100]) {
+                assert.deepStrictEqual((await run(good)).kept, ['a'], String(good))
+            }
+            //以 keepMaxDiff 明給保留上限者, 不必另給 maxDiffPixels
+            assert.deepStrictEqual((await caseOf('regen', 5, { match: () => {}, keepMaxDiff: 5 })).kept, ['a'])
+            assert.deepStrictEqual((await caseOf('regen', 6, { match: () => {}, keepMaxDiff: 5 })).kept, [])
+        })
+
+        it('[MD-E] 保留上限於組態檢查時定案: 執行途中環境變數改變者, 寫檔仍以原上限判定', async function() {
+            let env = { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: '5' }
+            let run = async (n) => (await caseOf('regen', n, {
+                env,
+                run: async () => {
+                    env.E2E_BASELINE_KEEP_MAXDIFF = '1000'
+                    env.E2E_BASELINE_KEEP_SAME = '0'
+                    return { a: png(n) }
+                },
+            })).kept
+            assert.deepStrictEqual(await run(5), ['a'])
+            Object.assign(env, { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: '5' })
+            assert.deepStrictEqual(await run(6), [])
+            //給了 env 者, 本行程實際之環境變數亦不參與判定
+            let prev = process.env.E2E_BASELINE_KEEP_MAXDIFF
+            process.env.E2E_BASELINE_KEEP_MAXDIFF = '1000'
+            try {
+                Object.assign(env, { E2E_BASELINE_KEEP_SAME: '1', E2E_BASELINE_KEEP_MAXDIFF: '5' })
+                assert.deepStrictEqual(await run(6), [])
+            }
+            finally {
+                if (prev === undefined) {
+                    delete process.env.E2E_BASELINE_KEEP_MAXDIFF
+                }
+                else {
+                    process.env.E2E_BASELINE_KEEP_MAXDIFF = prev
+                }
+            }
+        })
+
+    })
 
 })

@@ -6,6 +6,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import { activeBaselineCollector } from './createBaselineCollector.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
+import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 
 
 /**
@@ -29,7 +30,7 @@ import pixelmatchOpt from './pixelmatchOpt.mjs'
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給)，只讀其自有屬性；非一般物件(陣列、函數、類別實例、已撤銷之Proxy等)因含嚴格鍵pendingDir而拋錯`assertBaselineMatch: invalid opt: must be a readable object`，先於任何寫入，預設{}
  * @param {Number} [opt.maxDiffPixels=100] 輸入容許之真不同像素數(不小於0之有限數字或十進位數字字串)，非預期(含Infinity)視為未給，預設100
  * @param {Number} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(0至1之數字或十進位數字字串)，非預期視為未給，預設0.1
- * @param {String} [opt.pendingDir='./testPending'] 輸入失敗證據目錄字串(寫入目標，嚴格)，給了而非非空字串或含NUL即拋錯，預設'./testPending'
+ * @param {String} [opt.pendingDir='./testPending'] 輸入失敗證據目錄字串(寫入目標，嚴格)，給了而非非空字串或含NUL即拋錯；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設'./testPending'
  * @param {Number} [opt.headroomRatio=0.5] 輸入餘裕告警比例(不小於0之有限數字)，通過但真不同像素數大於maxDiffPixels乘此比例時告警，非預期視為未給，預設0.5；設為1以上即不告警
  * @param {Function} [opt.warn=console.warn] 輸入告警輸出函數，非函數視為未給，預設console.warn
  * @param {Boolean|Object} [opt.collect] 輸入收集模式設定，未給代表依作用中收集器是否啟用、true代表用作用中收集器、false代表不收集、收集器物件代表用之，預設未給
@@ -50,13 +51,13 @@ function assertBaselineMatch(buf, baselinePath, label = '', opt = {}) {
     //pendingDir為失敗證據之寫入目標: 給了而無效(非字串、空字串、含NUL)或opt非一般物件即拒, 先於任何寫入(不靜默改寫到預設夾)
     let pendingDir
     try {
-        pendingDir = rd.strictPath('pendingDir', './testPending')
+        pendingDir = rd.strictPath('pendingDir', './testPending', { winName: true })
     }
     catch (err) {
         throw new Error(`assertBaselineMatch: ${err.message}`)
     }
-    let maxDiffPixels = rd.num('maxDiffPixels', 100, { min: 0 }, 'a non-negative number')
-    let threshold = rd.num('threshold', pixelmatchOpt.threshold, { min: 0, max: 1 }, 'a number from 0 to 1')
+    let maxDiffPixels = readMaxDiffPixels(rd)
+    let threshold = readThreshold(rd)
     let headroomRatio = rd.num('headroomRatio', 0.5, { min: 0 }, 'a non-negative number')
     let warn = rd('warn', console.warn, isfun, 'a function', 'console.warn')
     let collect = rd.read('collect')

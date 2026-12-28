@@ -6,7 +6,7 @@ import openCasePage from './openCasePage.mjs'
 import assertBaselineMatch from './assertBaselineMatch.mjs'
 import createBaselineCollector, { activeBaselineCollector, insideEnabledCollect, runOutsideCollector, runTaggedCall } from './createBaselineCollector.mjs'
 import writeBaselineIfChanged, { resolveKeepSame, writeBaselineFile } from './writeBaselineIfChanged.mjs'
-import pixelmatchOpt from './pixelmatchOpt.mjs'
+import { hasMaxDiffPixels, readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
@@ -39,7 +39,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 外層已有收集範圍(巢狀呼叫)時：產製端拋錯(互斥)；未啟用收集之比對端遮蔽外層(本案例照常首張不符即拋)。
  * 有變更才改寫(keepSame，預設依環境變數E2E_BASELINE_KEEP_SAME==='1'；keepMaxDiff預設依E2E_BASELINE_KEEP_MAXDIFF，再預設為maxDiffPixels；只用於產製端)：
  * 寫檔經writeBaselineIfChanged，以compareBuf(比對端覆蓋)與maxDiffPixels/threshold(比對端容差)判定，相同者[keep]不改寫；transient所列之暫時狀態圖既有者不改寫；
- * 配自訂match時須明給maxDiffPixels或keepMaxDiff(套件看不到自訂match之容差)；gate之--write-mode changed之容差判定由此取代(未啟用時同步逐張寫出，時序同前版)。
+ * 配自訂match時須明給maxDiffPixels或keepMaxDiff(套件看不到自訂match之容差；maxDiffPixels無效者視同未給)；gate之--write-mode changed之容差判定由此取代(未啟用時同步逐張寫出，時序同前版)。
  * 比對端覆蓋(compareBuf)：給定時比對端先以之處理當次截圖再交match(標準圖不存在時不呼叫)，有變更才改寫之判定亦用同一函數，使兩端覆蓋必然一致
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(未給或null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，一般之鍵視為未給而取預設，必給之鍵因此缺漏而拋錯)，只讀其自有屬性；pendingDir為證據寫入目標，給了而無效或opt非一般物件即拒絕(invalid opt.pendingDir／invalid opt: must be a readable object，先於prepare與開瀏覽器)，其餘選項給了而無效(型別不符、超出範圍)取預設、不拋錯
@@ -67,12 +67,12 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，預設writeBaselineFile(以原子寫入，先寫同資料夾暫存檔再改名，上層資料夾不存在時建立，失敗以固定訊息拋錯)
  * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
  * @param {Boolean} [opt.collect] 輸入比對端是否用收集模式布林值，恰為布林才採用(非布林如字串'false'視為未給)，預設依環境變數E2E_COLLECT==='1'
- * @param {String} [opt.pendingDir='./testPending'] 輸入證據目錄字串(未自訂match時傳給預設比對；收集模式之案例清單與證據同處，皆無證據時落此)，預設'./testPending'
+ * @param {String} [opt.pendingDir='./testPending'] 輸入證據目錄字串(未自訂match時傳給預設比對；收集模式之案例清單與證據同處，皆無證據時落此)；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設'./testPending'
  * @param {Boolean} [opt.keepSame] 輸入產製端是否有變更才改寫布林值，恰為布林才採用(非布林如字串'false'視為未給)，預設依環境變數E2E_BASELINE_KEEP_SAME==='1'
  * @param {Number} [opt.keepMaxDiff] 輸入有變更才改寫之保留差異上限，預設依環境變數E2E_BASELINE_KEEP_MAXDIFF，再預設為maxDiffPixels；0代表只保留RGBA完全相同者
  * @param {Array|Function} [opt.transient=null] 輸入暫時狀態圖之圖鍵陣列或判斷函數(lang,圖鍵)=>Boolean，有變更才改寫時既有者不改寫，預設null
  * @param {Function} [opt.compareBuf=null] 輸入比對端覆蓋函數async(buf,baselinePath,ctx)=>Buffer，預設null代表不覆蓋
- * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(有變更才改寫判定用；未自訂match時亦為比對容差)，預設100
+ * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(有變更才改寫判定用；未自訂match時亦為比對容差；不小於0之有限數字或其十進位數字字串，兩端同一讀法)，無效取預設，預設100
  * @param {Number} [opt.threshold=0.1] 輸入比對端pixelmatch色差門檻(同上)，預設0.1
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env
  * @returns {Promise} 回傳Promise，resolve回傳物件{status,shots,written,kept,skipped}，status為'regen'、'compare'、'compareOnly'或'knownDefect'；部分已知缺陷時另帶defectStages(缺陷步圖鍵陣列)，shots為前段圖鍵
@@ -120,7 +120,7 @@ function runCase(opt) {
     //pendingDir 為證據之寫入目標(K3 之例外): 給了而無效(非字串、空字串、含 NUL 等)或 opt 非一般物件(V4)即拒絕(先於 prepare、開瀏覽器與任何寫入)
     let pendingDir = null
     try {
-        pendingDir = rd.strictPath('pendingDir', './testPending')
+        pendingDir = rd.strictPath('pendingDir', './testPending', { winName: true })
     }
     catch (err) {
         throw new Error(`runBaselineCase: ${err.message}`)
@@ -150,8 +150,8 @@ function runCase(opt) {
     let log = rd('log', console.log, isfun, 'a function', 'console.log')
     let transient = rd.read('transient') ?? null
     let compareBuf = rd.read('compareBuf') ?? null
-    let maxDiffPixels = rd.read('maxDiffPixels') ?? 100
-    let threshold = rd.read('threshold') ?? pixelmatchOpt.threshold
+    let maxDiffPixels = readMaxDiffPixels(rd)
+    let threshold = readThreshold(rd)
     let env = rd('env', process.env, (v) => v !== null && typeof v === 'object', 'an object', 'process.env')
     //未自訂 match 而給了容差或 pendingDir 者, 預設比對以之(與有變更才改寫之判定、收集模式之案例清單一致)
     let matchOpt = {}
@@ -178,9 +178,10 @@ function runCase(opt) {
     }
     let keepMaxDiffRaw = rd.read('keepMaxDiff')
     let keep = mode === 'regen' ? resolveKeepSame({ keepSame: rd.read('keepSame'), keepMaxDiff: keepMaxDiffRaw, maxDiffPixels, env }) : { keepSame: false, keepMaxDiff: null }
-    //自訂 match 之容差與覆蓋套件看不到: 啟用有變更才改寫時須明給保留上限(maxDiffPixels 或 keepMaxDiff／E2E_BASELINE_KEEP_MAXDIFF; null 與空字串同未給, 與 resolveKeepSame 一致), 免保留後比對仍失敗
+    //自訂 match 之容差與覆蓋套件看不到: 啟用有變更才改寫時須明給保留上限(maxDiffPixels 或 keepMaxDiff／E2E_BASELINE_KEEP_MAXDIFF; null 與空字串同未給, 與 resolveKeepSame 一致;
+    //  maxDiffPixels 給了而無效者其容差為預設 100, 亦同未給), 免保留後比對仍失敗
     let given = (v) => v !== undefined && v !== null && String(v).trim() !== ''
-    if (keep.keepSame && rd.read('match') && !given(rd.read('maxDiffPixels')) && !given(keepMaxDiffRaw) && !given(env.E2E_BASELINE_KEEP_MAXDIFF)) {
+    if (keep.keepSame && rd.read('match') && !hasMaxDiffPixels(rd) && !given(keepMaxDiffRaw) && !given(env.E2E_BASELINE_KEEP_MAXDIFF)) {
         throw new Error('runBaselineCase: invalid opt.keepMaxDiff: must be given as the tolerance of the custom opt.match (or give opt.maxDiffPixels or E2E_BASELINE_KEEP_MAXDIFF)')
     }
     if (transient !== null && !Array.isArray(transient) && !isfun(transient)) {
@@ -263,13 +264,14 @@ function runCase(opt) {
                     finish(s, reason, { written: true, reason: '' })
                     continue
                 }
+                //保留上限已於開案時定案(keep): 由 maxDiffPixels 交下(可為小數, keepMaxDiff 只收整數), env 給空物件使其不再依環境變數改變
                 let pm = writeBaselineIfChanged(s.buf, base, {
                     outPath: target,
                     keepSame: true,
-                    keepMaxDiff: keep.keepMaxDiff,
+                    env: {},
                     transient: isTransient(s.key),
                     toCompare: compareBuf ? (b, p) => compareBuf(b, p, ctx) : null,
-                    maxDiffPixels,
+                    maxDiffPixels: keep.keepMaxDiff,
                     threshold,
                     writeFile,
                 })

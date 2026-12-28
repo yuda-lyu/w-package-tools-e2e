@@ -1,5 +1,5 @@
 import sharp from 'sharp'
-import { clipRect } from './rectKit.mjs'
+import { clipRect, hasArea } from './rectKit.mjs'
 
 
 /**
@@ -11,7 +11,7 @@ import { clipRect } from './rectKit.mjs'
  * @param {Buffer} overlayBuf 輸入要貼上之小圖PNG Buffer
  * @param {Number} left 輸入貼上位置左緣像素
  * @param {Number} top 輸入貼上位置上緣像素
- * @returns {Promise} 回傳Promise，resolve回傳貼上後之PNG Buffer，貼上位置完全在圖外時回傳原buffer
+ * @returns {Promise} 回傳Promise，resolve回傳貼上後之PNG Buffer，貼上位置完全在圖外或不是數字時回傳原buffer
  * @example
  *
  * import overlayImageAt from 'w-package-tools-e2e/src/overlayImageAt.mjs'
@@ -23,7 +23,7 @@ async function overlayImageAt(buf, overlayBuf, left, top) {
     let meta = await sharp(buf).metadata()
     let oMeta = await sharp(overlayBuf).metadata()
     let c = clipRect({ x: left, y: top, w: oMeta.width, h: oMeta.height }, meta.width, meta.height)
-    if (c.width <= 0 || c.height <= 0) {
+    if (!hasArea(c)) {
         return buf
     }
     let ov = overlayBuf
