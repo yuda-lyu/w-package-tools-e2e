@@ -23,8 +23,8 @@
 - **R2 頁面無 WDrawer 立即放行**;**逾時(預設 10000ms)不拋錯**;簽名不變(新增 `opt.selector`).
 - **R3 值域篩選維持**: 命中元素之 `state` 須為 `hidden|opening|opened|hiding` 才計入;全部為 `opened`/`hidden` 才放行(多個抽屜全部落定).
 - **R4 `opt.selector` 取代預設而非疊加**: 理由—①預設選擇器依元件內部屬性,失效時靜默放行,使用端須能立即改傳而不等套件升版;②使用端可能有非 w-component-vue 之自家元件以 `state` 表示過場(傳 `'[state]'` 即還原舊行為);③提出方(使用端)建議二選一之一即呼叫端傳入選擇器.
-- **R4b `opt` 之非預期輸入一律視為未給、改用預設,不拋錯**(dspec〈輸入參數之檢測機制〉K3、V4、V5、V11;pte35b 2026-11-01 由「拋錯」改):①`selector` 非字串、空白字串、無法被瀏覽器解析 → 預設選擇器(解析以頁內 `document.querySelector` 試一次,頁面不可用時視為可解析);②`timeout` 須為大於 0 且不超過 2147483647 之有效數字(wsemi `isenum(v, { gt: 0, max: 2147483647 })`,數字或數字字串,轉換後才使用〔K4〕),否則 10000——0 不收(Playwright 的 0 是永不逾時,會永遠等);③`opt` 為 `undefined`、`null` 或非一般物件(陣列、類別實例、Date、數字、字串、函數)→ 整份視為 `{}`(此時讀不到 `debug`,不警告);④各鍵 `undefined`／`null` 視為未給;每鍵只讀一次,存取器拋錯視為該鍵無效;未宣告之鍵忽略;不改寫呼叫端之 opt.
-- **R4c `opt.debug`**(布林,非布林視為 false):為 true 時另輸出警告——固定詞彙、只含函數名／鍵名／種類描述／所採預設、**不含傳入之值**,鍵名僅短識別字才帶入;出口為 `opt.funLog`(函數,以 `(msg, { fn, reason, key })` 呼叫,出口拋錯忽略),未給則 `console.warn`;同鍵同因每個行程只警告一次(去重表上限 256);格式例 `[w-package-tools-e2e waitDrawerReady] invalid opt.timeout: must be a positive number up to 2147483647, using default 10000`.`reason` 為 `selector`(非字串／空白)、`selector-syntax`(無法解析)、`timeout`、`read`(存取器拋錯)、`unknown`(未宣告之鍵).本函數自帶最小實作(`parseOpt`／`emit`),因 wsemi 之 opt 解析模組(`_numOpt.mjs`)為內部檔不由入口匯出;待 wsemi 提供公開之 opt 解析函數後收編.
+- **R4b `opt` 之非預期輸入一律視為未給、改用預設,不拋錯**(dspec〈輸入參數之檢測機制〉K3、V4、V5、V11;pte35b 2026-11-01 由「拋錯」改):①`selector` 非字串、空白字串、無法被瀏覽器解析 → 預設選擇器(解析以頁內 `document.querySelector` 試一次,頁面不可用時視為可解析);②`timeout` 須為 0 至 2147483647 之有效數字(數字或數字字串,轉換後才使用〔K4〕),否則 10000——0 為只檢查一次即放行,不交給 Playwright(其 0 是永不逾時,會永遠等;`rulebook_ready.md` R-WT-1.2026-12-28 前 0 視為無效而取 10000);③`opt` 為 `undefined`、`null` 或非一般物件(陣列、類別實例、Date、數字、字串、函數)→ 整份視為 `{}`(此時讀不到 `debug`,不警告);④各鍵 `undefined`／`null` 視為未給;每鍵只讀一次,存取器拋錯視為該鍵無效;未宣告之鍵忽略;不改寫呼叫端之 opt.
+- **R4c `opt.debug`**(布林,非布林視為 false):為 true 時另輸出警告——固定詞彙、只含函數名／鍵名／種類描述／所採預設、**不含傳入之值**,鍵名僅短識別字才帶入;出口為 `opt.funLog`(函數,以 `(msg, { fn, reason, key })` 呼叫,出口拋錯忽略),未給則 `console.warn`;同鍵同因每個行程只警告一次(去重表上限 256);格式例 `[w-package-tools-e2e waitDrawerReady] invalid opt.timeout: must be a number from 0 to 2147483647, using default 10000`.`reason` 為 `selector`(非字串／空白)、`selector-syntax`(無法解析)、`timeout`、`read`(存取器拋錯)、`unknown`(未宣告之鍵).本函數自帶最小實作(`parseOpt`／`emit`),因 wsemi 之 opt 解析模組(`_numOpt.mjs`)為內部檔不由入口匯出;待 wsemi 提供公開之 opt 解析函數後收編.
 - **R4d 必須參數不在本規則內**: `page` 未給或非 Page 仍由 Playwright 拋 TypeError(未改,屬 K2 之範圍外).
 - **R5 元件改版複驗**: `test/tools/probeWDrawerDom.mjs` 斷言預設選擇器只命中 1 個 `w-drawer`;套件測試以模擬結構(`KINDS`)驗行為,**不能**代替真元件複驗(元件改寫時測試仍綠).
 
@@ -37,7 +37,7 @@
 | C 抽屜情境 | 頁面無 WDrawer／WDrawer opened／WDrawer hidden(3) |
 | D WDrawer 過渡 | opening→opened、hiding→hidden、opening 且他種元件停在 opening、多抽屜（opened＋opening）、停在 opening 逾時、值域外之 state |
 | E opt.selector | `'[state]'`(還原舊行為)、自訂 `#id`(元素不帶辨識屬性)、前後帶空白之合法選擇器、命中元素 state 在值域外;非預期者(`''`、`'  '`、`123`、`true`、`false`、`{}`、`[]`、函數、`'##bad'`、`'[[x'`、`'div >'`)→ 預設選擇器(各驗「立即放行」與「仍等待」兩面);`undefined`／`null`;非法選擇器且無 WDrawer |
-| F opt.timeout | 非預期者(`0`、`-1`、`NaN`、`±Infinity`、`''`、`'  '`、`'abc'`、`'5s'`、`'0x10'`、`'1e400'`、`'-5'`、`'0'`、`true`、`false`、`{}`、`[]`、函數、`2147483648`、`'2147483648'`)→ 預設 10000(不立即放行);`0` 於 WDrawer 一直 opening 時約 10 秒後回;有效者(`700`、`'700'`、`' 700 '`、`'7e2'`、`700.5`)轉換後使用;`undefined`／`null` |
+| F opt.timeout | 非預期者(`-1`、`NaN`、`±Infinity`、`''`、`'  '`、`'abc'`、`'5s'`、`'0x10'`、`'1e400'`、`'-5'`、`true`、`false`、`{}`、`[]`、函數、`2147483648`、`'2147483648'`)→ 預設 10000(不立即放行);`0`、`'0'` 於 WDrawer 一直 opening 時檢查一次即回;有效者(`700`、`'700'`、`' 700 '`、`'7e2'`、`700.5`)轉換後使用;`undefined`／`null` |
 | G opt.debug | 未給／非 true(`false`、`'true'`、`1`、`{}`、`null`)不警告且 funLog 不被呼叫;true 時 console.warn;funLog(含非函數、拋錯);訊息不含傳入之值與過長之鍵名;去重與 `resetWarned`;未宣告之鍵;合法 opt 不警告(含 `2147483647`、`'2147483647'`、`0.001`);`2147483648` 警告;存取器拋錯 |
 | H opt 本身 | `null`、`undefined`、陣列／Date／類別實例／函數(帶 `selector:'[state]'`、`timeout:4000` 屬性,須不被採用)、數字、字串、`true`;各鍵為 `null`;原型為 null 之凍結物件(採用其鍵、不改寫) |
 
@@ -49,7 +49,12 @@
 - `waitDrawerReady` 不再順帶等 WDialog、浮層過場落定(2.5.35 前它們無 `state`,本就未被等);要等者另寫等待或以 `opt.selector` 納入(如 `'[state][changedrawerwidth], [state].WPopperFix'`).是否另提供「等所有 w-component-vue 過場」之新函數,未做(無需求,見報告待裁示).
 - 選擇器中的 `[state][changedrawerwidth]` 寫小寫;HTML 文件內屬性名不分大小寫,Vue 以 `setAttribute('changeDrawerWidth', …)` 寫入亦被轉小寫(測試夾具以此方式建立).
 
-## 5. 變更紀錄
+## 5. 截圖之座標換算(`captureStable`、`captureStableWithBox`)
 
+- **R-SF-1 紅框與遮罩依實際之截圖方式換算**: 截圖座標＝視窗座標＋(全頁者之捲動量)－(`clip` 之左上角,負者以 0 計),由 `src/rectKit.mjs` 之 `shotFrame` 單一實作,`captureStable` 之 `<img>` 動畫區遮罩與 `captureStableWithBox` 之紅框、遮罩共用.`fullPage` 未給者為全頁(本套件之預設).`clampTo: 'viewport'` 於給 `clip` 者另夾在圖內.`shotOpts` 非物件或為陣列視為未給(與 `captureStable` 同一判定),原樣交給 `capture`.限制:自訂 `capture` 自行改變截圖範圍而未把同一參數給於 `opt.shotOpts` 者無從得知.預設(全頁)之輸出與 2026-12-28 前逐位元組相同.測試:`unit-captureShotFrame` `[SF11]`～`[SF15]`與`unit-captureBoxScroll` `[CB04]`、`[CB05]`(替身)、`e2e-captureShotFrame` `[SF01]`～`[SF06]`(真 Chromium).
+
+## 6. 變更紀錄
+
+- 2026-12-28(pe1770): `opt.timeout` 改收 0(只檢查一次即放行),依「全套件一致」之裁定;新增 §5 R-SF-1(原 §5 變更紀錄改為 §6).
 - 2026-11-01(pte35b,主控複審後): `opt.selector` 之非字串、空白字串、無法解析原為拋錯,改依 K3 視為未給、改用預設;`opt.timeout` 原未檢測(數字字串、0、負數交給 Playwright),改為大於 0 且不超過 2147483647 之有效數字才採用(轉換後使用),否則 10000;`opt=null` 原拋 TypeError,改視為 `{}`;新增 `opt.debug`／`opt.funLog`(R4b、R4c).簽名、預設逾時、逾時不拋錯不變.
 - 2026-11-01(Gitea #35): 裸 `[state]` → `[state][changedrawerwidth]`;新增 `opt.selector`;不動標準圖像素;使用端(用 WDrawer 者)無須改動,自家 `state` 元件須傳 `selector`(README §5).既有測試夾具(`e2e-browserPrimitives`、`e2e-captureEquivalence` 之 `PAGE`)補 WDrawer 辨識屬性.

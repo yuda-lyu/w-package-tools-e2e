@@ -99,9 +99,10 @@ function readPos(rd, probs, key, def, defDesc) {
 //寫入或刪除目標之路徑選項(workDir、outDir)給了就必須有效: 無效者拋錯而不靜默改用預設(輸入參數之檢測機制 K3 之例外: 寫入與刪除目標)
 //  未給(undefined、null)回傳 undefined 由呼叫端用預設; 以 rd.strictPath 讀(讀取拋錯者同為無效), 訊息為其固定詞彙(不含輸入值, K9), 於前冠以函式名
 //  呼叫時 opt 已確認為一般物件(root 為必須, 非一般物件之 opt 早已因缺 root 而拋錯), 故不會觸發 rd.strict 對非一般物件之 opt 之拒收
-function readTargetPath(rd, key) {
+//  winName: 於 Windows 另拒收其他程式無法開啟或刪除之名稱(路徑任一段以點或空白結尾、保留裝置名), 只用於 outDir(留給使用者自行清理之輸出)
+function readTargetPath(rd, key, winName = false) {
     try {
-        return rd.strictPath(key, undefined, { nonBlank: true })
+        return rd.strictPath(key, undefined, { nonBlank: true, winName })
     }
     catch (err) {
         throw new Error(`runShardedE2e: ${err.message}`)
@@ -376,7 +377,7 @@ function printPlan(plan, table, portStep, log) {
  * @param {Number} [opt.availMemGb] 輸入可用記憶體(GB)，預設os.freemem()，供測試注入；須為大於0之有限數(數字字串亦可)，NaN、Infinity、0、負數與非數字視為未給(opt.debug為true時印出一行告知)
  * @param {String} [opt.testDir='test'] 輸入測試檔目錄字串(相對root)，預設'test'；給了而非非空字串者視為未給
  * @param {String} [opt.workDir='<root>/tmp/e2e-shards'] 輸入實例與鎖檔之工作目錄字串，相對路徑以root解析，實例位於<workDir>/inst<N>/<專案名>；實例含.env等憑證副本，須位於gitignore範圍內；為寫入與刪除目標，給了而非字串、空字串、純空白或含NUL字元(含讀取拋錯)者拋錯(不改用預設)，未給(undefined、null)才用預設
- * @param {String} [opt.outDir='<root>/tmp/e2e-shards-out/<時間>'] 輸入各組log、統計與summary.json之輸出目錄字串，相對路徑以root解析；<時間>為執行主機之本機時間YYYYMMDD-HHmmss-SSS；為寫入目標，給了而無效者之處置同workDir(拋錯)
+ * @param {String} [opt.outDir='<root>/tmp/e2e-shards-out/<時間>'] 輸入各組log、統計與summary.json之輸出目錄字串，相對路徑以root解析；<時間>為執行主機之本機時間YYYYMMDD-HHmmss-SSS；為寫入目標，給了而無效者之處置同workDir(拋錯)，於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)
  * @param {Array} [opt.mochaArgs=['--timeout','180000']] 輸入附加於檔案之後之mocha參數陣列，不可含--reporter、-R、--baseline、--parallel、-p；須為字串陣列(取檢測當下之副本)，給了而無效者視為未給，含禁用之參數者拋錯
  * @param {Number} [opt.groupTimeoutMs=14400000] 輸入每組之執行上限毫秒數，逾時樹狀終止該組並判為未跑完，預設14400000(4小時)；1至2147483647之整數或其十進位數字字串，無效者視為未給
  * @param {Number} [opt.progressMs=300000] 輸入進度列印間隔毫秒數，預設300000(5分)；1至2147483647之整數或其十進位數字字串，無效者視為未給
@@ -458,7 +459,7 @@ async function runShardedE2e(opt = {}) {
     let exclude = normExclude([...DEFAULT_EXCLUDE, ...(exUser || [])])
     //workDir 為實例之建立與刪除目標、outDir 為輸出目標: 給了而無效者拋錯(不靜默改用預設), 未給才用預設
     let workDir = path.resolve(root, readTargetPath(rd, 'workDir') ?? path.join('tmp', 'e2e-shards'))
-    let outDir = path.resolve(root, readTargetPath(rd, 'outDir') ?? path.join('tmp', 'e2e-shards-out', stamp()))
+    let outDir = path.resolve(root, readTargetPath(rd, 'outDir', true) ?? path.join('tmp', 'e2e-shards-out', stamp()))
     //可用記憶體(GB): 有限正數(含數字字串)才採用, 其餘(NaN、Infinity、0、負數、非數字)視為未給, 取 os.freemem()
     let availMemGb = readPos(rd, probs, 'availMemGb', null, 'os.freemem() in GB')
     if (availMemGb === null) {

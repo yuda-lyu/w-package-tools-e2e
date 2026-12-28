@@ -51,6 +51,9 @@ function withPort(o, port) {
  * 服務可給beforeSpawn掛鉤(async({phase,args,env,hookArg}))：每次spawn之前呼叫並等待，phase為'start'(startServersOnce確定要spawn時)或'restart'，
  * hookArg為restart之opt.hookArg(例如{reseed:true})；用於須在服務啟動前完成之前置(例如資料庫須在後端開啟前重建)。
  * cleanup：同步(exit與訊號處理器內非同步不會被等待)；依services反序殺自建行程、重置所有一次性狀態(使之後之startServersOnce重新偵測)、呼叫onCleanup。
+ * cleanup之後，先前進行中(含排隊中)之startServersOnce與restart不再起任何行程：起行程前後與每次等待後各檢查一次，已收尾者結束剛起之行程並拋錯(err.code為'E2E_CLEANED_UP'、err.service為服務名)；cleanup之後才呼叫者照常執行。
+ * 同一服務之啟動與重啟依呼叫順序逐一執行(並發之restart不會同時各起一個行程)，前一次失敗不影響後一次；故beforeSpawn內不得等待同一服務之另一次啟動或重啟。
+ * 自建之服務於就緒前失敗(就緒逾時、探測拋錯、核對不符)即終止該行程再拋錯，不留待cleanup。
  * 另有政策own(只用自建實例、port被佔即報錯、跨行程互斥)未於本版提供，參考w-web-task之test/tools/harnessLifecycle.mjs
  * 埠位移(多開臨時實例)：services[].port為基準埠，實際埠＝resolveE2ePort(基準埠)(環境變數E2E_PORT_OFFSET，未設為0即原值)；
  * 探測、就緒逾時與日誌、killListeners皆用實際埠；spawn與beforeSpawn之參數物件另帶port(實際埠；不可列舉屬性，以解構或o.port取用，物件之鍵集合同前版)，專案以之啟動服務(命令列參數或環境變數)；
@@ -61,14 +64,14 @@ function withPort(o, port) {
  * 各鍵給了而無效者視為未給、改用預設(不報錯；opt.debug為true時另輸出不含值之警告)，例外為services、failureMode、killTree、killListeners、reservation(決定失敗語意與下殺之執行者、範圍)：給了而無效(含存取器讀取拋錯)即拋錯，訊息為createServiceManager: invalid opt.<鍵>: must be <種類>。
  *
  * @param {Object} opt 輸入設定物件
- * @param {Array} opt.services 輸入服務陣列，每個為{name,port,spawn({args,env,port})=>ChildProcess,readyTimeoutMs,url,startNote,beforeSpawn}，port為基準埠，readyTimeoutMs預設30000，url預設http://<host>:<實際埠>/(可為字串或函數(port)=>網址)，beforeSpawn可省略；必給且須為非空陣列
+ * @param {Array} opt.services 輸入服務陣列，每個為{name,port,spawn({args,env,port})=>ChildProcess,readyTimeoutMs,url,startNote,beforeSpawn}，port為基準埠，readyTimeoutMs預設30000(0為只探測一次，不通即拋錯)，url預設http://<host>:<實際埠>/(可為字串或函數(port)=>網址)，beforeSpawn可省略；必給且須為非空陣列
  * @param {String} [opt.host='127.0.0.1'] 輸入主機字串，預設'127.0.0.1'；非非空字串視為未給
  * @param {Object} [opt.env=process.env] 輸入讀取埠位移(E2E_PORT_OFFSET)之環境變數物件，預設process.env；spawn之env仍為process.env；非物件視為未給
  * @param {Function} [opt.probe] 輸入就緒探測函數async(svc)=>Boolean，預設probeHttp(svc.url,{timeoutMs:1500})(任何HTTP回應即就緒)；非函數視為未給。須回傳布林值(或其Promise)：恰為true才視為有服務回應，回傳布林以外者(漏寫return之undefined、回應物件、字串、數字等)即拋錯，不以真假值推定
  * @param {Number} [opt.pollMs=500] 輸入就緒輪詢間隔毫秒數(1至2147483647之數字或十進位數字字串)，超界或非預期之輸入視為未給，預設500
  * @param {String} [opt.failureMode='once'] 輸入啟動失敗後之語意字串，'once'或'sticky'，預設'once'；給了而非此二值即拋錯
  * @param {Boolean} [opt.killForeignOnRestart=false] 輸入restart時可否殺非自建之port監聽者布林值，預設false；非布林值視為未給(不殺)
- * @param {Number} [opt.portReleaseTimeoutMs=5000] 輸入等待port釋放之上限毫秒數(0以上之數字或十進位數字字串)，預設5000；非預期之輸入視為未給
+ * @param {Number} [opt.portReleaseTimeoutMs=5000] 輸入等待port釋放之上限毫秒數(0以上之數字或十進位數字字串，0為只探測一次)，預設5000；非預期之輸入視為未給
  * @param {Number} [opt.portReleasePollMs=200] 輸入等待port釋放之輪詢間隔毫秒數(1至2147483647)，超界或非預期之輸入視為未給，預設200
  * @param {Function} [opt.killTree=killOwnTree] 輸入同步殺自建行程樹函數(child)，預設killOwnTree；給了而非函數即拋錯
  * @param {Function} [opt.killListeners=killPortListeners] 輸入同步殺port監聽者函數(port)=>{pids,killed}，預設killPortListeners；給了而非函數即拋錯
@@ -93,7 +96,6 @@ function withPort(o, port) {
  *         { name: 'backend', port: 11007, readyTimeoutMs: 30000, spawn: ({ args, env }) => spawn('node', ['srv.mjs', ...args], { stdio: 'ignore', env, windowsHide: true }) },
  *         { name: 'frontend', port: 8080, readyTimeoutMs: 90000, spawn: () => spawn('npm', ['run', 'serve'], { stdio: 'ignore', shell: true, windowsHide: true }) },
  *     ],
- *     killForeignOnRestart: true,
  * })
  * await sm.startServersOnce()
  * await sm.restart('backend', { args: ['./test/_tmp/settings-e2e.json'] })
@@ -194,7 +196,7 @@ function createServiceManager(opt = {}) {
     }
     let states = {}
     for (let s of svcs) {
-        states[s.name] = { proc: null, pm: null }
+        states[s.name] = { proc: null, pm: null, busy: null }
     }
     let byName = (name) => {
         let s = svcs.find((x) => x.name === name)
@@ -204,29 +206,58 @@ function createServiceManager(opt = {}) {
         return s
     }
 
-    async function waitReady(svc) {
+    //cleanup 之次數: 啟動與重啟於呼叫時記下(g), 其後不同即 cleanup 已執行, 不得再起行程
+    let gen = 0
+    function checkGen(svc, g) {
+        if (g !== gen) {
+            let err = new Error('createServiceManager: aborted because cleanup() has been called')
+            err.code = 'E2E_CLEANED_UP'
+            err.service = svc.name
+            throw err
+        }
+    }
+
+    //同一服務之啟動與重啟依序執行: 沒有進行中者立即(同步)開始, 否則接在前一個之後(不論其成敗)
+    function inTurn(st, fn) {
+        let p = st.busy ? st.busy.then(fn) : fn()
+        let tail = p.catch(() => {}).then(() => {
+            if (st.busy === tail) {
+                st.busy = null
+            }
+        })
+        st.busy = tail
+        return p
+    }
+
+    async function waitReady(svc, child, g) {
         let start = Date.now()
-        let child = states[svc.name].proc
-        while (Date.now() - start < svc.readyTimeoutMs) {
-            if (await probeFn(svc)) {
+        do {
+            let up = await probeFn(svc)
+            checkGen(svc, g)
+            if (up) {
                 return
             }
             //已導入自動換埠: 服務就緒前結束多半是綁定失敗(偵測與綁定之間被未導入者占走), 不等到逾時
             if (resOf() && child && child.pid && !isChildAlive(child)) {
                 throw new Error(`服務 ${svc.name} 於就緒前結束(離開碼 ${child.exitCode}); 埠 ${svc.port}: ${ownersOf(svc.port)}`)
             }
+            if (!(Date.now() - start < svc.readyTimeoutMs)) {
+                break
+            }
             await sleep(pollMs)
-        }
+            checkGen(svc, g)
+        } while (Date.now() - start < svc.readyTimeoutMs)
         //已導入自動換埠: 非 HTTP 之占用者使探測一直不通時(服務可能已靜默改埠), 訊息要查得到是誰
         throw new Error(`server not ready on port ${svc.port} after ${svc.readyTimeoutMs / 1000}s${resOf() ? `; 埠 ${svc.port}: ${ownersOf(svc.port)}` : ''}`)
     }
 
     //就緒後核對: 就緒探測只知道埠有回應, 不知道是誰回應. 不符或查不到都不放行; 只終止自建之服務, 不動占用者
-    async function verifyDef(svc, child) {
+    async function verifyDef(svc, child, g) {
         let r = null
         for (let i = 0; i < OWNER_TRIES; i++) {
             if (i > 0) {
                 await sleep(ownerRetryMs)
+                checkGen(svc, g)
             }
             let alive = !!child && !!child.pid && isChildAlive(child)
             r = judgePortOwner(svc.port, alive ? child.pid : null, { exec })
@@ -252,38 +283,62 @@ function createServiceManager(opt = {}) {
         throw err
     }
 
-    //核對不符時收掉自建之服務(占用者不動), 免留下無人使用之行程
-    async function verifyReady(svc, st) {
+    //起行程、等就緒、核對(啟動與重啟共用). 就緒前失敗或途中已 cleanup 者收掉自己所起之行程(占用者不動), 免留下無人使用之行程
+    async function launch(svc, { phase, args, env, hookArg }, g) {
+        let st = states[svc.name]
+        if (svc.beforeSpawn) {
+            await svc.beforeSpawn(withPort({ phase, args, env, hookArg }, svc.port))
+        }
+        checkGen(svc, g)
+        let child = svc.spawn(withPort({ args, env }, svc.port))
+        st.proc = child
+        st.spawned = true
         try {
-            await (verifyOwner || verifyDef)(svc, st.proc)
+            //spawn 內已同步執行 cleanup 者(當時尚無行程可殺)
+            checkGen(svc, g)
+            await waitReady(svc, child, g)
+            await (verifyOwner ? verifyOwner(svc, child) : verifyDef(svc, child, g))
+            checkGen(svc, g)
         }
         catch (err) {
-            if (st.proc) {
+            //st.proc 已非本次所起者: cleanup 已殺並清掉, 或其後另起了新的, 不重複殺
+            if (child && st.proc === child) {
                 try {
-                    killTree(st.proc)
+                    killTree(child)
                 }
                 catch (e2) {}
                 st.proc = null
             }
+            checkGen(svc, g)
             throw err
         }
+        noteOwn(st, svc)
     }
 
-    async function waitReleased(svc) {
+    async function waitReleased(svc, g) {
         let start = Date.now()
-        while (Date.now() - start < portReleaseTimeoutMs) {
-            if (!(await probeFn(svc))) {
+        do {
+            let up = await probeFn(svc)
+            checkGen(svc, g)
+            if (!up) {
                 return true
             }
+            if (!(Date.now() - start < portReleaseTimeoutMs)) {
+                break
+            }
             await sleep(portReleasePollMs)
-        }
+            checkGen(svc, g)
+        } while (Date.now() - start < portReleaseTimeoutMs)
         log(`[e2e-setup] port ${svc.port} 於 ${portReleaseTimeoutMs}ms 內仍有回應, 照常繼續`)
         return false
     }
 
-    async function ensure(svc) {
+    async function ensure(svc, g) {
         let st = states[svc.name]
-        if (await probeFn(svc)) {
+        checkGen(svc, g)
+        let up = await probeFn(svc)
+        checkGen(svc, g)
+        if (up) {
             //本行程保留時已驗證此埠可綁定且尚未啟動過服務: 有回應者必為他人, 沿用就是打到別人的服務
             let res = resOf()
             if (res && res.source === 'auto' && !st.spawned) {
@@ -293,14 +348,7 @@ function createServiceManager(opt = {}) {
             return
         }
         log(`[e2e-setup] starting ${svc.name} (port ${svc.port})${svc.startNote ? `, ${svc.startNote}` : ''}...`)
-        if (svc.beforeSpawn) {
-            await svc.beforeSpawn(withPort({ phase: 'start', args: [], env: process.env, hookArg: null }, svc.port))
-        }
-        st.proc = svc.spawn(withPort({ args: [], env: process.env }, svc.port))
-        st.spawned = true
-        await waitReady(svc)
-        await verifyReady(svc, st)
-        noteOwn(st, svc)
+        await launch(svc, { phase: 'start', args: [], env: process.env, hookArg: null }, g)
         log(`[e2e-setup] ${svc.name} ready`)
     }
 
@@ -327,7 +375,9 @@ function createServiceManager(opt = {}) {
         //o 須為一般物件(undefined、null 為未給; 非一般物件視為未給, 不拋錯)且只讀自有屬性; only 給了而非陣列取預設 null(全部服務)
         let only = getOptReader('w-package-tools-e2e createServiceManager.startServersOnce', o)('only', null, Array.isArray, 'an array', 'null')
         let list = only ? svcs.filter((s) => only.includes(s.name)) : svcs
+        let g = gen
         for (let svc of list) {
+            checkGen(svc, g)
             let st = states[svc.name]
             if (st.pm) {
                 if (failureMode === 'sticky') {
@@ -339,6 +389,7 @@ function createServiceManager(opt = {}) {
                         await st.pm
                     }
                     catch (err) {
+                        checkGen(svc, g)
                         let msg = err && err.message ? String(err.message) : String(err)
                         let e = new Error(`服務 ${svc.name} 先前之啟動已失敗, failureMode 為 'once' 不重試, 其後之呼叫亦拋錯(首次錯誤: ${msg})`)
                         e.code = 'E2E_START_FAILED'
@@ -349,18 +400,19 @@ function createServiceManager(opt = {}) {
                 }
                 continue
             }
-            st.pm = ensure(svc)
+            st.pm = inTurn(st, () => ensure(svc, g))
             await st.pm
         }
     }
 
     //restart 要清掉非自建之監聽者. 查不到監聽者不得續行: 新服務會因埠被占而結束, 其後之就緒探測卻由占用者回應
-    async function killForeign(svc) {
+    async function killForeign(svc, g) {
         //已導入自動換埠: 只殺身分已確認屬本實例者; 其餘占用者可能是別的套件正在跑之測試
         let res = resOf()
         for (let i = 0; i < OWNER_TRIES; i++) {
             if (i > 0) {
                 await sleep(ownerRetryMs)
+                checkGen(svc, g)
             }
             let r = res ? res.killOwnListeners(svc.port) : killListeners(svc.port)
             let ok = !!r && r.pids !== null && r.tableOk !== false
@@ -384,36 +436,39 @@ function createServiceManager(opt = {}) {
         let env = ro('env', null, (v) => v !== null && typeof v === 'object' && !Array.isArray(v), 'an object', 'null')
         let hookArg = ro.read('hookArg') ?? null
         let svc = byName(name)
-        let st = states[name]
+        let g = gen
+        await inTurn(states[name], () => restartOne(svc, { args, env, hookArg }, g))
+    }
+
+    async function restartOne(svc, { args, env, hookArg }, g) {
+        let st = states[svc.name]
+        checkGen(svc, g)
         if (st.proc) {
             killTree(st.proc)
-            let released = await waitReleased(svc)
+            let released = await waitReleased(svc, g)
             //自建已殺而 port 仍有回應: 另有同專案實例佔用 (例如手動啟動者); 允許時殺其監聽者, 否則沿前版只記錄並繼續
             if (!released && killForeignOnRestart) {
-                await killForeign(svc)
-                await waitReleased(svc)
+                await killForeign(svc, g)
+                await waitReleased(svc, g)
             }
         }
-        else if (await probeFn(svc)) {
-            if (!killForeignOnRestart) {
-                throw new Error(`restart ${name}: port ${svc.port} 被非本行程建立之服務佔用, 且未允許殺外部行程 (killForeignOnRestart=false)`)
+        else {
+            let up = await probeFn(svc)
+            checkGen(svc, g)
+            if (up) {
+                if (!killForeignOnRestart) {
+                    throw new Error(`restart ${svc.name}: port ${svc.port} 被非本行程建立之服務佔用, 且未允許殺外部行程 (killForeignOnRestart=false)`)
+                }
+                await killForeign(svc, g)
+                await waitReleased(svc, g)
             }
-            await killForeign(svc)
-            await waitReleased(svc)
         }
         st.proc = null
-        let spawnEnv = env ? { ...process.env, ...env } : process.env
-        if (svc.beforeSpawn) {
-            await svc.beforeSpawn(withPort({ phase: 'restart', args, env: spawnEnv, hookArg }, svc.port))
-        }
-        st.proc = svc.spawn(withPort({ args, env: spawnEnv }, svc.port))
-        st.spawned = true
-        await waitReady(svc)
-        await verifyReady(svc, st)
-        noteOwn(st, svc)
+        await launch(svc, { phase: 'restart', args, env: env ? { ...process.env, ...env } : process.env, hookArg }, g)
     }
 
     function cleanup() {
+        gen++
         for (let svc of [...svcs].reverse()) {
             let st = states[svc.name]
             if (st.proc) {
@@ -424,6 +479,7 @@ function createServiceManager(opt = {}) {
                 st.proc = null
             }
             st.pm = null
+            st.busy = null
         }
         if (isfun(onCleanup)) {
             onCleanup()

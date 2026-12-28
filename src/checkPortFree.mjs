@@ -1,5 +1,11 @@
 import net from 'net'
 import delay from 'wsemi/src/delay.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+
+
+//1 至 65535 之整數或其十進位數字字串. 0 為由系統另選埠, 綁定必成功而與所問之埠無關, 不收
+let isPort = (v) => iseint(v, { use: 'port' })
 
 
 //依序試綁定之位址與選項。Windows 下每種位址只和同一形式之占用者衝突(2026-11-05 實測),
@@ -34,7 +40,7 @@ function tryBind(port, t) {
  *
  * Windows下特定位址與萬用位址可並存，只試一種會漏掉占用者；雙棧::與ipv6Only之::亦可並存，故分開試(只試雙棧::偵測不到ipv6Only之占用者)；本機無IPv6者不算占用。
  *
- * @param {Number} port 輸入埠
+ * @param {Number} port 輸入埠(1至65535之整數或其十進位數字字串)，其他(含0)即拋錯，先於任何綁定
  * @returns {Promise} 回傳Promise，resolve回傳物件{port,free,host,code}，free為是否可用，不可用時host為失敗之位址(ipv6Only之::記為'::(ipv6Only)')、code為錯誤碼
  * @example
  *
@@ -45,8 +51,11 @@ function tryBind(port, t) {
  *
  */
 async function checkPortFree(port) {
+    if (!isPort(port)) {
+        throw new Error('checkPortFree: invalid port: must be an integer from 1 to 65535')
+    }
     for (let t of BIND_TRIES) {
-        let code = await tryBind(port, t)
+        let code = await tryBind(Number(port), t)
         if (code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT') {
             if (t.host.includes(':')) {
                 continue
@@ -63,8 +72,10 @@ async function checkPortFree(port) {
 /**
  * 等多個埠皆可綁定，回傳逾時後仍不可綁定者
  *
- * @param {Array} ports 輸入埠陣列
- * @param {Number} timeoutMs 輸入等待上限毫秒數
+ * 兩參數皆必給，無效即拋錯，先於任何綁定(時限無效者遇占用會無止盡輪詢，不改用預設)
+ *
+ * @param {Array} ports 輸入埠陣列，元素為1至65535之整數或其十進位數字字串，空陣列即回傳空陣列
+ * @param {Number} timeoutMs 輸入等待上限毫秒數，不小於0之有限數字或其十進位數字字串，0為只檢查一次
  * @returns {Promise} 回傳Promise，resolve回傳陣列，元素同checkPortFree之回傳，皆可綁定時為空陣列
  * @example
  *
@@ -75,12 +86,19 @@ async function checkPortFree(port) {
  *
  */
 export async function waitPortsFree(ports, timeoutMs) {
-    let remain = ports
+    let remain = Array.isArray(ports) ? Array.from(ports) : null //複本(稀疏陣列之空洞成為 undefined 而一併檢查)
+    if (remain === null || !remain.every(isPort)) {
+        throw new Error('waitPortsFree: invalid ports: must be an array of integers from 1 to 65535')
+    }
+    if (!isenum(timeoutMs, { min: 0 })) {
+        throw new Error('waitPortsFree: invalid timeoutMs: must be a non-negative number')
+    }
+    let limit = Number(timeoutMs)
     let start = Date.now()
     while (true) {
         let rs = await Promise.all(remain.map((p) => checkPortFree(p)))
         let busy = rs.filter((r) => !r.free)
-        if (busy.length === 0 || Date.now() - start >= timeoutMs) {
+        if (busy.length === 0 || Date.now() - start >= limit) {
             return busy
         }
         remain = busy.map((r) => r.port)

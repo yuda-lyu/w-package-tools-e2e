@@ -1,4 +1,4 @@
-# 規則帳本: 截圖就緒條件(樣式表、捲動、停住會自行關閉之提示)、`pollUntil` 每次判斷之期限、逐檔執行與 child_process 隱藏視窗、`dist/` 工具
+# 規則帳本: 截圖就緒條件(樣式表、捲動、停住會自行關閉之提示)、`pollUntil` 每次判斷之期限、`timeout` 為 0 之意義、服務之收尾與次序、逐檔執行與 child_process 隱藏視窗、`dist/` 工具
 
 2026-11-24 twe1(使用端之回饋～④;需求出處為使用端回報).API 細節見 `README.md` §1.1、§1.3、§2.3、§5 之 2026-11-24 條與各模組 JSDoc.
 
@@ -13,15 +13,20 @@
 | R-RD-4 捲入前等捲動結束 | `captureStableWithBox` 有捲入對象(第一個目標非矩形且有 `scroll`)時,於 tall 判定與 `scrollIntoViewIfNeeded` 之前呼叫 `waitScrollIdle`(預設開,`waitScrollIdle:false` 關);逾時(`scrollIdleTimeoutMs`,3000)印 `[box-scroll-busy]` 續行 | `src/captureStableWithBox.mjs` | `[SI-01]`(平滑捲動跑完至 600)、`[SI-02]`(關閉即被截斷)、`[SI-03]`(無捲動時開關之量框相同)、`[SI-04]`、`[SI-05]`(矩形目標不呼叫) |
 | R-RD-5 捲動靜止之判定 | document 之 capture 階段監聽 scroll;連續 `quietFrames`(3)個影格無 scroll 即靜止;硬逾時回 `idle:false`;頁面隱藏(rAF 停擺)而 250ms 內無影格即判靜止,可見而影格晚到者照常等(硬逾時兜底)——不懸置 | `src/waitScrollIdle.mjs` | `[SI-03]`(開關截圖逐位元相同)、`[SI-04]` |
 | R-RD-6 頁面內之計時一律 `performance.now` | 於頁面內執行之等待(傳給 `page.evaluate`、`waitForFunction` 之函數)計逾時與靜止時間者一律用 `performance.now()`,不用 `Date.now()`:後者會被 `withAlertHeld` 或測試凍結,停住期間既不逾時亦不成立而永遠等待.盤點:`Grep "Date\.now" src`,於頁面內者只有 `withAlertHeld`(停住之對象本身,非計時);已套 `waitGridIdle`、`waitColResizeOverlay`(2026-12-24 改)、`waitScrollIdle`、`waitStyleSheets`;Node 端之 `Date.now` 不在此限 | `src/waitGridIdle.mjs`、`src/waitColResizeOverlay.mjs`、`src/waitScrollIdle.mjs`、`src/waitStyleSheets.mjs` | `unit-withAlertHeld` `[WA15]`、`[WA16]`;`e2e-withAlertHeld` `[EWA6]` |
-| R-PU-1 每次判斷之期限 | 每次判斷與 `min(attemptTimeout, 距整體逾時之剩餘)`(未給 `attemptTimeout` 時為剩餘)競賽;整體逾時一到即拋錯,訊息註明「最後一次判斷未於期限內完成」;單次期限先到則續輪詢;`timeout`、`interval`、`attemptTimeout` 限於大於 0 且不超過 2147483647 之數字或十進位數字字串(2026-12-21 起,與其他等待類函數同規則〔N2、K4〕;原「`timeout` 為 Infinity 照常輪詢」為夾上限之副作用,已取消;使用端之回饋 起 Infinity 與超界等給了而無效者視為未給、取預設〔`timeout` 30000、`interval` 200〕,不拋錯,見 R-PU-3),故單次期限不再另夾上限 | `src/pollUntil.mjs` | `unit-harnessHelpers` `[PU-A1]`、`[PU-A2]`、`[PU-A3]`、`[PU-A5]`、`[PU-A8]`、`[PU-A10]`～`[PU-A14]` |
+| R-PU-1 每次判斷之期限 | 每次判斷與 `min(attemptTimeout, 距整體逾時之剩餘)`(未給 `attemptTimeout` 時為剩餘)競賽;整體逾時一到即拋錯,訊息註明「最後一次判斷未於期限內完成」;單次期限先到則續輪詢;`timeout` 限於 0(只判斷一次,R-WT-1)至 2147483647、`interval` 與 `attemptTimeout` 限於大於 0 且不超過 2147483647 之數字或十進位數字字串(2026-12-21 起,`timeout` 之 0 自 2026-12-28 起;與其他等待類函數同規則〔N2、K4〕;原「`timeout` 為 Infinity 照常輪詢」為夾上限之副作用,已取消;使用端之回饋 起 Infinity 與超界等給了而無效者視為未給、取預設〔`timeout` 30000、`interval` 200〕,不拋錯,見 R-PU-3),故單次期限不再另夾上限 | `src/pollUntil.mjs` | `unit-harnessHelpers` `[PU-A1]`、`[PU-A2]`、`[PU-A3]`、`[PU-A5]`、`[PU-A8]`、`[PU-A10]`～`[PU-A14]` |
 | R-PU-2 被放棄之判斷 | 被放棄者 `ctx.signal` abort;其後完成之值忽略、其後之 reject 已攔下(不成為 unhandledRejection);期限內完成者 signal 不 abort;被放棄不清除此前之錯誤(逾時訊息兩者並列) | 同上 | `[PU-A1]`、`[PU-A3]`、`[PU-A4]`、`[PU-A9]` |
-| R-PU-3 期限內完成者行為不變 | 回傳值、錯誤訊息格式、`lastErr` 之覆寫規則(拋錯〔含 reject(undefined)〕覆寫、falsy 不清除)與改版前相同;`fn` 同步呼叫(時點同改版前);`timeout`、`interval`、`attemptTimeout` 給了而無效(非正數、非數字、`Infinity`、`NaN`、超界、十六進位字串等)一律視為未給(K3,不拋錯:`timeout` 30000、`interval` 200、`attemptTimeout` 取未給;2026-12-21 使用端之回饋 起,使用端之回饋 首版曾令 `timeout`／`interval` 拋 `…must be a positive number not above 2147483647`,已取消),null／undefined 視為未給;`label`、`fn` 為必須參數,無效仍拋錯 | 同上 | 既有 `pollUntil` 6 案、`[PU-A6]`、`[PU-A7]`、`[PU-A10]`、`[PU-A13]`、`[PU-A14]`、「參數檢核」 |
+| R-PU-3 期限內完成者行為不變 | 回傳值、錯誤訊息格式、`lastErr` 之覆寫規則(拋錯〔含 reject(undefined)〕覆寫、falsy 不清除)與改版前相同;`fn` 同步呼叫(時點同改版前);`timeout`、`interval`、`attemptTimeout` 給了而無效(負數、`interval` 與 `attemptTimeout` 之 0、非數字、`Infinity`、`NaN`、超界、十六進位字串等)一律視為未給(K3,不拋錯:`timeout` 30000、`interval` 200、`attemptTimeout` 取未給;2026-12-21 使用端之回饋 起,使用端之回饋 首版曾令 `timeout`／`interval` 拋 `…must be a positive number not above 2147483647`,已取消),null／undefined 視為未給;`label`、`fn` 為必須參數,無效仍拋錯 | 同上 | 既有 `pollUntil` 6 案、`[PU-A6]`、`[PU-A7]`、`[PU-A10]`、`[PU-A13]`、`[PU-A14]`、「參數檢核」 |
 | R-CP-1 child_process 隱藏視窗 | 本庫 `src/`、`tools/`、`toolg/`、`test/*.test.mjs`、`test/tools/*.mjs` 之每一處起子行程之呼叫(child_process 全家,含別名 `spawnFn = spawn`、`exec = execSync` 與命名空間 `cp.spawn`)皆帶 `windowsHide: true`;JSDoc 範例同 | 各檔 | `unit-childProcHide` `[CP-S1]`(盤點器之鑑別力)、`[CP-S2]`(全庫,防空集合:檔數 ≥ 50、呼叫數 ≥ 40、`runIsolatedE2e` 恰 2 處);`unit-harnessHelpers` `[RI-W1]`(注入,兩條路徑兩平台) |
 | R-RI-1 0 檔不得回報通過 | `runIsolatedE2e` 之執行清單為 0 檔(目錄或樣式給錯、`targets: []`)即拋固定訊息,先於一切回呼與子行程;只有明給 `allowEmpty: true` 者允許(不起子行程、`afterAll` 照常、輸出不稱「通過」),給了而非布林即拒 | `src/runIsolatedE2e.mjs` | `unit-harnessHelpers` `[RI-E1]`～`[RI-E3]` |
 | R-RI-5 0 個案例之檔不得回報通過 | 每檔一律附 `--fail-zero`(置於 `mochaArgs` 之後;不設選項、`mochaArgs` 之 `--no-fail-zero` 亦不能取消):一個案例都沒有登記之檔記為失敗.mocha 以已登記之案例數判定,`describe.skip`、`this.skip()` 之案例計入,故整檔依條件略過者須用此二者,不得以條件式不登記案例.限制(不另加掛勾,2026-12-24 定案):只在 mocha 跑到結束時判定,下列不在此列,沒有案例執行仍可能記為通過——行程先以 0 離開(載入測試檔時或 `before` 內呼叫 `process.exit(0)`、頂層 `await` 永不完成)、`describe.only` 指向空的 `describe`、專案另有 `.mocharc` 而其 `spec` 或 `file` 列有其他測試檔(併入同一行程,其案例計入) | 同上 | `[RI-Z1]`(真 mocha) |
 | R-RI-2 `targets` 不得悄悄改跑全部 | 未給(`undefined`、`null`)才依 `pattern` 列舉;給了而非陣列、元素非空字串或 `{ file, grep }`(含稀疏陣列之空洞、讀取即拋錯)、所指不是檔案(不存在、資料夾;以 wsemi `fsIsFile` 之 `followLink` 判,指向檔案之連結可)者即拒,一檔都不跑.資料夾會使 mocha 一次跑其內全部檔案,不再是逐檔隔離.依 `pattern` 列舉者以同一判定(`isTestFile`)只取檔案:名稱相符之資料夾與指向資料夾之連結不列入,濾後為 0 檔即依 R-RI-1 拒.站點共 2 處(`targets` 之檢查、`pattern` 之列舉),皆已套;`src` 內另一處列舉測試檔者為 `runShardedE2e`(取 `e2e-*.test.mjs`),只看名稱而未濾資料夾(未套:其一組本即同一 mocha 行程執行多檔,不涉逐檔隔離) | 同上 | `[RI-T1]`～`[RI-T3]`、`[RI-P2]`、`[RI-P3]` |
-| R-RI-4 樣式不得隔檔略過 | `pattern` 帶 `g` 或 `y` 者以去除該兩旗標之複本比對(兩者使 `test` 自 `lastIndex` 起找而隔檔略過,且無訊息);不改傳入之物件(含 `lastIndex`),其他旗標照用.同一作法:`compareImageDirs` 之 `pattern`、`warnDistStale` 之 `ignore`(R-DS-1) | 同上 | `[RI-P1]` |
+| R-RI-4 樣式不得隔檔略過 | `pattern` 帶 `g` 或 `y` 者以去除該兩旗標之複本比對(兩者使 `test` 自 `lastIndex` 起找而隔檔略過,且無訊息);不改傳入之物件(含 `lastIndex`),其他旗標照用.同一作法之全部站點見 `rulebook_input.md` R-RX-1 | 同上 | `[RI-P1]` |
 | R-RI-3 單檔時限 | 每檔至多 `fileTimeoutMs`(預設 14400000,同 `runShardedE2e` 之 `groupTimeoutMs`);逾時即以 wsemi `execProcessKillPid` 終止該行程及其子孫、記為失敗(`code: null`、`timedOut: true`)、續跑下一檔,`afterAll` 照常;終止後至多再等 5 秒,仍未結束者照記失敗並印「請人工確認」.不用 `spawnSync` 之 `timeout`:它只殺直接子行程,孫行程(瀏覽器、後端)留在機器上(實測).起不來之行程(`error` 事件、`spawn` 拋出帶 `syscall` 之錯誤)記為該檔失敗並續跑 | 同上 `waitFile` | `[RI-O1]`(真實行程,含 detached 之孫行程)～`[RI-O5]` |
+| R-RI-6 開始執行後必收尾一次 | 已進入第一檔者,不論全部跑完、`beforeEachFile` 拋錯或 `spawnFn` 拋出不帶 `syscall` 之錯誤,`afterAll` 恰執行一次;提早結束時拋原錯誤,`afterAll` 自己之錯誤只以 `log` 輸出;全部跑完者 `afterAll` 之錯誤照拋.設定無效或 0 檔而於執行前即拋錯者不執行 | 同上 | `unit-harnessGuards` `[IA01]`～`[IA04]` |
+| R-SM-1 `cleanup()` 之後不再起行程 | `createServiceManager`:`startServersOnce`、`restart` 於呼叫當下記下 `cleanup()` 之次數,於起行程之前、起行程之後、每次等待(探測、睡眠、`beforeSpawn`、核對)之後各比對一次;不同即不再起行程、終止剛起之行程(已由 `cleanup()` 終止者不重複),拋 `createServiceManager: aborted because cleanup() has been called`(`code: 'E2E_CLEANED_UP'`、`service`).於 `cleanup()` 之後才呼叫者照常執行.新增任何 `await` 時其後須接 `checkGen` | `src/createServiceManager.mjs` `checkGen`、`launch` | `unit-serviceCleanup`、`api-serviceCleanup`(真實子行程,收尾後無殘留) |
+| R-SM-2 同一服務依序執行 | 同一服務之啟動與重啟依呼叫次序逐一執行(`inTurn`),前一次失敗不影響後一次;沒有進行中者同步開始(時點同改版前);不同服務互不等待.故 `beforeSpawn` 內不得等待同一服務之另一次啟動或重啟(會等待自己) | 同上 `inTurn` | 同上 |
+| R-SM-3 就緒失敗即收掉自建行程 | 自建之服務於就緒前失敗(逾時、`probe` 拋錯、行程先結束、核對不符)即終止本次所起之行程再拋原錯誤,不動占用者;原只有核對不符時會收.JSDoc 與 README 之範例不得示範 `killForeignOnRestart: true`:它使 `restart` 終止非自建之監聽者,須由使用端明示採用 | 同上 `launch` | 同上;範例為 `unit-serviceCleanup` `[SG19]` |
+| R-WT-1 `timeout` 為 0 即只檢查一次 | 全套件一致:至少檢查一次,之後不等待;**不得把 0 傳給 Playwright**(其 0 為不設上限).頁面內之條件一律經 `waitInPage`(內部模組):大於 0 走 `page.waitForFunction`,0 走單次 `page.evaluate`,不成立時拋 `name` 為 `TimeoutError` 之錯誤,使各函數之逾時處理不分兩者.逾時即拋錯者:`waitUntilExist`、`waitAlertGone`、`withAlertHeld`、`pollUntil`、`waitGridIdle`、`createServiceManager` 之 `readyTimeoutMs`.逾時本不拋錯者檢查一次即返回:`waitDrawerReady`、`waitColResizeOverlay`、`waitScrollIdle`、`waitStyleSheets`、`waitChildExit`、`waitPortsFree`、`probeHttp`(回 `false`)、`portReleaseTimeoutMs`、`captureStableWithBox` 之 `scrollTimeoutMs`(目標此刻可見才捲入,捲入本身以預設值為上限).不適用者:子行程與查詢類之時限(`killPortListeners`、`listenerPids`、`listProcessTable`、`fileTimeoutMs`)只收大於 0;`registerCleanupHooks` 之 `afterTimeoutMs` 為 mocha 之時限;`launchBrowser` 原樣交 w-playwright.盤點:`Grep "waitForFunction\(" src`,只應為 `waitInPage.mjs` 與時限寫死為 3000 之 `typeIntoInput.mjs`、`typeIntoNthInput.mjs` | `src/waitInPage.mjs` 與各函數 | `unit-waitOnce`、`unit-waitPageFns`(判斷內容與時限邊界)、`unit-captureBoxScroll` `[CB01]`～`[CB03]`、`e2e-waitOnce`(真 Chromium) |
 | R-AH-1 停住會自行關閉之提示 | `withAlertHeld`:於同一次頁面檢查內確認提示(最外層符合 `selector` 者達 `count` 個,且其一含 `text`)並停住 `Date.now`,之後執行 `run`,再核對提示仍在(不足即拋錯),最後一律還原時鐘(`run` 拋錯、等待逾時、核對不足亦然);確認與停住分兩次呼叫者,其間提示可能已關閉.**同頁並行**(巢狀、交錯):頁面內只存一份 `window.__wpteAlertHeld`(原本之 `Date.now` 與持有者集合;持有者為 wsemi `genID` 之隨機值),第一個持有者存原函數並停住,最後一個釋放者才還原並移除;同一持有者重複釋放、換頁後才釋放者無作用(原各呼叫自存當時之函數並各自還原,交錯結束時頁面時鐘停在停住之函數而不再前進).只計最外層:`domAlert` 之容器與其內關閉按鈕之 id 皆以 `alt-` 開頭.只停 `Date.now`,不停 `setTimeout`、`performance.now` | `src/withAlertHeld.mjs` | `unit-withAlertHeld` `[WA1]`～`[WA14]`(並行為 `[WA7]`、`[WA10]`～`[WA14]`);`e2e-withAlertHeld` `[EWA1]`～`[EWA5]`(真 Chromium、真 wsemi `domAlert`) |
 | R-DS-1 dist 過期告警 | `warnDistStale` 依最新修改時間判斷,印 `[dist-stale]`、不擋不拋;`no-dist` 亦告警;`no-src` 不告警;讀取失敗回 `reason:'error'` 並告警;不跟進目錄連結;`ignore` 之 RegExp 以去除 `g`、`y` 旗標之複本比對,不改傳入之物件(含 `lastIndex`;凍結者可用);複本之建立在讀取失敗之同一 `try` 內,仿冒之 RegExp 亦只得 `reason:'error'` 而不拋錯 | `src/warnDistStale.mjs` | `unit-distTools` `[DS-01]`～`[DS-07]` |
 | R-DG-1 原位元組還原 | `restore` 清空 `dist/` 後寫回、還原修改時間,回驗檔案清單、目錄清單、逐檔 sha256 與修改時間,通過才刪備份;不符即拋錯並保留備份 | `src/createDistGuard.mjs` | `[DG-01]`、`[DG-06]`、`[DG-08]` |
@@ -71,8 +76,9 @@
 | 單次卡住、下次成立 | 回傳下次之值;被放棄者 abort、成立者不 abort | `[PU-A3]` |
 | 被放棄後才 reject | 無 unhandledRejection | `[PU-A4]` |
 | 每次皆卡 | 多次判斷後整體逾時拋錯 | `[PU-A5]` |
-| `timeout` 給了而無效(Infinity、NaN、0、負數、超界、`'0x10'`、`'abc'`、空字串、布林、`null`、陣列、物件、BigInt) | 不拋錯,取 30000(虛擬時間 29999 未逾時、30000 逾時,訊息毫秒為 30000);有效者(含數字字串)採用其值 | `[PU-A10]`、`[PU-A13]` |
-| `interval` 給了而無效(同上) | 不拋錯,取 200(虛擬時間 199 不再判斷、200 判斷第 2 次);有效者(含數字字串)採用其值 | `[PU-A10]`、`[PU-A14]` |
+| `timeout` 為 0 | 只判斷一次:成立即回傳其值,不成立即拋錯;該次之期限為 `attemptTimeout`,未給時 30000 | `[WO08]`、`[WO09]` |
+| `timeout` 給了而無效(Infinity、NaN、負數、超界、`'0x10'`、`'abc'`、空字串、布林、`null`、陣列、物件、BigInt) | 不拋錯,取 30000(虛擬時間 29999 未逾時、30000 逾時,訊息毫秒為 30000);有效者(含數字字串)採用其值 | `[PU-A10]`、`[PU-A13]` |
+| `interval` 給了而無效(同上,另含 0) | 不拋錯,取 200(虛擬時間 199 不再判斷、200 判斷第 2 次);有效者(含數字字串)採用其值 | `[PU-A10]`、`[PU-A14]` |
 
 ### 2.4 `createDistGuard` 之中止點(標記與鎖之推演,全域技能 role-coder-for-validate Step 6)
 
@@ -93,10 +99,12 @@
 
 | 改動範圍 | 受影響之測試檔 |
 |---|---|
-| `src/waitGridIdle.mjs`、`src/waitColResizeOverlay.mjs` | `unit-withAlertHeld`、`unit-optReaderWaits`、`unit-optReaderWaitsDefaults`、`unit-inputChecks`、`e2e-browserPrimitives`、`e2e-withAlertHeld` |
-| `src/captureStable.mjs`、`src/captureStableWithBox.mjs`、`src/waitStyleSheets.mjs`、`src/waitScrollIdle.mjs` | `e2e-readyWaits`、`e2e-captureEquivalence`(凍結複本對照,須全綠)、`e2e-browserPrimitives`、`e2e-portInImage`、`e2e-itemsUnionBoxGraphics`;實質為全部 e2e 檔 |
-| `src/pollUntil.mjs` | `unit-harnessHelpers` |
-| `src/runIsolatedE2e.mjs` 與任何 child_process 呼叫 | `unit-harnessHelpers`、`unit-childProcHide` |
+| `src/waitGridIdle.mjs`、`src/waitColResizeOverlay.mjs` | `unit-withAlertHeld`、`unit-waitOnce`、`unit-optReaderWaits`、`unit-optReaderWaitsDefaults`、`unit-inputChecks`、`e2e-browserPrimitives`、`e2e-withAlertHeld` |
+| `src/captureStable.mjs`、`src/captureStableWithBox.mjs`、`src/waitStyleSheets.mjs`、`src/waitScrollIdle.mjs` | `e2e-readyWaits`、`e2e-captureEquivalence`(凍結複本對照,須全綠)、`e2e-browserPrimitives`、`e2e-portInImage`、`e2e-itemsUnionBoxGraphics`、`e2e-captureShotFrame`、`unit-captureShotFrame`;實質為全部 e2e 檔 |
+| `src/pollUntil.mjs` | `unit-harnessHelpers`、`unit-waitOnce` |
+| `src/waitInPage.mjs`、`src/waitUntilExist.mjs`、`src/waitAlertGone.mjs`、`src/waitDrawerReady.mjs` | `unit-waitOnce`、`unit-optReaderWaits`、`unit-optReaderWaitsDefaults`、`unit-withAlertHeld`、`e2e-waitOnce`、`e2e-waitDrawerReady`、`e2e-withAlertHeld`、`e2e-browserPrimitives` |
+| `src/createServiceManager.mjs` | `unit-serviceCleanup`、`unit-serviceManager`、`unit-serviceOwner`、`api-serviceCleanup`、`api-serviceOwner`、`api-portOccupantKeepAlive` |
+| `src/runIsolatedE2e.mjs` 與任何 child_process 呼叫 | `unit-harnessHelpers`、`unit-harnessGuards`、`unit-childProcHide` |
 | `src/withAlertHeld.mjs` | `unit-withAlertHeld`、`e2e-withAlertHeld` |
 | `src/warnDistStale.mjs`、`src/createDistGuard.mjs`、`src/createDirLock.mjs` | `unit-distTools`、`unit-distGuardNotFound`、`unit-distGuardLock`;改 `src/listDirLinks.mjs`(`isLinkPath`)亦跑本列 |
 | 入口 `src/WPackageToolsE2e.mjs` | `unit-WPackageToolsE2e` |
@@ -118,6 +126,7 @@
 
 ## 5. 變更紀錄
 
+- 2026-12-28(pe1770):新增 R-RI-6、R-SM-1～3、R-WT-1;R-PU-1、R-PU-3 之 `timeout` 改收 0(原視為未給而取 30000;依「全套件一致」之裁定).
 - 2026-12-24(同日第五輪):R-RI-5 補寫限制(`--fail-zero` 不涵蓋之情形),程式不變.
 - 2026-12-24(同日第四輪):新增 R-RI-5;R-RI-2 增 `pattern` 之列舉只取檔案;R-DS-1 之 `ignore` 改以複本比對(與 R-RI-4 同一作法).
 - 2026-12-24(同日第三輪):新增 R-RD-6、R-RI-4;R-RI-2 之 `targets` 須為檔案;R-AH-1 之同頁並行改為單一狀態與持有者集合.

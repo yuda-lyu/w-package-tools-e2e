@@ -283,12 +283,12 @@ let canonOf = (u) => {
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{ensure,routeBrowser,routeLaunch,useMocha,install,suspendInstall,isRouted,patchFetch,violationMark,assertNoViolation,getViolations,lookup,fileOf,stats,cacheDir,lockDir,journalFp,timeouts,hookTimeoutMs}；
  * install({wpw,patchFetch,failOnClose})同步回傳還原函數(見上述「啟動出口之接線(首選)」)；suspendInstall(fn)回傳Promise，resolve為fn之結果；
- * ensure()回傳Promise(本實例內只做一次)；routeBrowser(target,{failOnClose})回傳Promise，resolve為傳入之browser或context，傳入page者為其context；第二參數須為一般物件(非一般物件視為未給)，failOnClose預設true，非布林值視為未給；
+ * ensure()回傳Promise(本實例內只做一次)；routeBrowser(target,{failOnClose})回傳Promise，resolve為傳入之browser或context，傳入page者為其context；對同一目標並行呼叫者共用同一次掛接(failOnClose依先到者)，皆於掛接完成後才resolve，掛失敗則皆reject且可重試；第二參數須為一般物件(非一般物件視為未給)，failOnClose預設true，非布林值視為未給；
  * routeLaunch(next,...args)回傳Promise，resolve為next(...args)啟動並掛好路由之browser，掛失敗時先關閉瀏覽器再reject原錯誤；
  * useMocha({hooks,ensure,guard,install})於mocha環境註冊掛鉤，無回傳(參數須為一般物件，非一般物件視為未給；hooks為{before,beforeEach,afterEach,after}，預設取globalThis之mocha全域，非物件視為未給，缺掛鉤拋E_CDN_ARG；ensure與guard預設true，非布林值視為未給；install為函數，收routeLaunch，回傳還原函數，非函數視為未給)；
- * isRouted(target)回傳該browser、context或page之context是否已經本實例routeBrowser；
+ * isRouted(target)回傳該browser、context或page之context是否已經本實例routeBrowser掛接完成(掛接進行中為false)；
  * patchFetch()回傳還原函數；violationMark()回傳標記；assertNoViolation(mark)無違規無回傳、有違規拋E_CDN_EXTERNAL；
- * getViolations()回傳全部違規之複本；lookup(url)回傳清單項目{sha256,size,type?}或null(網址先正規化並去片段)；fileOf(url)回傳快取檔路徑(不在清單即拋E_CDN_EXTERNAL)；
+ * getViolations()回傳全部違規之複本；lookup(url)回傳清單項目{sha256,size,type?}之凍結副本或null(網址先正規化並去片段)；fileOf(url)回傳快取檔路徑(不在清單即拋E_CDN_EXTERNAL)；
  * stats()回傳{files,contents,ready,downloaded,sourced,stubs,served:{browser,fetch},violations,offline,cacheDir,routed:{calls,attached,repeated,failed},installed}之快照(sourced為自本機來源補入之內容數，stubs為空腳本網址數；
  * routed為routeBrowser之計數，calls為目標有效之呼叫數(含經install與routeLaunch者)，attached為新掛成功、repeated為對已掛之目標再呼叫、failed為掛失敗，全部完成後calls＝attached＋repeated＋failed；
  * installed為本實例是否處於install之安裝狀態，暫停期間為false)；
@@ -453,7 +453,7 @@ function createCdnLocal(opt) {
         cacheDir = path.resolve(cacheDirIn)
     }
 
-    //額外放行(擴大信任範圍)：給了須為 RegExp 或函數之陣列(取檢測當下之副本)
+    //額外放行(擴大信任範圍)：給了須為 RegExp 或函數之陣列(取檢測當下之副本)；RegExp 另建去除 g 旗標之複本，不改動傳入之物件(含 lastIndex)；y(自開頭比對)縮小放行範圍，保留
     let allow = []
     strict('allow', null, (v) => {
         if (!Array.isArray(v)) {
@@ -461,6 +461,12 @@ function createCdnLocal(opt) {
         }
         let c = v.slice()
         if (c.some((a) => !(a instanceof RegExp) && !isfun(a))) {
+            return false
+        }
+        try {
+            c = c.map((a) => (a instanceof RegExp ? new RegExp(a.source, a.flags.replace(/g/g, '')) : a))
+        }
+        catch (err) {
             return false
         }
         allow = c
@@ -532,14 +538,20 @@ function createCdnLocal(opt) {
     let served = { browser: 0, fetch: 0 }
     let violations = []
 
-    //網址(經正規化、去片段)在清單內者回傳其項目{sha256,size,type?}，否則null
-    let lookup = (url) => {
+    //網址(經正規化、去片段)在清單內者回傳其項目{sha256,size,type?}，否則null(內部用，不外流)
+    let entryOf = (url) => {
         let k = canonOf(url)
         return k === null ? null : (files.get(k) || null)
     }
 
+    //對外者回凍結之副本：使用端改動不影響之後之校驗與供應
+    let lookup = (url) => {
+        let e = entryOf(url)
+        return e ? Object.freeze({ ...e }) : null
+    }
+
     let fileOf = (url) => {
-        let e = lookup(url)
+        let e = entryOf(url)
         if (!e) {
             throw mkErr('E_CDN_EXTERNAL', `createCdnLocal: 未列入 CDN 本地對照表: ${maskUrl(url)}`)
         }
@@ -565,7 +577,7 @@ function createCdnLocal(opt) {
         for (let a of allow) {
             try {
                 if (a instanceof RegExp) {
-                    a.lastIndex = 0
+                    a.lastIndex = 0 //自建之複本(y 旗標者會前移)
                     if (a.test(u)) {
                         return true
                     }
@@ -903,8 +915,28 @@ function createCdnLocal(opt) {
     //已由本地副本供應(已交給 route.fulfill)之 Playwright Request：清單內之網址之請求完成(requestfinished)時，不在此集合者即未由本地副本供應
     let servedReq = new WeakSet()
 
-    //已掛過路由之browser/context與其違規桶(本實例內重複呼叫routeBrowser不重複掛；不在 Playwright 物件上留屬性)
+    //已掛過路由之browser/context與其違規桶(掛接完成後才記入；本實例內重複呼叫routeBrowser不重複掛；不在 Playwright 物件上留屬性)
     let routedBy = new WeakMap()
+
+    //掛接進行中之browser/context與其Promise(並行之呼叫共用同一次掛接)
+    let routing = new WeakMap()
+
+    //對target掛接一次：已完成者不再做；進行中者等同一次，成敗相同；fn完成後才記入routedBy，失敗則不留紀錄(可重試)
+    let attachOnce = (target, bucket, fn) => {
+        if (routedBy.has(target)) {
+            return Promise.resolve()
+        }
+        if (routing.has(target)) {
+            return routing.get(target)
+        }
+        let p = fn().then(() => {
+            routedBy.set(target, bucket)
+        }).finally(() => {
+            routing.delete(target)
+        })
+        routing.set(target, p)
+        return p
+    }
 
     //把清單內之網址以本地副本回應之路由處理器；bucket為該browser/context之違規桶(供close()檢查)
     let makeHandler = (bucket) => async (route) => {
@@ -913,7 +945,7 @@ function createCdnLocal(opt) {
         if (!isNetworkUrl(u)) {
             return route.fallback().catch(() => {})
         }
-        let e = lookup(u)
+        let e = entryOf(u)
         if (!e) {
             if (isAllowed(u)) {
                 return route.fallback().catch(() => {})
@@ -943,7 +975,7 @@ function createCdnLocal(opt) {
     let makeObserver = (bucket) => (req) => {
         try {
             let u = req.url()
-            if (!isNetworkUrl(u) || lookup(u) || isAllowed(u)) {
+            if (!isNetworkUrl(u) || entryOf(u) || isAllowed(u)) {
                 return
             }
             violateReq(bucket, req, u, req.redirectedFrom() ? '重新導向至未列入 CDN 本地對照表之外部網址' : '未列入 CDN 本地對照表之外部請求')
@@ -958,7 +990,7 @@ function createCdnLocal(opt) {
     let makeFinishedObserver = (bucket) => (req) => {
         try {
             let u = req.url()
-            if (!isNetworkUrl(u) || !lookup(u) || servedReq.has(req)) {
+            if (!isNetworkUrl(u) || !entryOf(u) || servedReq.has(req)) {
                 return
             }
             violateReq(bucket, req, u, '清單內之網址未由本地副本供應(請求被使用端自設之 route 以 continue() 等放走，直達來源)')
@@ -966,11 +998,7 @@ function createCdnLocal(opt) {
         catch (err) {}
     }
 
-    let attachContext = async (ctx, bucket) => {
-        if (routedBy.has(ctx)) {
-            return
-        }
-        routedBy.set(ctx, bucket)
+    let attachContextCore = async (ctx, bucket) => {
         let observer = makeObserver(bucket)
         let finished = makeFinishedObserver(bucket)
         let handler = makeHandler(bucket)
@@ -992,7 +1020,6 @@ function createCdnLocal(opt) {
             }
         }
         catch (err) {
-            routedBy.delete(ctx)
             if (isfun(ctx.off)) {
                 ctx.off('request', observer)
                 ctx.off('requestfinished', finished)
@@ -1006,6 +1033,8 @@ function createCdnLocal(opt) {
             throw err
         }
     }
+
+    let attachContext = (ctx, bucket) => attachOnce(ctx, bucket, () => attachContextCore(ctx, bucket))
 
     //關閉後若該bucket有違規即拋E_CDN_EXTERNAL(包裝close)
     let wrapClose = (target, bucket) => {
@@ -1038,14 +1067,13 @@ function createCdnLocal(opt) {
         return target
     }
 
-    //掛路由之呼叫統計(stats().routed)：calls 為目標有效之 routeBrowser 呼叫數(含經 install、routeLaunch)，attached 為新掛成功，repeated 為對已掛者之呼叫，failed 為掛失敗；全部完成後 calls = attached + repeated + failed
+    //掛路由之呼叫統計(stats().routed)：calls 為目標有效之 routeBrowser 呼叫數(含經 install、routeLaunch)，attached 為新掛成功，repeated 為對已掛者(含等同一次掛接而成功)之呼叫，failed 為掛失敗(含等同一次掛接而失敗)；全部完成後 calls = attached + repeated + failed
     let routed = { calls: 0, attached: 0, repeated: 0, failed: 0 }
 
-    //對尚未掛過之 context 或 browser 掛路由(目標已驗證)；掛失敗拋錯
-    let attachTarget = async (target, isContext, failOnClose) => {
-        let bucket = []
+    //對尚未掛過之 context 或 browser 掛路由(目標已驗證，經 attachOnce 呼叫)；掛失敗拋錯
+    let attachTarget = async (target, isContext, failOnClose, bucket) => {
         if (isContext) {
-            await attachContext(target, bucket)
+            await attachContextCore(target, bucket)
             if (failOnClose && isfun(target.close)) {
                 wrapClose(target, bucket)
             }
@@ -1055,7 +1083,6 @@ function createCdnLocal(opt) {
         //browser：先(同步)包裝 newContext／newPage，使其後建立者必掛路由，再掛已存在之 context；掛失敗則還原包裝與標記(可重試)
         let own = (k) => Object.prototype.hasOwnProperty.call(target, k)
         let saved = { newContext: target.newContext, newPage: target.newPage, hadNewContext: own('newContext'), hadNewPage: own('newPage') }
-        routedBy.set(target, bucket)
         let newContext = saved.newContext.bind(target)
         target.newContext = async (...a) => {
             let ctx = await newContext(...a)
@@ -1082,7 +1109,6 @@ function createCdnLocal(opt) {
                     delete target[k]
                 }
             }
-            routedBy.delete(target)
             throw err
         }
         if (failOnClose) {
@@ -1104,14 +1130,16 @@ function createCdnLocal(opt) {
             routed.repeated++
             return target
         }
+        let joined = routing.has(target)
+        let bucket = []
         try {
-            await attachTarget(target, isContext, failOnClose)
+            await attachOnce(target, bucket, () => attachTarget(target, isContext, failOnClose, bucket))
         }
         catch (err) {
             routed.failed++
             throw err
         }
-        routed.attached++
+        routed[joined ? 'repeated' : 'attached']++
         return target
     }
 
@@ -1240,7 +1268,7 @@ function createCdnLocal(opt) {
             if (u === null || !/^https?:\/\//i.test(u)) {
                 return prev(input, init) //相對網址與非 http(s)(data:、blob: 等)交給原 fetch(相對網址由其拋錯)
             }
-            let e = lookup(u)
+            let e = entryOf(u)
             if (e) {
                 let body
                 try {

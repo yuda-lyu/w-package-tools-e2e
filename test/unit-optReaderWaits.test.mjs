@@ -180,7 +180,7 @@ describe('等待類函數之 opt 讀取(getOptReader)', function() {
         let FN = 'w-package-tools-e2e waitDrawerReady'
         let M_SEL = `${P('waitDrawerReady')}invalid opt.selector: must be a non-empty string, using default '${SEL_DEF}'`
         let M_SYN = `${P('waitDrawerReady')}invalid opt.selector: must be a valid CSS selector, using default '${SEL_DEF}'`
-        let M_TMO = `${P('waitDrawerReady')}invalid opt.timeout: must be a positive number up to 2147483647, using default 10000`
+        let M_TMO = `${P('waitDrawerReady')}invalid opt.timeout: must be a number from 0 to 2147483647, using default 10000`
 
         //頁面替身: evaluate 為選擇器語法檢查(含 '##' 者視為無法解析), waitForFunction 記錄選擇器與逾時
         let mkDrawerPage = () => {
@@ -207,8 +207,8 @@ describe('等待類函數之 opt 讀取(getOptReader)', function() {
             assert.deepStrictEqual(await run({ selector: SEL_DEF }), { syntax: [], waits: [[SEL_DEF, 10000, 100]] }, '與預設相同者免檢查')
         })
 
-        it('[OW07] timeout 須大於 0 且不超過 2147483647(0 在 Playwright 代表不逾時, 不收): 0、負數、超界、NaN、Infinity、十六進位字串、布林取預設; 0.001、2147483647、\'  100 \' 有效', async function() {
-            for (let [v, exp] of [[0.001, 0.001], [TIMER_MAX, TIMER_MAX], ['  100 ', 100], ['2147483647', TIMER_MAX], [0, 10000], ['0', 10000], [-1, 10000], [TIMER_MAX + 1, 10000], [NaN, 10000], [Infinity, 10000], ['0x10', 10000], [true, 10000], ['', 10000], [null, 10000], [undefined, 10000]]) {
+        it('[OW07] timeout 為 0 至 2147483647(0 為只檢查一次, 不交給 Playwright, 見 unit-waitOnce): 負數、超界、NaN、Infinity、十六進位字串、布林取預設; 0.001、2147483647、\'  100 \' 有效', async function() {
+            for (let [v, exp] of [[0.001, 0.001], [TIMER_MAX, TIMER_MAX], ['  100 ', 100], ['2147483647', TIMER_MAX], [-1, 10000], [TIMER_MAX + 1, 10000], [NaN, 10000], [Infinity, 10000], ['0x10', 10000], [true, 10000], ['', 10000], [null, 10000], [undefined, 10000]]) {
                 let rec = await run({ timeout: v })
                 assert.strictEqual(rec.waits[0][1], exp, `timeout=${JSON.stringify(v)}`)
             }

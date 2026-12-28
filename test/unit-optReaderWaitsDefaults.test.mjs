@@ -139,7 +139,7 @@ describe('等待類函數之 opt 讀取細節(補強)', function() {
             assert.strictEqual(r, 'ok')
             let fn = 'w-package-tools-e2e pollUntil'
             assert.deepStrictEqual(logs, [
-                [`${P('pollUntil')}invalid opt.timeout: must be ${TIMER_DESC}, using default 30000`, { fn, reason: 'invalid', key: 'timeout' }],
+                [`${P('pollUntil')}invalid opt.timeout: must be a number from 0 to 2147483647, using default 30000`, { fn, reason: 'invalid', key: 'timeout' }],
                 [`${P('pollUntil')}invalid opt.interval: must be ${TIMER_DESC}, using default 200`, { fn, reason: 'invalid', key: 'interval' }],
                 [`${P('pollUntil')}invalid opt.attemptTimeout: must be ${TIMER_DESC}, using default null`, { fn, reason: 'invalid', key: 'attemptTimeout' }],
             ])

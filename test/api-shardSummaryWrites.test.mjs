@@ -199,12 +199,21 @@ describe('api-shardSummaryWrites', function() {
                 //失敗(有碼: 唯讀檔)
                 let c = await go(lockSummary)
                 assert.deepStrictEqual(warnsOf(c.logs), [`${W}(EPERM)`])
-                //失敗(無碼: 輸出夾名稱以點結尾, wsemi 以固定字串拒絕寫入): 不帶括號, 不印出 undefined
-                let d = await go((fx) => {
-                    fx.outDir = `${fx.outDir}.`
-                })
-                assert.deepStrictEqual(warnsOf(d.logs), [W])
             }
+            //失敗(無碼: 就位之改名拋出不帶 code 之錯誤): 不帶括號, 不印出 undefined
+            let d = await go(() => {
+                let rename = fs.renameSync
+                fs.renameSync = (from, to) => {
+                    if (path.basename(String(to)) === 'summary.json') {
+                        throw new Error('no code')
+                    }
+                    return rename(from, to)
+                }
+                return () => {
+                    fs.renameSync = rename
+                }
+            })
+            assert.deepStrictEqual(warnsOf(d.logs), [W])
         }
         finally {
             await new Promise((resolve) => s.close(resolve))

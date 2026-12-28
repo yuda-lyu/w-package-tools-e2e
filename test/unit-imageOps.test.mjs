@@ -253,12 +253,11 @@ describe('maskRegions 與現行實作等價', function() {
         img = await makeImage(1280, 720, 3)
     })
 
-    it('界內與越界矩形皆與sso/api之maskRegions逐位元相同', async function() {
+    it('界內與自右緣、下緣越界之矩形皆與sso/api之maskRegions逐位元相同(自左緣、上緣越界者見unit-imageRectClip)', async function() {
         let sets = [
             [{ x: 10, y: 20, w: 100, h: 30 }],
             [{ x: 10.4, y: 20.6, w: 99.5, h: 30.2 }, { x: 600, y: 300, w: 40, h: 40 }],
             [{ x: 1200, y: 700, w: 200, h: 100 }], //越界(夾邊)
-            [{ x: -30, y: -10, w: 100, h: 50 }], //負座標
             [{ x: 0, y: 0, w: 0, h: 10 }, { x: 5, y: 5, w: 10, h: -1 }], //寬高非正(略過)
         ]
         for (let rs of sets) {
@@ -318,9 +317,9 @@ describe('overlayRegions/overlayImageAt/cropRegion 與現行實作等價', funct
         }
     })
 
-    it('overlayImageAt與api逐位元相同(含超出邊界裁切); 完全在圖外回傳原buffer', async function() {
+    it('overlayImageAt與api逐位元相同(含自右緣、下緣超出之裁切; 自左緣、上緣超出者見unit-imageRectClip); 完全在圖外回傳原buffer', async function() {
         let piece = await makeImage(300, 200, 7)
-        for (let [l, t] of [[100, 100], [1100, 600], [-10, 5.6]]) {
+        for (let [l, t] of [[100, 100], [1100, 600], [10, 5.6]]) {
             let a = await overlayImageAt(img, piece, l, t)
             let b = await legacyApiOverlayImageAt(img, piece, l, t)
             assert.strict.ok(a.equals(b), `${l},${t}`)
@@ -328,8 +327,8 @@ describe('overlayRegions/overlayImageAt/cropRegion 與現行實作等價', funct
         assert.strict.ok((await overlayImageAt(img, piece, 1280, 10)) === img)
     })
 
-    it('cropRegion與api逐位元相同(含越界夾邊)', async function() {
-        for (let r of [{ x: 240, y: 330, w: 1000, h: 380 }, { x: 1200, y: 700, w: 300, h: 300 }, { x: -5, y: -5, w: 50, h: 50 }]) {
+    it('cropRegion與api逐位元相同(含自右緣、下緣越界; 自左緣、上緣越界者見unit-imageRectClip)', async function() {
+        for (let r of [{ x: 240, y: 330, w: 1000, h: 380 }, { x: 1200, y: 700, w: 300, h: 300 }]) {
             let a = await cropRegion(img, r)
             let b = await legacyApiCropRegion(img, r)
             assert.strict.ok(a.equals(b), JSON.stringify(r))

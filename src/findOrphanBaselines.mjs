@@ -16,7 +16,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Array} opt.cases 輸入案例宣告陣列[{name,stages,langs}]或案例鍵字串，必給，非陣列即拋錯
  * @param {Array} opt.langs 輸入已宣告之語系陣列，必給，非非空陣列即拋錯
  * @param {Function} opt.pathOf 輸入標準圖路徑函數(lang,key)=>路徑字串，須與runBaselineCase之pathOf相同，必給，非函數即拋錯
- * @param {RegExp} [opt.idPattern=/^(E2E-\d+)(?=-|$)/] 輸入自圖鍵取出案例編號之樣式，非RegExp視為未給，預設/^(E2E-\d+)(?=-|$)/
+ * @param {RegExp} [opt.idPattern=/^(E2E-\d+)(?=-|$)/] 輸入自圖鍵取出案例編號之樣式，非RegExp視為未給，預設/^(E2E-\d+)(?=-|$)/；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex)
  * @returns {Array} 回傳孤兒圖路徑陣列(依語系、檔名排序)
  * @example
  *
@@ -33,7 +33,8 @@ function findOrphanBaselines(opt = {}) {
     let langs = rd.read('langs')
     let pathOf = rd.read('pathOf')
     let isreg = (v) => Object.prototype.toString.call(v) === '[object RegExp]'
-    let idPattern = rd('idPattern', /^(E2E-\d+)(?=-|$)/, isreg, 'a RegExp', '/^(E2E-\\d+)(?=-|$)/')
+    let idPatternOpt = rd('idPattern', /^(E2E-\d+)(?=-|$)/, isreg, 'a RegExp', '/^(E2E-\\d+)(?=-|$)/')
+    let idPattern = new RegExp(idPatternOpt.source, idPatternOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之複本(g 使 match 不回傳群組, y 自 lastIndex 起比對), 不改動使用端之正則
     if (!Array.isArray(cases)) {
         throw new Error('findOrphanBaselines: invalid opt.cases: must be an array')
     }

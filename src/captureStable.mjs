@@ -5,6 +5,7 @@ import waitStyleSheets from './waitStyleSheets.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import { shotFrame } from './rectKit.mjs'
 
 
 let isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -88,8 +89,8 @@ async function captureStable(page, opt = {}) {
     let isStrict = typeof strict === 'boolean' ? strict : !!strictDefault()
     let so = { fullPage: true, animations: 'disabled', ...shotOpts }
     //遮罩座標系＝截圖之座標系: 全頁→頁面座標, 視窗→視窗座標; clip 之原點與截圖同座標系, 一併扣除
-    let basis = smilRectBasis === 'auto' ? (so.fullPage ? 'page' : 'viewport') : smilRectBasis
-    let clipOrigin = so.clip ? { x: so.clip.x || 0, y: so.clip.y || 0 } : { x: 0, y: 0 }
+    let frame = shotFrame(so)
+    let basis = smilRectBasis === 'auto' ? (frame.fullPage ? 'page' : 'viewport') : smilRectBasis
 
     //park mouse: 點擊後滑鼠留在被點元素上, hover態(按鈕/tooltip/表格列/抽屜邊緣)命中與否每次不同
     await page.mouse.move(0, 0)
@@ -170,7 +171,7 @@ async function captureStable(page, opt = {}) {
                 }
             })
             return rects
-        }, { basis, ox: clipOrigin.x, oy: clipOrigin.y })
+        }, { basis, ox: frame.x, oy: frame.y })
     }
 
     //靜態影格: 同一 SVG 同尺寸只算繪一次(連拍多張共用)

@@ -1,4 +1,5 @@
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import waitInPage from './waitInPage.mjs'
 
 
 /**
@@ -12,7 +13,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
  * @param {Object} page 輸入Playwright Page
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {String} [opt.sel='[id^="alt-"]'] 輸入提示浮窗之選擇器字串，給了而非非空字串即拋錯，預設'[id^="alt-"]'(wsemi domAlert)
- * @param {Number} [opt.timeout=30000] 輸入等待上限毫秒數(0至2147483647)，非預期視為未給，預設30000
+ * @param {Number} [opt.timeout=30000] 輸入等待上限毫秒數(0至2147483647，0為只檢查一次，仍有浮窗即reject)，非預期視為未給，預設30000
  * @returns {Promise} 回傳Promise，浮窗全部消失時resolve；逾時reject(含仍在之浮窗數)
  * @example
  *
@@ -32,7 +33,7 @@ async function waitAlertGone(page, opt = {}) {
         throw new Error('waitAlertGone: invalid opt.sel: must be a non-empty selector string')
     }
     try {
-        await page.waitForFunction((s) => document.querySelectorAll(s).length === 0, sel, { timeout, polling: 100 })
+        await waitInPage(page, (s) => document.querySelectorAll(s).length === 0, sel, { timeout, polling: 100 })
     }
     catch (err) {
         let n = await page.evaluate((s) => document.querySelectorAll(s).length, sel).catch(() => '?')

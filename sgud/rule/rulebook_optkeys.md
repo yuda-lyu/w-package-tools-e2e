@@ -27,7 +27,7 @@
 | captureStable | settle、beforeShots | 陣列 | [] | 一般 | |
 | captureStable | freezeSvg、waitStyles、waitFonts、maskImgSmil | 布林 | true | 一般 | |
 | captureStable | imgSmilFill、smilRectBasis | 列舉 | 'static'、'auto' | 一般 | |
-| captureStable | shotOpts | 物件 | {} | 一般 | 交 `page.screenshot`,本體不經頁面 |
+| captureStable | shotOpts | 物件 | {} | 一般 | 交 `page.screenshot`,本體不經頁面;`captureStableWithBox` 另以其 `fullPage`、`clip` 換算座標(原樣讀,無效視為未給;`rulebook_settle.md` R-SF-1) |
 | collectDomText | sep | 字串 | ' \| ' | 一般 | |
 | collectDomText | maxLen | 數字 ≥ 0(含 `Infinity` 表不截斷) | 2000 | 一般(自訂檢查,非 `isenum`) | `Infinity` 於此為「不截斷」之有意義值,與 `maxDiffPixels` 不同;第三輪只改 `compareImageDirs` 系之 `maxDiffPixels`,此處保留 |
 | compareImageDirs | maxDiffPixels | 數字 ≥ 0 | 100 | 一般(`ro.num`;`Infinity` 為無效,取預設;規格 §11 第 20 項) | 第三輪:原視 `Infinity` 為有效(不限差異像素) |
@@ -43,8 +43,9 @@
 | createKnownDefect | ref | 字串 | '' | 一般 | 僅文字 |
 | createKnownDefect | shots | 原樣讀 | 無 | 一般(原檢查維持) | |
 | createTempSettings | tmpDir | 路徑(寫入目標) | 必給 | 嚴格(`strictPath`) | 寫設定檔 |
-| createTempSettings | forbiddenKeys | 陣列(保護清單: 不得出現之鍵) | [] | 嚴格(`strict`) | 給了而非陣列不得靜默改為空清單 |
-| createTempSettings | basePath、prefix | 字串 | 未給、'settings-e2e' | 一般 | |
+| createTempSettings | forbiddenKeys | 陣列(保護清單: 不得出現之鍵) | [] | 嚴格(`strict`;於建立時複製) | 給了而非陣列不得靜默改為空清單 |
+| createTempSettings | prefix | 單一檔名片段 | 'settings-e2e' | 嚴格(`strictPath` 之 `segment`;2026-12-28 前為一般) | 決定寫入與刪除之檔案 |
+| createTempSettings | basePath | 字串 | 必給 | 一般 | 唯讀;內容須為物件(`rulebook_input.md` R-TS-3) |
 | findOrphanBaselines | cases、langs、pathOf | 原樣讀 | 無 | 一般 | 唯讀盤點 |
 | findOrphanBaselines | idPattern | RegExp | `/^(E2E-\d+)(?=-\|$)/` | 一般 | |
 | getE2eMode | argv、env、guard | 陣列、物件、布林 | process.argv、process.env、true | 一般 | |
@@ -91,6 +92,7 @@
 | runIsolatedE2e | targets | 陣列(元素為非空字串或 `{ file, grep }`) | 未給依 `pattern` 列舉 | 嚴格(`strict`;元素逐一檢測,稀疏陣列之空洞亦拒) | 決定跑哪些檔:改用預設即改跑全部 |
 | runIsolatedE2e | allowEmpty | 布林 | false | 嚴格(`strict`) | 決定「一檔都沒跑」是否算通過 |
 | runIsolatedE2e | fileTimeoutMs | 計時整數(1 至 2147483647) | 14400000 | 一般 | 每檔時限;逾時終止該檔之行程樹(自建之子行程) |
+| checkPortFree、waitPortsFree | port、ports、timeoutMs(參數) | 整數 1–65535(或十進位數字字串)、不小於 0 之有限數字 | 必給 | 嚴格(先於任何綁定) | `rulebook_input.md` R-PF-1 |
 | runIsolatedE2e | pattern、beforeEachFile、afterAll、mochaArgs、mochaBin、spawnFn、platform、log | RegExp、函數、陣列、字串 | 見程式 | 一般(`mochaBin` 給了而非字串拋原訊息) | 起 mocha 子行程;除逾時者外不殺程序 |
 | snapshotBaselines | pattern、recursive | RegExp、布林 | `/\.png$/i`、true | 一般 | 唯讀 |
 | stepShots | capture、before、act、after、ready、beforeOpt、afterOpt | 函數、物件(原樣讀) | null 等 | 一般(`before: null` 為有意義值,原樣讀) | |

@@ -1,0 +1,231 @@
+import fs from 'fs'
+import path from 'path'
+import assert from 'assert/strict'
+import { fileURLToPath } from 'url'
+import createCdnLocal from '../src/createCdnLocal.mjs'
+import { HOST, sha, deferred, makeFixture, startServer, mkCtx, mkBrowser, mkRoute } from './tools/cdnLocalFixture.mjs'
+
+
+//createCdnLocal 之 routeBrowser 並行呼叫、isRouted 之時點、lookup 之副本、allow 之正則(帳本 sgud/rule/rulebook_cdn.md R-CL-18、R-CL-19)
+//  spec 句(JSDoc): 對同一目標並行呼叫者共用同一次掛接, 皆於掛接完成後才 resolve, 掛失敗則皆 reject 且可重試; isRouted 於掛接進行中為 false; lookup 回凍結之副本
+
+
+let fdTmp = fileURLToPath(new URL('./_tmp/cdnRouteOnce/', import.meta.url))
+let fx = makeFixture(3)
+let U = HOST + '/pkg-1@1.0.1/dist/f1.js'
+let turn = () => new Promise((resolve) => setImmediate(resolve))
+
+
+describe('createCdnLocal 之並行掛接與對外副本', function() {
+
+    let n = 0
+    let cdnOf = async (extra = {}) => {
+        let srv = await startServer(fx.bodies)
+        let cdn = createCdnLocal({ manifest: fx.manifest, cacheDir: path.join(fdTmp, `c${++n}`), fetch: srv.fetch, retryDelayMs: 10, ...extra })
+        try {
+            await cdn.ensure()
+        }
+        finally {
+            await srv.close()
+        }
+        return cdn
+    }
+
+    //context 替身, 其 route 等 gate 放行才完成; fail 給了則放行後拒絕
+    let gatedCtx = (gate, fail = null) => {
+        let ctx = mkCtx()
+        let route = ctx.route
+        ctx.nRoute = 0
+        ctx.route = async (...a) => {
+            ctx.nRoute++
+            await gate.promise
+            if (fail) {
+                throw fail
+            }
+            return route(...a)
+        }
+        return ctx
+    }
+
+    //記下 Promise 是否已有結果
+    let watch = (p) => {
+        let w = { done: false, err: null }
+        w.p = p.then(() => {
+            w.done = true
+        }, (err) => {
+            w.done = true
+            w.err = err
+        })
+        return w
+    }
+
+    let settle = async () => {
+        for (let i = 0; i < 5; i++) {
+            await turn()
+        }
+    }
+
+    before(function() {
+        fs.mkdirSync(fdTmp, { recursive: true })
+    })
+
+    after(function() {
+        fs.rmSync(fdTmp, { recursive: true, force: true })
+    })
+
+    it('[RO01] context: 並行之 routeBrowser 共用同一次掛接, 皆待掛接完成才 resolve; 進行中 isRouted 為 false, 完成後為 true; 計一次新掛、其餘為重複', async function() {
+        let cdn = await cdnOf()
+        let gate = deferred()
+        let ctx = gatedCtx(gate)
+        let ws = [1, 2, 3].map(() => watch(cdn.routeBrowser(ctx)))
+        await settle()
+        assert.deepEqual(ws.map((w) => w.done), [false, false, false], '掛接未完成前皆未 resolve')
+        assert.equal(cdn.isRouted(ctx), false)
+        gate.resolve()
+        await Promise.all(ws.map((w) => w.p))
+        assert.deepEqual(ws.map((w) => w.err), [null, null, null])
+        assert.equal(cdn.isRouted(ctx), true)
+        assert.equal(ctx.nRoute, 1)
+        assert.equal(ctx.routes.length, 1)
+        assert.deepEqual(cdn.stats().routed, { calls: 3, attached: 1, repeated: 2, failed: 0 })
+        //完成後再呼叫: 不再掛
+        await cdn.routeBrowser(ctx)
+        assert.equal(ctx.nRoute, 1)
+        assert.deepEqual(cdn.stats().routed, { calls: 4, attached: 1, repeated: 3, failed: 0 })
+    })
+
+    it('[RO02] browser: 已存在之 context 尚在掛接時, 並行之第二者亦未 resolve、isRouted 為 false; 完成後 close、newContext 只包裝一次', async function() {
+        let cdn = await cdnOf()
+        let gate = deferred()
+        let b = mkBrowser()
+        b.made.push(gatedCtx(gate))
+        let ws = [1, 2].map(() => watch(cdn.routeBrowser(b)))
+        await settle()
+        assert.deepEqual(ws.map((w) => w.done), [false, false])
+        assert.equal(cdn.isRouted(b), false)
+        assert.equal(cdn.isRouted(b.made[0]), false)
+        gate.resolve()
+        await Promise.all(ws.map((w) => w.p))
+        assert.deepEqual([cdn.isRouted(b), cdn.isRouted(b.made[0])], [true, true])
+        assert.deepEqual(cdn.stats().routed, { calls: 2, attached: 1, repeated: 1, failed: 0 })
+        let c = await b.newContext()
+        assert.equal(c.routes.length, 1)
+        await c.routes[0][1](mkRoute('https://outside.invalid/x.js'))
+        let err = await b.close().then(() => null, (e) => e)
+        assert.equal(err && err.code, 'E_CDN_EXTERNAL')
+        assert.equal(err.violations.length, 1)
+        assert.equal(b.closed, 1)
+    })
+
+    it('[RO03] 掛接失敗: 並行者皆以同一錯誤拒絕並各計一次失敗, isRouted 為 false; 其後重試照常掛上', async function() {
+        let cdn = await cdnOf()
+        let boom = new Error('context closed')
+        for (let mk of ['context', 'browser']) {
+            let before = cdn.stats().routed
+            let gate = deferred()
+            let ctx = gatedCtx(gate, boom)
+            let target = ctx
+            if (mk === 'browser') {
+                target = mkBrowser()
+                target.made.push(ctx)
+            }
+            let ws = [1, 2].map(() => watch(cdn.routeBrowser(target)))
+            await settle()
+            gate.resolve()
+            await Promise.all(ws.map((w) => w.p))
+            assert.ok(ws.every((w) => w.err === boom), `${mk}: 兩者皆以原錯誤拒絕`)
+            assert.equal(cdn.isRouted(target), false, mk)
+            let mid = cdn.stats().routed
+            assert.deepEqual([mid.calls - before.calls, mid.attached - before.attached, mid.repeated - before.repeated, mid.failed - before.failed], [2, 0, 0, 2], mk)
+            //重試: context 恢復可用
+            ctx.route = async (pattern, handler) => ctx.routes.push([pattern, handler])
+            await cdn.routeBrowser(target)
+            assert.equal(cdn.isRouted(target), true, mk)
+            assert.equal(ctx.routes.length, 1, mk)
+            assert.equal(cdn.stats().routed.attached, before.attached + 1, mk)
+        }
+    })
+
+    it('[RO04] 並行者之 failOnClose 依先到者', async function() {
+        let cdn = await cdnOf()
+        let gate = deferred()
+        let ctx = gatedCtx(gate)
+        let close = ctx.close
+        let p1 = cdn.routeBrowser(ctx, { failOnClose: false })
+        let p2 = cdn.routeBrowser(ctx)
+        gate.resolve()
+        await Promise.all([p1, p2])
+        assert.ok(ctx.close === close, '先到者為 failOnClose:false, 不包裝 close')
+    })
+
+    it('[RO05] lookup 回凍結之副本: 每次為新物件, 改寫不成立; 內容同清單, 其後之供應仍依清單', async function() {
+        let cdn = await cdnOf()
+        let e = cdn.lookup(U)
+        let want = { ...fx.manifest.files[U] }
+        assert.deepEqual({ sha256: e.sha256, size: e.size }, { sha256: want.sha256, size: want.size })
+        assert.ok(Object.isFrozen(e))
+        assert.throws(() => {
+            e.sha256 = '0'.repeat(64)
+        }, TypeError)
+        assert.throws(() => {
+            e.type = 'text/plain'
+        }, TypeError)
+        assert.ok(cdn.lookup(U) !== e, '每次為新副本')
+        assert.equal(cdn.lookup('https://outside.invalid/x.js'), null)
+        let ctx = mkCtx()
+        await cdn.routeBrowser(ctx)
+        let r = mkRoute(U)
+        await ctx.routes[0][1](r)
+        assert.deepEqual(r.calls.map((c) => c[0]), ['fulfill'])
+        assert.equal(sha(r.calls[0][1].body), want.sha256)
+        assert.equal(r.calls[0][1].headers['content-type'], 'application/javascript; charset=utf-8')
+        assert.equal(path.basename(cdn.fileOf(U)).includes(want.sha256), true)
+    })
+
+    it('[RO06] allow 之正則: 帶 g 者每次皆放行; 傳入之物件(含 lastIndex)不被改動, 建立後再改動傳入之陣列或物件亦無影響; y 仍只自開頭比對', async function() {
+        let g = /api\.example\.test/g
+        g.lastIndex = 7
+        let y = /https:\/\/start\.example\.test\//y
+        y.lastIndex = 5
+        let list = [g, y]
+        let cdn = await cdnOf({ allow: list })
+        list.length = 0
+        let ctx = mkCtx()
+        await cdn.routeBrowser(ctx)
+        let kindOf = async (u) => {
+            let r = mkRoute(u)
+            await ctx.routes[0][1](r)
+            return r.calls[0][0]
+        }
+        let got = []
+        for (let i = 0; i < 3; i++) {
+            got.push(await kindOf('https://api.example.test/a'), await kindOf('https://start.example.test/a'))
+        }
+        assert.deepEqual(got, Array(6).fill('fallback'))
+        assert.equal(await kindOf('https://other.example.test/?u=https://start.example.test/'), 'abort', 'y 只自開頭比對, 不因複本而放寬')
+        assert.deepEqual([g.lastIndex, y.lastIndex], [7, 5])
+    })
+
+    it('[RO07] allow 之正則讀不出旗標者拒絕, 不當成未給', function() {
+        let bad = /api/
+        Object.defineProperty(bad, 'flags', {
+            get: () => {
+                throw new Error('unreadable')
+            },
+        })
+        assert.throws(() => createCdnLocal({ manifest: fx.manifest, cacheDir: path.join(fdTmp, 'x'), allow: [bad] }), (err) => /opt\.allow: must be an array of RegExps or functions/.test(err.message))
+    })
+
+    it('[RO08] 已個別掛接之 context, 其後掛接所屬之 browser 時不再掛一次', async function() {
+        let cdn = await cdnOf()
+        let b = mkBrowser()
+        let ctx = mkCtx()
+        b.made.push(ctx)
+        await cdn.routeBrowser(ctx)
+        await cdn.routeBrowser(b)
+        assert.equal(ctx.routes.length, 1)
+        assert.deepEqual([cdn.isRouted(b), cdn.isRouted(ctx)], [true, true])
+        assert.deepEqual(cdn.stats().routed, { calls: 2, attached: 2, repeated: 0, failed: 0 })
+    })
+
+})

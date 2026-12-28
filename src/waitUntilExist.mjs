@@ -1,6 +1,7 @@
 import delay from 'wsemi/src/delay.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import waitInPage from './waitInPage.mjs'
 
 
 /**
@@ -15,7 +16,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {String} label 輸入錯誤訊息用之對象描述字串
  * @param {Function} fn 輸入於頁面執行之判斷函數，回傳truthy代表就緒；可為async函數
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
- * @param {Number} [opt.timeout=10000] 輸入逾時毫秒數(0至2147483647)，非預期視為未給，預設10000
+ * @param {Number} [opt.timeout=10000] 輸入逾時毫秒數(0至2147483647，0為只檢查一次，不成立即reject)，非預期視為未給，預設10000
  * @param {*} [opt.arg=null] 輸入傳給fn之參數，原樣傳遞不檢測，預設null
  * @param {Number} [opt.polling=100] 輸入async函數之輪詢間隔毫秒數(0至2147483647)，原值交給wsemi之delay：非數字或超過2147483647者delay改睡10ms，預設100(未給時)
  * @returns {Promise} 回傳Promise，resolve代表就緒，逾時reject
@@ -37,18 +38,22 @@ async function waitUntilExist(page, label, fn, opt = {}) {
     let fail = () => new Error(`waitUntilExist 超過 ${timeout}ms 仍找不到「${label}」 — 此為真實異常 (production race / 元件未渲染)`)
     if (isfun(fn) && fn.constructor && fn.constructor.name === 'AsyncFunction') {
         let deadline = Date.now() + timeout
-        while (Date.now() < deadline) {
+        do {
             //evaluate會await fn回傳之Promise; 導頁中之評估失敗視為未就緒, 繼續輪詢
             let v = await page.evaluate(fn, arg).catch(() => false)
             if (v) {
                 return
             }
+            //至少檢查一次; 逾時後不再睡
+            if (Date.now() >= deadline) {
+                break
+            }
             await delay(polling)
-        }
+        } while (Date.now() < deadline)
         throw fail()
     }
     try {
-        await page.waitForFunction(fn, arg, { timeout })
+        await waitInPage(page, fn, arg, { timeout })
     }
     catch (err) {
         throw fail()

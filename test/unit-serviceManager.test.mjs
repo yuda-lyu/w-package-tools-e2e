@@ -123,7 +123,7 @@ describe('createServiceManager', function() {
         //only 指定已失敗者: 仍失敗
         await assert.rejects(sm.startServersOnce({ only: ['backend'] }), (err) => err.code === 'E2E_START_FAILED')
         sm.cleanup()
-        assert.strict.deepStrictEqual(env.kills, ['frontend', 'backend']) //未就緒之自建行程亦由 cleanup 殺
+        assert.strict.deepStrictEqual(env.kills, ['backend', 'frontend']) //未就緒之自建行程於失敗當下即收掉, 其餘由 cleanup 收掉
     })
 
     it('failureMode once: 並發呼叫共用同一次失敗之啟動, 先到者拿原始錯誤, 其餘亦失敗(不得靜默通過)', async function() {

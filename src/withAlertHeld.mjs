@@ -2,6 +2,7 @@ import genID from 'wsemi/src/genID.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import waitInPage from './waitInPage.mjs'
 
 
 //頁面內之停住狀態只有一份: window.__wpteAlertHeld = { now: 原本之 Date.now, keys: 持有者(每次呼叫各一)之集合 }
@@ -58,7 +59,7 @@ function restoreInPage(key) {
  * @param {String} opt.text 輸入其中一個提示須含之文字非空字串，必給
  * @param {Number} [opt.count=1] 輸入須同時顯示之提示數正整數，預設1
  * @param {String} [opt.selector='div[id^="alt-"]'] 輸入提示之選擇器非空字串，只計最外層符合者(符合者之內另有符合者時不重複計)，預設'div[id^="alt-"]'(wsemi domAlert之容器)
- * @param {Number} [opt.timeout=10000] 輸入等待提示出現之上限毫秒數(0至2147483647，0代表不設上限，同Playwright)，預設10000
+ * @param {Number} [opt.timeout=10000] 輸入等待提示出現之上限毫秒數(0至2147483647，0為只檢查一次，提示未出現即reject)，預設10000
  * @param {Function} run 輸入停住期間執行之函數，可為async函數，通常為截圖
  * @returns {Promise} 回傳Promise，resolve回傳run之結果；等待逾時、run拋錯、執行後提示不足、無法還原時鐘時reject
  * @example
@@ -96,7 +97,7 @@ async function withAlertHeld(page, opt, run) {
     let res
     let failed = null
     try {
-        await page.waitForFunction(checkInPage, { selector, text, count, key }, { timeout }).catch((err) => {
+        await waitInPage(page, checkInPage, { selector, text, count, key }, { timeout }).catch((err) => {
             throw err && err.name === 'TimeoutError' ? new Error(`withAlertHeld: ${timeout}ms 內未出現所需之提示(須同時 ${count} 個, 且其一含 opt.text)`) : err
         })
         res = await run()

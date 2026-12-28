@@ -96,6 +96,7 @@ let waitFile = (child, timeoutMs) => {
  * 每檔一律附加mocha之--fail-zero(2026-12-24起；原只加於有grep者)：一個案例都沒有登記之檔(grep對不到、整檔包在不成立之條件內、誤給輔助檔)記為失敗，不假綠。
  * 依條件不跑整檔者，改以describe.skip或於案例內呼叫this.skip()略過：案例仍登記(列為pending)，不算0個。
  * 限制：--fail-zero由mocha於跑到結束時判定，下列情形不在此列，一個案例都沒有執行而仍可能記為通過：行程先以0離開(載入測試檔時或before內呼叫process.exit(0)、頂層await永不完成)、describe.only指向空的describe、專案另有.mocharc而其spec或file列有其他測試檔(併入同一行程執行，其案例計入)。
+ * afterAll於開始執行後必呼叫一次：beforeEachFile拋錯或起子行程時遇非作業系統拒絕之錯誤而提早結束者亦呼叫，此時拋出原錯誤，afterAll自己之錯誤只以log輸出；全部檔案跑完者，afterAll之錯誤照拋。設定無效或0檔而於執行前即拋錯者不呼叫。
  * 殺port等屬專案政策，一律以beforeEachFile/afterAll回呼注入，本函數除逾時之測試檔行程樹外不殺任何行程
  *
  * 執行清單為0檔即拋錯而不回報通過(2026-12-24起；目錄給錯、樣式不符、只有資料夾符合樣式或targets為空陣列時原會印出「全部通過」)；確實允許沒有測試檔者明給allowEmpty:true。
@@ -118,7 +119,7 @@ let waitFile = (child, timeoutMs) => {
  * @param {Boolean} [opt.allowEmpty=false] 輸入執行清單為0檔時是否允許(不執行任何測試檔、afterAll照常執行、回傳results為空陣列)布林值，給了而非布林值即拋錯，預設false(0檔即拋錯)
  * @param {Integer} [opt.fileTimeoutMs=14400000] 輸入每個測試檔之執行上限毫秒數，逾時即終止該檔之行程樹、記為失敗並續跑下一檔，1至2147483647之整數或其十進位數字字串，無效者取預設14400000(4小時)
  * @param {Function} [opt.beforeEachFile] 輸入每檔執行前之回呼(可回傳Promise)，傳入檔名，預設無動作
- * @param {Function} [opt.afterAll] 輸入全部執行後之回呼(可回傳Promise)，預設無動作
+ * @param {Function} [opt.afterAll] 輸入全部執行後之回呼(可回傳Promise)，中途拋錯而提早結束者亦呼叫，預設無動作
  * @param {Array} [opt.mochaArgs=['--reporter','list','--timeout','300000']] 輸入附加於檔案路徑後之mocha參數陣列(其後固定再附加--fail-zero)
  * @param {String} [opt.mochaBin] 輸入mocha執行檔路徑字串(相對路徑以projRoot解析)，預設為projRoot下之node_modules/mocha/bin/mocha.js，預設者不存在時改用npx；明確給定而不存在即拋錯
  * @param {Function} [opt.spawnFn=spawn] 輸入起子行程之函數(供測試注入)，簽章與回傳同child_process之spawn(回傳之子行程須有pid、exitCode、signalCode並發出exit事件)，預設spawn
@@ -221,7 +222,7 @@ async function runIsolatedE2e(opt = {}) {
     }
 
     let results = []
-    for (let { file, grep } of items) {
+    let runOne = async ({ file, grep }) => {
         await beforeEachFile(file)
         log(`\n=== [run-e2e-isolated] 執行 ${file}${grep ? ` --grep ${grep}` : ''}（全新後端）===`)
         //--fail-zero: 該檔一個案例都沒有登記時離開碼為 1; 沒有任何檢查執行過者不得記為通過(同上之 0 檔)
@@ -248,6 +249,21 @@ async function runIsolatedE2e(opt = {}) {
             log(`=== [run-e2e-isolated] ${file} 之行程起不來: ${getErrorMessage(r.err)} ===`)
         }
         results.push({ file, ...(grep ? { grep } : {}), code: r.code, ...(r.timedOut ? { timedOut: true } : {}) })
+    }
+    try {
+        for (let item of items) {
+            await runOne(item)
+        }
+    }
+    catch (err) {
+        //提早結束亦須收尾(後端等由 afterAll 收掉); 原錯誤優先, afterAll 之錯誤只記錄
+        try {
+            await afterAll()
+        }
+        catch (e) {
+            log(`=== [run-e2e-isolated] 提早結束後之 afterAll 失敗: ${getErrorMessage(e)} ===`)
+        }
+        throw err
     }
     await afterAll()
 

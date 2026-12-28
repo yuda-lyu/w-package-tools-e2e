@@ -17,7 +17,7 @@ let isreg = (v) => Object.prototype.toString.call(v) === '[object RegExp]'
  *
  * @param {String} dir 輸入標準圖根目錄字串
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
- * @param {RegExp} [opt.pattern=/\.png$/i] 輸入納入之檔名樣式，非RegExp視為未給，預設/\.png$/i
+ * @param {RegExp} [opt.pattern=/\.png$/i] 輸入納入之檔名樣式，非RegExp視為未給，預設/\.png$/i；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex)
  * @param {Boolean} [opt.recursive=true] 輸入是否遞迴子目錄布林值，非布林視為未給，預設true
  * @returns {Object} 回傳物件，鍵為相對路徑，值為{sha256,size,mtimeMs}
  * @example
@@ -31,7 +31,8 @@ let isreg = (v) => Object.prototype.toString.call(v) === '[object RegExp]'
  */
 function snapshotBaselines(dir, opt = {}) {
     let rd = getOptReader('w-package-tools-e2e snapshotBaselines', opt)
-    let pattern = rd('pattern', /\.png$/i, isreg, 'a RegExp', '/\\.png$/i')
+    let patternOpt = rd('pattern', /\.png$/i, isreg, 'a RegExp', '/\\.png$/i')
+    let pattern = new RegExp(patternOpt.source, patternOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之複本(有狀態之 lastIndex 會使交替之檔漏列), 不改動使用端之正則
     let recursive = rd('recursive', true, isbol, 'a boolean', 'true')
     let out = {}
     if (!fs.existsSync(dir)) {

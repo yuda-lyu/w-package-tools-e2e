@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import captureStable from './captureStable.mjs'
@@ -5,12 +6,19 @@ import maskRegions from './maskRegions.mjs'
 import composeBox from './composeBox.mjs'
 import waitStyleSheets from './waitStyleSheets.mjs'
 import waitScrollIdle from './waitScrollIdle.mjs'
-import { isRect as isNumRect, toRect } from './rectKit.mjs'
+import { isRect as isNumRect, shotFrame, toRect } from './rectKit.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 
 
 //被蓋住檢查之上緣探測點: 目標上緣往下之像素數(水平取中點)
 const COVER_TOP_PROBE_PX = 6
+
+
+//opt.scrollTimeoutMs 之預設; 給 0(只檢查一次)時亦為捲入操作本身之上限
+const SCROLL_TIMEOUT_MS = 8000
+
+
+let isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 
 //本函數自用之 opt 鍵(逐一檢測); 其餘之鍵(含 strict、settle、debug、funLog 等)不在本層檢測, 整批轉傳給 capture(V8)
@@ -116,6 +124,8 @@ function inspectInPage(el, arg) {
  * capture(預設captureStable，其餘opt原樣透傳，例如strict、settle) → 遮罩(先) → 紅框(後，框永遠可見)。
  * mask：選擇器字串，或{sel,fixedWidth}(自元素右緣往左取固定寬，數字位數變動時黑塊邊界不浮動)。
  * clampTo：'buffer'(框夾在整張截圖內)或'viewport'(框夾在截圖當下之視窗內，全頁截圖時加捲動量)
+ * 紅框與遮罩之座標依opt.shotOpts所定之截圖方式換算：全頁截圖(預設)加捲動量，{fullPage:false}為視窗座標，給clip者再減去clip左上角；
+ * 目標完全落在截圖範圍外者依下述防護拋錯。自訂之opt.capture若不依opt.shotOpts而自行改變截圖範圍，本函數無從得知，須把同一參數一併給於opt.shotOpts。
  * 靜默無框防護(2026-09-28)：目標全數找不到或量得尺寸為 0 時於截圖前拋錯；框夾邊後過小(composeBox 將不畫)時於合成後拋錯——
  * 標準圖每張皆須有框(技能 §7.1)，原「找不到即回無框圖」會產出永遠比對通過之無框標準圖(SSO stainfor E2E-002 殷鑑)。
  * 確屬設計如此者(極少)須顯式傳 allowNoBox:true。
@@ -148,13 +158,14 @@ function inspectInPage(el, arg) {
  * @param {Boolean} [opt.allowNoBox=false] 輸入是否容許無框(目標找不到或框過小時回傳無框圖而不拋錯)布林值，須恰為布林才採用，預設false
  * @param {String} [opt.coverCheck] 輸入被蓋住檢查模式字串，'throw'、'warn'或'off'，其餘視為未給，預設讀環境變數E2E_COVER_CHECK，未設為'throw'
  * @param {Object} [opt.boxOpts={}] 輸入透傳給composeBox之樣式參數物件(pad、margin、strokeWidth、color、radius)，其鍵由composeBox檢測，預設{}
- * @param {Number} [opt.scrollTimeoutMs=8000] 輸入捲入視窗之逾時毫秒數(0至2147483647之數字或十進位數字字串，轉換一次後使用)，預設8000
+ * @param {Number} [opt.scrollTimeoutMs=8000] 輸入捲入視窗之逾時毫秒數(0至2147483647之數字或十進位數字字串，轉換一次後使用)，0為只檢查一次(目標此刻可見才捲入，不等它出現)，預設8000
  * @param {Boolean} [opt.scrollTall=true] 輸入目標比其可視區大且已部分入鏡時是否仍捲入布林值，須恰為布林才採用，預設true(向後相容，並印[box-scroll]告警)；false則不捲、框其可見部分
  * @param {Boolean} [opt.waitScrollIdle=true] 輸入捲入前是否先等進行中之捲動結束布林值，須恰為布林才採用，預設true；只在有捲入對象(第一個目標非矩形)時執行
  * @param {Number} [opt.scrollIdleTimeoutMs=3000] 輸入等捲動結束之上限毫秒數(0至2147483647之數字或十進位數字字串，轉換一次後使用)，預設3000；逾時印[box-scroll-busy]告警後續行
  * @param {Function} [opt.waitScrollIdleFn=waitScrollIdle] 輸入等捲動結束函數(page,{timeout})=>Promise<{idle}>，非函數視為未給，預設waitScrollIdle(供測試注入)
  * @param {Number} [opt.preWaitMs=300] 輸入捲入後之等待毫秒數(0至2147483647之數字或十進位數字字串，轉換一次後使用)，預設300
  * @param {Function} [opt.capture=captureStable] 輸入截圖函數(page,opt)=>Promise<Buffer>，非函數視為未給，預設captureStable
+ * @param {Object} [opt.shotOpts] 輸入page.screenshot之參數物件，照常透傳給capture，本函數另以其fullPage與clip換算紅框與遮罩之座標，非物件或為陣列視為未給(全頁截圖)
  * @param {Number} [opt.styleTimeoutMs=30000] 輸入量框前等樣式表之上限毫秒數(0至2147483647之數字或十進位數字字串，轉換一次後使用)，預設30000；同時照常透傳給capture
  * @returns {Promise} 回傳Promise，resolve回傳PNG之Buffer
  * @example
@@ -178,7 +189,7 @@ async function captureStableWithBox(page, target, opt) {
     let allowNoBox = rd('allowNoBox', false, isbol, 'a boolean', 'false')
     let coverCheck = rd('coverCheck', process.env.E2E_COVER_CHECK || 'throw', (v) => v === 'throw' || v === 'warn' || v === 'off', `one of 'throw', 'warn', 'off'`, `'throw' or the E2E_COVER_CHECK environment variable`)
     let boxOpts = rd.read('boxOpts')
-    let scrollTimeoutMs = rd.num('scrollTimeoutMs', 8000, { use: 'timer' }, 'a number from 0 to 2147483647')
+    let scrollTimeoutMs = rd.num('scrollTimeoutMs', SCROLL_TIMEOUT_MS, { use: 'timer' }, 'a number from 0 to 2147483647')
     let scrollTall = rd('scrollTall', true, isbol, 'a boolean', 'true')
     let doWaitScrollIdle = rd('waitScrollIdle', true, isbol, 'a boolean', 'true')
     let scrollIdleTimeoutMs = rd.num('scrollIdleTimeoutMs', 3000, { use: 'timer' }, 'a number from 0 to 2147483647')
@@ -223,7 +234,10 @@ async function captureStableWithBox(page, target, opt) {
                 }
             }
             let firstLoc = isLoc(first) ? first.first() : page.locator(first).first()
-            let tall = (await firstLoc.count()) > 0 && await firstLoc.evaluate(inspectInPage, { mode: 'tall' }, { timeout: scrollTimeoutMs }).catch(() => false)
+            //0 為只檢查一次: 不傳給 Playwright(其 0 為不設上限); 目標此刻可見才捲入, 操作本身以預設值為上限
+            let canScroll = scrollTimeoutMs > 0 || await firstLoc.isVisible().catch(() => false)
+            let actTimeoutMs = scrollTimeoutMs > 0 ? scrollTimeoutMs : SCROLL_TIMEOUT_MS
+            let tall = (await firstLoc.count()) > 0 && await firstLoc.evaluate(inspectInPage, { mode: 'tall' }, { timeout: actTimeoutMs }).catch(() => false)
             if (tall && !scrollTall) {
                 //不捲動：框其可見部分
             }
@@ -231,7 +245,9 @@ async function captureStableWithBox(page, target, opt) {
                 if (tall) {
                     console.log(`[box-scroll] 目標比其可視區大且已部分入鏡，捲入會改變版面(假畫面)；框整個檢視區宜傳 itemsUnionBox(loc, { scroll: null }) 或 scrollTall:false`)
                 }
-                await firstLoc.scrollIntoViewIfNeeded({ timeout: scrollTimeoutMs }).catch(() => {})
+                if (canScroll) {
+                    await firstLoc.scrollIntoViewIfNeeded({ timeout: actTimeoutMs }).catch(() => {})
+                }
             }
         }
     }
@@ -339,22 +355,30 @@ async function captureStableWithBox(page, target, opt) {
         return out
     }, mask)
 
-    //全頁截圖座標 = 視窗座標 + 捲動量
+    //截圖座標 = 視窗座標 + (dx,dy): 全頁截圖為捲動量, 視窗截圖為 0, 給 clip 者再減去其左上角; shotOpts 之有效性與 captureStable 同一判定
     let env = await page.evaluate(() => ({ vw: window.innerWidth, vh: window.innerHeight, sx: window.scrollX, sy: window.scrollY }))
+    let frame = shotFrame(isObj(captureOpts.shotOpts) ? captureOpts.shotOpts : {})
+    let dx = (frame.fullPage ? env.sx : 0) - frame.x
+    let dy = (frame.fullPage ? env.sy : 0) - frame.y
 
     let buf = await capture(page, captureOpts)
     if (maskRects.length > 0) {
-        buf = await maskRegions(buf, maskRects.map((r) => ({ x: r.x + env.sx, y: r.y + env.sy, w: r.w, h: r.h })))
+        buf = await maskRegions(buf, maskRects.map((r) => ({ x: r.x + dx, y: r.y + dy, w: r.w, h: r.h })))
     }
     //無有效目標(皆找不到或尺寸為 0, 僅 allowNoBox:true 走得到此處)不畫框
     if (validRects.length > 0) {
-        let bounds = clampTo === 'viewport' ? { left: env.sx, top: env.sy, right: env.sx + env.vw, bottom: env.sy + env.vh } : undefined
+        let bounds = clampTo === 'viewport' ? { left: dx, top: dy, right: dx + env.vw, bottom: dy + env.vh } : undefined
+        if (bounds && frame.clip) {
+            //clip 可能只含視窗之一部分: 框須同時在視窗與截圖範圍內
+            let meta = await sharp(buf).metadata()
+            bounds = { left: Math.max(0, bounds.left), top: Math.max(0, bounds.top), right: Math.min(meta.width, bounds.right), bottom: Math.min(meta.height, bounds.bottom) }
+        }
         let skipped = null
         buf = await composeBox(buf, {
-            left: Math.min(...validRects.map((r) => r.x)) + env.sx,
-            top: Math.min(...validRects.map((r) => r.y)) + env.sy,
-            right: Math.max(...validRects.map((r) => r.x + r.width)) + env.sx,
-            bottom: Math.max(...validRects.map((r) => r.y + r.height)) + env.sy,
+            left: Math.min(...validRects.map((r) => r.x)) + dx,
+            top: Math.min(...validRects.map((r) => r.y)) + dy,
+            right: Math.max(...validRects.map((r) => r.x + r.width)) + dx,
+            bottom: Math.max(...validRects.map((r) => r.y + r.height)) + dy,
         }, {
             ...boxOpts,
             bounds,

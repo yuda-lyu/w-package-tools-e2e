@@ -290,8 +290,8 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
 
     describe('opt.timeout(非預期之輸入改用預設10000ms)', function() {
 
-        //[opt.timeout 種類] 大於0且不超過2147483647之有效數字(數字或數字字串, 轉換後使用); 0在Playwright代表不逾時, 故不收
-        let BAD_TIMEOUTS = [0, -1, NaN, Infinity, -Infinity, '', '  ', 'abc', '5s', '0x10', '1e400', '-5', '0', true, false, {}, [], () => {}, 2147483648, '2147483648']
+        //[opt.timeout 種類] 0至2147483647之有效數字(數字或數字字串, 轉換後使用); 0為只檢查一次(另案)
+        let BAD_TIMEOUTS = [-1, NaN, Infinity, -Infinity, '', '  ', 'abc', '5s', '0x10', '1e400', '-5', true, false, {}, [], () => {}, 2147483648, '2147483648']
 
         it('timeout為非預期之輸入: 視為未給, 用預設10000ms(不立即放行、不拋錯)', async function() {
             for (let bad of BAD_TIMEOUTS) {
@@ -306,13 +306,14 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
             }
         })
 
-        it('timeout為0(Playwright代表永不逾時): 改用預設10000ms, WDrawer一直停在opening時約10秒後不拋錯地回', async function() {
-            this.timeout(40000)
-            await mount([{ id: 'dr', kind: 'WDrawer', state: 'opening' }])
-            let t = startWait({ timeout: 0 })
-            await t.p
-            assert.strict.ok(t.err === null)
-            assert.strict.ok(t.ms >= 9500 && t.ms < 20000, `應在預設逾時10000ms附近回, 實際${t.ms}ms`)
+        it('timeout為0(數字或數字字串): 只檢查一次, WDrawer停在opening時亦立即且不拋錯地回(不等到預設逾時, 亦非永不逾時)', async function() {
+            for (let zero of [0, '0']) {
+                await mount([{ id: 'dr', kind: 'WDrawer', state: 'opening' }])
+                let t = startWait({ timeout: zero })
+                await t.p
+                assert.strict.ok(t.err === null)
+                assert.strict.ok(t.ms < IMMEDIATE, `timeout=${JSON.stringify(zero)}: 應立即回, 實際${t.ms}ms`)
+            }
         })
 
         it('timeout為有效數字(數字、數字字串、含空白、科學記號): 轉換後使用(約700ms回)', async function() {
@@ -358,7 +359,7 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
         let FN = 'w-package-tools-e2e waitDrawerReady' //funLog 資訊物件之 fn(wsemi getOptReader 之 tag)
         let M_SEL = `${P}invalid opt.selector: must be a non-empty string, using default '[state][changedrawerwidth]'`
         let M_SYN = `${P}invalid opt.selector: must be a valid CSS selector, using default '[state][changedrawerwidth]'`
-        let M_TMO = `${P}invalid opt.timeout: must be a positive number up to 2147483647, using default 10000`
+        let M_TMO = `${P}invalid opt.timeout: must be a number from 0 to 2147483647, using default 10000`
 
         beforeEach(function() {
             waitDrawerReady.resetWarned()

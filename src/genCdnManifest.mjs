@@ -68,7 +68,7 @@ function cssSpecs(text) {
  * @param {Number} [opt.maxAttempts=3] 輸入單檔最多嘗試次數(含首次，1至10之整數或其十進位數字字串)，預設3；非預期之輸入視為未給
  * @param {Number} [opt.retryDelayMs=1000] 輸入重試間隔基數毫秒數(0至2147483647之數字或十進位數字字串)，超界或非預期之輸入視為未給，預設1000；實際等待為基數乘以第幾次(夾在2147483647內)
  * @param {Number} [opt.concurrency=4] 輸入並行下載數(1至16之整數或其十進位數字字串)，預設4；非預期之輸入視為未給
- * @param {RegExp} [opt.esm=/\.mjs$/] 輸入判定為ESM之網址(去查詢與片段後之路徑)樣式，預設/\.mjs$/；非RegExp視為未給
+ * @param {RegExp} [opt.esm=/\.mjs$/] 輸入判定為ESM之網址(去查詢與片段後之路徑)樣式，預設/\.mjs$/；非RegExp視為未給；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex)
  * @param {String} [opt.note] 輸入寫入清單之note字串，預設為固定說明；非字串視為未給
  * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
@@ -111,7 +111,8 @@ async function genCdnManifest(opt) {
     let maxAttempts = rd.int('maxAttempts', 3, { use: 'safe', min: 1, max: 10 }, 'an integer from 1 to 10')
     let retryDelayMs = rd.num('retryDelayMs', 1000, { min: 0, max: TIMER_MAX }, 'a number from 0 to 2147483647')
     let concurrency = rd.int('concurrency', 4, { use: 'safe', min: 1, max: 16 }, 'an integer from 1 to 16')
-    let reEsm = rd('esm', /\.mjs$/, (v) => v instanceof RegExp, 'a RegExp', '/\\.mjs$/')
+    let esmOpt = rd('esm', /\.mjs$/, (v) => v instanceof RegExp, 'a RegExp', '/\\.mjs$/')
+    let reEsm = new RegExp(esmOpt.source, esmOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之複本(有狀態之 lastIndex 會使交替之網址漏判), 不改動使用端之正則
     let note = rd('note', '由 genCdnManifest 依根網址產生; 網址或版本改變後須重新產生; sha256 為首次取得時之釘選值', isstr, 'a string', 'the built-in note')
 
     //單檔下載: 最多共 maxAttempts 次嘗試(含首次), 失敗且非末次才於 retryDelayMs × 第幾次(夾在計時器上限內)後重試, 末次失敗後不等待; 訊息帶最後一次之錯誤

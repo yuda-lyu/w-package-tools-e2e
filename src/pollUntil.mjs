@@ -9,7 +9,7 @@ const DEFAULT_TIMEOUT_MS = 30000
 const DEFAULT_INTERVAL_MS = 200
 
 
-//計時毫秒之有效範圍: 大於 0 且不超過 2147483647 之數字或其十進位數字字串(rd.num 以 isenum 判定, Infinity、NaN、十六進位字串等無效)
+//計時毫秒之有效範圍: 大於 0 且不超過 2147483647 之數字或其十進位數字字串(rd.num 以 isenum 判定, Infinity、NaN、十六進位字串等無效); timeout 另收 0(只判斷一次)
 let TIMER_SPEC = { gt: 0, max: MAX_TIMER_MS }
 let TIMER_DESC = 'a number greater than 0 and at most 2147483647'
 
@@ -30,15 +30,16 @@ let TIMER_DESC = 'a number greater than 0 and at most 2147483647'
  * 判斷於期限內完成者，signal不會被abort(回傳值為未讀完本體之Response等亦可安全使用)。
  * 改版前只在兩次判斷之間檢查逾時，最後一次判斷跨過逾時仍會等其完成、且其成立仍回傳成功；改版後跨過逾時者不再等(逾時前數毫秒才起跑之I/O判斷必被放棄)，
  * 同步或只經微工作即完成之判斷不受影響(與期限計時器競賽時先完成)。
- * 計時參數(輸入參數之檢測機制 N2、K3、K4)：timeout、interval、attemptTimeout皆為大於0且不超過2147483647(setTimeout之上限，超過者計時器約1ms即觸發)之數字或其十進位數字字串(轉換一次後使用)；
- * Infinity、NaN、0、負數、超過上限者、十六進位字串、非數字字串、空字串、布林、null、陣列、物件、BigInt皆非有效值，給了而無效者一律視為未給：timeout取預設30000、interval取預設200、attemptTimeout取未給(單次期限為距整體逾時之剩餘時間)，不拋錯(等待逾時不屬K3之例外)；label、fn為必須參數，無效仍拋錯。
+ * timeout為0代表只判斷一次，不成立即拋錯(同本套件其他等待類函數；原視為未給而取30000)：該次判斷之期限為attemptTimeout，未給時為30000毫秒。
+ * 計時參數(輸入參數之檢測機制 N2、K3、K4)：timeout為0至2147483647，interval、attemptTimeout皆為大於0且不超過2147483647(setTimeout之上限，超過者計時器約1ms即觸發)之數字或其十進位數字字串(轉換一次後使用)；
+ * Infinity、NaN、負數(interval、attemptTimeout另含0)、超過上限者、十六進位字串、非數字字串、空字串、布林、null、陣列、物件、BigInt皆非有效值，給了而無效者一律視為未給：timeout取預設30000、interval取預設200、attemptTimeout取未給(單次期限為距整體逾時之剩餘時間)，不拋錯(等待逾時不屬K3之例外)；label、fn為必須參數，無效仍拋錯。
  * 2026-12-21起timeout:Infinity不再表示不限時(原只是夾上限之副作用，無使用端採用)而視為未給(取30000)，需長等待者給2147483647(約24.8天)。
  * 相容性：fn多收一個ctx參數；把「第一參數有他用(例如有預設值之選項物件)」之既有函數直接當fn傳入者，須包一層(()=>check())。
  *
  * @param {String} label 輸入錯誤訊息用之對象描述字串
  * @param {Function} fn 輸入判斷函數，可為async函數，回傳truthy代表成立；呼叫時傳入ctx物件{signal,attempt}，signal為本次判斷之AbortSignal(被放棄時abort)，attempt為第幾次判斷(自1起)
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
- * @param {Number} [opt.timeout=30000] 輸入逾時毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，預設30000；給了而無效者視為未給，取預設，不拋錯
+ * @param {Number} [opt.timeout=30000] 輸入逾時毫秒數(0至2147483647之數字或十進位數字字串，0為只判斷一次)，預設30000；給了而無效者視為未給，取預設，不拋錯
  * @param {Number} [opt.interval=200] 輸入輪詢間隔毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，預設200；給了而無效者視為未給，取預設，不拋錯
  * @param {Number} [opt.attemptTimeout] 輸入單次判斷之期限毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，未給(或無效)時單次判斷之期限為距整體逾時之剩餘時間
  * @returns {Promise} 回傳Promise，resolve為fn最後一次之truthy回傳值，逾時reject
@@ -68,9 +69,9 @@ async function pollUntil(label, fn, opt) {
     if (!isfun(fn)) {
         throw new Error('pollUntil: invalid fn: must be a function')
     }
-    //計時毫秒(輸入參數檢測規格 N2、K3、K4): 有效者(大於 0 且不超過 2147483647 之數字或其十進位數字字串)轉換一次後使用,
+    //計時毫秒(輸入參數檢測規格 N2、K3、K4): 有效者(大於 0〔timeout 為不小於 0〕且不超過 2147483647 之數字或其十進位數字字串)轉換一次後使用,
     //未給或給了而無效(Infinity、NaN、超過計時上限〔setTimeout 會改以約 1ms 觸發〕、十六進位字串等)者視為未給, timeout 取 30000、interval 取 200、attemptTimeout 取未給; 等待逾時不屬 K3 之拋錯例外
-    let timeout = rd.num('timeout', DEFAULT_TIMEOUT_MS, TIMER_SPEC, TIMER_DESC)
+    let timeout = rd.num('timeout', DEFAULT_TIMEOUT_MS, { use: 'timer' }, 'a number from 0 to 2147483647')
     let interval = rd.num('interval', DEFAULT_INTERVAL_MS, TIMER_SPEC, TIMER_DESC)
     let attemptTimeout = rd.num('attemptTimeout', null, TIMER_SPEC, TIMER_DESC)
     let deadline = Date.now() + timeout
@@ -79,7 +80,8 @@ async function pollUntil(label, fn, opt) {
     let lastHung = false //最後一次判斷是否因期限而被放棄
     for (;;) {
         n++
-        let remain = Math.max(0, deadline - Date.now())
+        //timeout 為 0(只判斷一次): 該次判斷仍須有時間完成, 以預設之逾時為上限
+        let remain = timeout > 0 ? Math.max(0, deadline - Date.now()) : DEFAULT_TIMEOUT_MS
         //timeout、attemptTimeout 皆已限於 2^31-1 毫秒內, limit 不超過 setTimeout 之上限
         let limit = attemptTimeout ? Math.min(attemptTimeout, remain) : remain
         let ac = new AbortController()

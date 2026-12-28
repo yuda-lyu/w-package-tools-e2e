@@ -1,4 +1,5 @@
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import waitInPage from './waitInPage.mjs'
 
 
 /**
@@ -16,7 +17,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
  *
  * opt為選填，給了就檢測，非預期之輸入一律視為未給、改用預設，不拋錯(dspec〈輸入參數之檢測機制〉K3；以wsemi getOptReader讀取)：
  * opt本身為undefined、null或非一般物件(陣列、類別實例、Date、數字、字串等)時整份視為{}，只讀自有屬性且每鍵只讀一次；各鍵為undefined或null視為未給，存取器拋錯者視為該鍵無效；
- * opt.timeout須為正數或正數字串(有效數字，去頭尾空白)且不超過2147483647，轉換後才使用，否則用10000(0在Playwright代表不逾時，會永遠等下去，故不收)；
+ * opt.timeout須為0至2147483647之數字或數字字串(有效數字，去頭尾空白)，轉換後才使用，否則用10000；0為只檢查一次即放行(不交給Playwright，其0代表不逾時)；
  * opt.selector須為非空白字串且可被瀏覽器解析為CSS選擇器，否則用預設選擇器；
  * 未宣告之鍵忽略(本函數不轉傳opt)。
  * opt.debug為true時(非布林視為false)另輸出警告，說明哪個鍵因非預期已改用預設；警告出口為opt.funLog(函數，以(msg, { fn, reason, key })呼叫，fn為'w-package-tools-e2e waitDrawerReady'，reason為'invalid'、'unreadable'或'unknown')，未給則console.warn；
@@ -24,7 +25,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
  *
  * @param {Page} page 輸入Playwright之Page
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件，非一般物件視為未給，預設{}
- * @param {Number|String} [opt.timeout=10000] 輸入逾時毫秒數，須為大於0且不超過2147483647之有效數字(數字或數字字串)，非預期者改用預設，預設10000
+ * @param {Number|String} [opt.timeout=10000] 輸入逾時毫秒數，須為0至2147483647之有效數字(數字或數字字串)，0為只檢查一次，非預期者改用預設，預設10000
  * @param {String} [opt.selector='[state][changedrawerwidth]'] 輸入抽屜根節點之CSS選擇器字串，預設'[state][changedrawerwidth]'。
  *     用於預設選擇器失效或需改認他種元件時(例如傳'[state]'即為w-component-vue 2.5.35前之行為)，會取代預設而非疊加；
  *     命中元素之state仍須為hidden／opening／opened／hiding才計入；非字串、空白字串、無法解析之選擇器改用預設
@@ -49,7 +50,7 @@ async function waitDrawerReady(page, opt) {
     //opt(K3、V4、V11): 非一般物件視為未給, 只讀自有屬性且每鍵只讀一次; 兩鍵給了而無效者取預設; 本函數不轉傳 opt, 故 debug 時提示未宣告之鍵
     let rd = getOptReader('w-package-tools-e2e waitDrawerReady', opt, { keys: ['selector', 'timeout'], known: ['selector', 'timeout'] })
     let selector = rd('selector', SELECTOR_DEF, (v) => typeof v === 'string' && v.trim() !== '', 'a non-empty string', `'${SELECTOR_DEF}'`)
-    let timeout = rd.num('timeout', TIMEOUT_DEF, { gt: 0, max: TIMEOUT_MAX }, `a positive number up to ${TIMEOUT_MAX}`)
+    let timeout = rd.num('timeout', TIMEOUT_DEF, { use: 'timer' }, 'a number from 0 to 2147483647')
 
     //自訂選擇器須可被瀏覽器解析, 否則改用預設; 頁面不可用時(如已關閉)視為可解析, 交由下方等待照原樣吞掉
     if (selector !== SELECTOR_DEF) {
@@ -68,7 +69,7 @@ async function waitDrawerReady(page, opt) {
         }
     }
 
-    await page.waitForFunction((sel) => {
+    await waitInPage(page, (sel) => {
         let drawerStates = Array.from(document.querySelectorAll(sel))
             .map((e) => e.getAttribute('state'))
             .filter((s) => ['hidden', 'opening', 'opened', 'hiding'].includes(s))
@@ -83,7 +84,6 @@ async function waitDrawerReady(page, opt) {
 
 let SELECTOR_DEF = '[state][changedrawerwidth]'
 let TIMEOUT_DEF = 10000
-let TIMEOUT_MAX = 2147483647 //Node計時器上限, 與wsemi之TIMER_TIME_MAX相同
 
 
 //重設已警告之紀錄(供測試, 不屬對外介面; 與wsemi內部之opt警告共用去重表, 一併重設)

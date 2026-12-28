@@ -1,0 +1,548 @@
+import fs from 'fs'
+import assert from 'assert/strict'
+import { mock } from 'node:test'
+import createServiceManager from '../src/createServiceManager.mjs'
+
+
+//createServiceManager 之收尾: cleanup() 之後不再起任何行程、同一服務之 restart 依序執行、就緒前失敗者收掉自建行程(帳本 sgud/rule/rulebook_ready.md R-SM-1～R-SM-3)
+//  spec 句(JSDoc): 起行程前後與每次等待後各檢查一次, 已收尾者結束剛起之行程並拋錯(err.code 為 'E2E_CLEANED_UP'、err.service 為服務名); cleanup 之後才呼叫者照常執行
+//  以替身之 spawn／probe／kill 使 cleanup 恰落在各個等待點; 真實行程見 api-serviceCleanup
+
+
+let MSG = 'createServiceManager: aborted because cleanup() has been called'
+
+let isAborted = (name) => (err) => err.message === MSG && err.code === 'E2E_CLEANED_UP' && err.service === name
+
+
+//替身: up[port] 為該埠是否有回應; onProbe／onSleep／onBefore／onSpawn 於對應時點(該函數內、結果返回前)被呼叫, 供在該處執行 cleanup
+function mkEnv(over = {}) {
+    let e = { up: {}, spawns: [], kills: [], alive: new Set(), maxAlive: 0, hook: {}, queries: 0 }
+    let fire = async (k, ...a) => {
+        await Promise.resolve()
+        if (e.hook[k]) {
+            await e.hook[k](...a)
+        }
+    }
+    let nProbe = 0
+    let svc = (name, port, ext = {}) => ({
+        name,
+        port,
+        readyTimeoutMs: 60000,
+        beforeSpawn: async (o) => {
+            await fire('before', name, o.phase)
+        },
+        spawn: ({ args }) => {
+            let child = { pid: 1001 + e.spawns.length, name, port, exitCode: null, signalCode: null }
+            e.spawns.push([name, ...args])
+            e.alive.add(child)
+            e.maxAlive = Math.max(e.maxAlive, [...e.alive].filter((c) => c.name === name).length)
+            e.up[port] = true
+            if (e.hook.spawn) {
+                e.hook.spawn(name)
+            }
+            return child
+        },
+        ...ext,
+    })
+    e.sm = createServiceManager({
+        services: [svc('backend', 11007, over.backend), svc('frontend', 8080, over.frontend)],
+        probe: async (s) => {
+            nProbe++
+            let r = e.probe ? e.probe(s, nProbe) : !!e.up[s.port]
+            await fire('probe', s.name, nProbe)
+            return r
+        },
+        sleep: async (ms) => {
+            await fire('sleep', ms)
+        },
+        killTree: (child) => {
+            e.kills.push(child.pid)
+            e.alive.delete(child)
+            e.up[child.port] = false
+        },
+        killListeners: () => {
+            e.queries++
+            return { pids: null, killed: [] } //查詢失敗: 逼出重試之等待
+        },
+        verifyOwner: async (s) => {
+            await fire('verify', s.name)
+        },
+        log: () => {},
+        ...over.opt,
+    })
+    return e
+}
+
+//於第 k 次符合之時點執行 cleanup 一次
+let cleanupAt = (e, key, cond = () => true) => {
+    let done = false
+    e.hook[key] = (...a) => {
+        if (!done && cond(...a)) {
+            done = true
+            e.sm.cleanup()
+        }
+    }
+    return () => done
+}
+
+
+describe('unit-serviceCleanup', function() {
+
+
+    describe('cleanup() 之後, 進行中之 startServersOnce 不再起行程', function() {
+
+        it('[SG01] cleanup 於初次探測途中: 不起行程、不執行 beforeSpawn, 以固定訊息拒絕, 其後之服務亦不處理', async function() {
+            let e = mkEnv()
+            let befores = 0
+            e.hook.before = () => {
+                befores++
+            }
+            let done = cleanupAt(e, 'probe')
+            await assert.rejects(e.sm.startServersOnce(), isAborted('backend'))
+            assert.ok(done())
+            assert.deepEqual([e.spawns, befores], [[], 0])
+        })
+
+        it('[SG02] cleanup 於 beforeSpawn 途中: 不起行程', async function() {
+            let e = mkEnv()
+            cleanupAt(e, 'before')
+            await assert.rejects(e.sm.startServersOnce(), isAborted('backend'))
+            assert.deepEqual(e.spawns, [])
+        })
+
+        it('[SG03] cleanup 於 spawn 之內同步執行(當時尚無行程可殺): 剛起之行程隨即被結束一次', async function() {
+            let e = mkEnv()
+            cleanupAt(e, 'spawn')
+            await assert.rejects(e.sm.startServersOnce(), isAborted('backend'))
+            assert.deepEqual([e.spawns, e.kills, e.alive.size], [[['backend']], [1001], 0])
+        })
+
+        it('[SG04] cleanup 於等待就緒之探測、睡眠途中與核對途中: 行程只被結束一次, 不起其後之服務', async function() {
+            for (let key of ['probe', 'sleep', 'verify']) {
+                let e = mkEnv()
+                e.probe = (s, n) => key === 'verify' && n >= 2 //probe、sleep 兩案: 一直未就緒
+                cleanupAt(e, key, () => e.spawns.length === 1)
+                await assert.rejects(e.sm.startServersOnce(), isAborted('backend'), key)
+                assert.deepEqual([e.spawns, e.kills, e.alive.size], [[['backend']], [1001], 0], key)
+                assert.deepEqual(e.sm.state('backend'), { owned: false, pid: null, attempted: false }, key)
+            }
+        })
+
+        it('[SG05] cleanup 於第一個服務就緒之後、第二個服務啟動途中: 兩者皆已結束, 第二個不起', async function() {
+            let e = mkEnv()
+            cleanupAt(e, 'probe', (name) => name === 'frontend')
+            await assert.rejects(e.sm.startServersOnce(), isAborted('frontend'))
+            assert.deepEqual([e.spawns, e.kills, e.alive.size], [[['backend']], [1001], 0])
+        })
+
+        it('[SG06] 並發等待同一次啟動者亦得同一種拒絕(不包成 E2E_START_FAILED); 沿用既有服務之探測途中 cleanup 亦拒絕', async function() {
+            let e = mkEnv()
+            e.probe = () => false
+            cleanupAt(e, 'sleep')
+            let rs = await Promise.allSettled([e.sm.startServersOnce(), e.sm.startServersOnce({ only: ['backend'] })])
+            assert.deepEqual(rs.map((r) => [r.status, isAborted('backend')(r.reason)]), [['rejected', true], ['rejected', true]])
+            let e2 = mkEnv()
+            e2.up[11007] = true
+            cleanupAt(e2, 'probe')
+            await assert.rejects(e2.sm.startServersOnce(), isAborted('backend'))
+            assert.deepEqual(e2.spawns, [])
+        })
+
+        it('[SG07] cleanup 之後才呼叫者照常執行, 且不受先前被中止者影響(先前者不結束新起之行程)', async function() {
+            let e = mkEnv()
+            let release
+            let gate = new Promise((resolve) => {
+                release = resolve
+            })
+            let slept
+            let atSleep = new Promise((resolve) => {
+                slept = resolve
+            })
+            let nSleep = 0
+            e.probe = (s, n) => (s.name === 'backend' && e.spawns.length === 1 ? false : !!e.up[s.port])
+            e.hook.sleep = async () => {
+                nSleep++
+                if (nSleep === 1) {
+                    slept()
+                    await gate //第一次啟動停在等待就緒
+                }
+            }
+            let p1 = e.sm.startServersOnce({ only: ['backend'] }).then(() => 'ok', (err) => err)
+            await atSleep
+            e.sm.cleanup()
+            await e.sm.startServersOnce({ only: ['backend'] })
+            release()
+            assert.ok(isAborted('backend')(await p1))
+            assert.deepEqual([e.spawns.length, e.kills], [2, [1001]])
+            assert.deepEqual(e.sm.state('backend'), { owned: true, pid: 1002, attempted: true })
+        })
+
+    })
+
+
+    describe('cleanup() 之後, 進行中之 restart 不再起行程', function() {
+
+        it('[SG08] 沒有自建行程: cleanup 於探測途中, 不查也不殺監聽者, 不起行程', async function() {
+            let e = mkEnv({ opt: { killForeignOnRestart: true } })
+            e.up[11007] = true
+            cleanupAt(e, 'probe')
+            await assert.rejects(e.sm.restart('backend'), isAborted('backend'))
+            assert.deepEqual([e.spawns, e.queries], [[], 0])
+        })
+
+        it('[SG09] 有自建行程: cleanup 於等待埠釋放之探測、睡眠途中, 不起新行程', async function() {
+            for (let key of ['probe', 'sleep']) {
+                let e = mkEnv()
+                await e.sm.startServersOnce({ only: ['backend'] })
+                e.probe = () => true //殺後仍有回應
+                cleanupAt(e, key)
+                await assert.rejects(e.sm.restart('backend', { args: ['B'] }), isAborted('backend'), key)
+                assert.deepEqual([e.spawns, e.alive.size], [[['backend']], 0], key)
+            }
+        })
+
+        it('[SG10] 查監聽者失敗而等待重試途中 cleanup: 不再查、不起行程', async function() {
+            let e = mkEnv({ opt: { killForeignOnRestart: true } })
+            e.up[11007] = true
+            cleanupAt(e, 'sleep')
+            await assert.rejects(e.sm.restart('backend'), isAborted('backend'))
+            assert.deepEqual([e.spawns, e.queries], [[], 1])
+        })
+
+        it('[SG11] 排隊中之 restart: 前者進行中 cleanup, 兩者皆以固定訊息拒絕, 不起行程', async function() {
+            let e = mkEnv()
+            await e.sm.startServersOnce({ only: ['backend'] })
+            cleanupAt(e, 'before')
+            let rs = await Promise.allSettled([e.sm.restart('backend', { args: ['A'] }), e.sm.restart('backend', { args: ['B'] })])
+            assert.deepEqual(rs.map((r) => [r.status, isAborted('backend')(r.reason)]), [['rejected', true], ['rejected', true]])
+            assert.deepEqual([e.spawns, e.alive.size], [[['backend']], 0])
+        })
+
+    })
+
+
+    describe('同一服務之啟動與重啟依序執行', function() {
+
+        it('[SG12] 並發之 restart: 依呼叫順序各起一次, 同時至多一個自建行程, 最後留下者為最後一次所起', async function() {
+            let e = mkEnv()
+            await e.sm.startServersOnce({ only: ['backend'] })
+            await Promise.all(['A', 'B', 'C'].map((a) => e.sm.restart('backend', { args: [a] })))
+            assert.deepEqual(e.spawns, [['backend'], ['backend', 'A'], ['backend', 'B'], ['backend', 'C']])
+            assert.deepEqual([e.maxAlive, e.kills, e.sm.state('backend').pid], [1, [1001, 1002, 1003], 1004])
+            e.sm.cleanup()
+            assert.equal(e.alive.size, 0)
+        })
+
+        it('[SG13] 前一次 restart 失敗不影響後一次; startServersOnce 與 restart 並發亦只有一個行程', async function() {
+            let e = mkEnv()
+            e.hook.verify = () => {
+                if (e.spawns.length === 1) {
+                    throw new Error('第一次核對失敗')
+                }
+            }
+            let rs = await Promise.allSettled([e.sm.restart('backend', { args: ['A'] }), e.sm.restart('backend', { args: ['B'] })])
+            assert.deepEqual(rs.map((r) => r.status), ['rejected', 'fulfilled'])
+            assert.equal(rs[0].reason.message, '第一次核對失敗')
+            assert.deepEqual([e.spawns, e.alive.size, e.sm.state('backend').pid], [[['backend', 'A'], ['backend', 'B']], 1, 1002])
+
+            let e2 = mkEnv()
+            await Promise.all([e2.sm.restart('backend', { args: ['A'] }), e2.sm.startServersOnce({ only: ['backend'] })])
+            assert.deepEqual([e2.spawns, e2.maxAlive], [[['backend', 'A']], 1], 'restart 完成後, 啟動沿用之而不另起')
+        })
+
+        it('[SG14] 不同服務之 restart 不互相等待', async function() {
+            let e = mkEnv()
+            let release
+            let gate = new Promise((resolve) => {
+                release = resolve
+            })
+            e.hook.before = (name) => (name === 'backend' ? gate : undefined)
+            let p = e.sm.restart('backend')
+            await e.sm.restart('frontend')
+            assert.deepEqual(e.spawns, [['frontend']])
+            release()
+            await p
+            assert.deepEqual(e.spawns, [['frontend'], ['backend']])
+        })
+
+    })
+
+
+    describe('就緒前失敗者收掉自建行程', function() {
+
+        it('[SG15] 就緒逾時、探測拋錯、核對不符: 皆於拋錯前結束自建行程(不待 cleanup), 原錯誤照拋', async function() {
+            let rows = [
+                ['就緒逾時', { frontend: { readyTimeoutMs: 0 } }, () => false, null, /^server not ready on port 8080 after 0s$/],
+                ['探測拋錯', {}, (s, n) => {
+                    if (n > 1) {
+                        throw new Error('探測壞了')
+                    }
+                    return false
+                }, null, /^探測壞了$/],
+                ['核對不符', {}, null, () => {
+                    throw new Error('不是本服務')
+                }, /^不是本服務$/],
+            ]
+            for (let [name, over, probe, verify, re] of rows) {
+                for (let how of ['start', 'restart']) {
+                    let e = mkEnv(over)
+                    e.probe = probe
+                    e.hook.verify = verify
+                    let p = how === 'start' ? e.sm.startServersOnce({ only: ['frontend'] }) : e.sm.restart('frontend')
+                    await assert.rejects(p, (err) => re.test(err.message), `${name} ${how}`)
+                    assert.deepEqual([e.spawns.length, e.kills, e.alive.size, e.sm.state('frontend').owned], [1, [1001], 0, false], `${name} ${how}`)
+                    e.sm.cleanup()
+                    assert.deepEqual(e.kills, [1001], `${name} ${how}: cleanup 不重複殺`)
+                }
+            }
+        })
+
+        it('[SG16] 結束自建行程之函數拋錯: 原錯誤照拋', async function() {
+            let e = mkEnv({
+                backend: { readyTimeoutMs: 0 },
+                opt: {
+                    killTree: () => {
+                        throw new Error('殺不掉')
+                    },
+                },
+            })
+            e.probe = () => false
+            await assert.rejects(e.sm.startServersOnce(), /^Error: server not ready on port 11007 after 0s$/)
+        })
+
+    })
+
+
+    describe('時限為 0: 只檢查一次', function() {
+
+        it('[SG17] readyTimeoutMs 為 0: 起行程後探測一次, 有回應即就緒, 沒有即拒絕而不睡', async function() {
+            let e = mkEnv({ backend: { readyTimeoutMs: 0 } })
+            let sleeps = 0
+            e.hook.sleep = () => {
+                sleeps++
+            }
+            await e.sm.startServersOnce({ only: ['backend'] })
+            assert.deepEqual([e.sm.state('backend').owned, sleeps], [true, 0])
+        })
+
+        it('[SG18] portReleaseTimeoutMs 為 0: 殺後探測一次, 已釋放者不當成仍被占用(不查監聽者)', async function() {
+            let e = mkEnv({ opt: { portReleaseTimeoutMs: 0, killForeignOnRestart: true } })
+            await e.sm.startServersOnce({ only: ['backend'] })
+            await e.sm.restart('backend')
+            assert.deepEqual([e.spawns.length, e.queries], [2, 0])
+        })
+
+    })
+
+
+    describe('每個等待點之後都確認未被收尾; 時限之邊界', function() {
+
+        let events
+        let nQuery
+
+        beforeEach(function() {
+            events = []
+            nQuery = 0
+            mock.timers.enable({ apis: ['Date'], now: 0 })
+        })
+
+        afterEach(function() {
+            mock.timers.reset()
+        })
+
+        //依序記下各事件; 時鐘只由 sleep 推進; 查監聽者第一次失敗、其後成功; probes 為各次探測之結果(用完為 false); 給了 at 者於第 at 個事件之內執行 cleanup
+        let mkTraced = async ({ own = false, probes = [], opt = {}, backend = {} }, at = -1) => {
+            let e = mkEnv({
+                backend,
+                opt: {
+                    pollMs: 100,
+                    portReleasePollMs: 100,
+                    ownerRetryMs: 100,
+                    killListeners: () => {
+                        events.push('query')
+                        nQuery++
+                        return { pids: nQuery === 1 ? null : [], killed: [] }
+                    },
+                    ...opt,
+                },
+            })
+            if (own) {
+                await e.sm.startServersOnce({ only: ['backend'] })
+            }
+            let k = 0
+            e.probe = () => probes[k++] === true
+            for (let key of ['probe', 'sleep', 'before', 'spawn', 'verify']) {
+                e.hook[key] = (...a) => {
+                    events.push(key)
+                    if (key === 'sleep') {
+                        mock.timers.tick(a[0])
+                    }
+                    if (events.length - 1 === at) {
+                        e.sm.cleanup()
+                    }
+                }
+            }
+            return e
+        }
+
+        let scenes = [
+            {
+                name: '啟動',
+                probes: [false, false, true],
+                act: (e) => e.sm.startServersOnce({ only: ['backend'] }),
+                events: ['probe', 'before', 'spawn', 'probe', 'sleep', 'probe', 'verify'],
+            },
+            {
+                name: '重啟: 自建行程已殺而埠一直有回應',
+                own: true,
+                probes: [true, true, false, true],
+                opt: { killForeignOnRestart: true, portReleaseTimeoutMs: 200 },
+                act: (e) => e.sm.restart('backend'),
+                events: ['probe', 'sleep', 'probe', 'sleep', 'query', 'sleep', 'query', 'probe', 'before', 'spawn', 'probe', 'verify'],
+            },
+            {
+                name: '重啟: 埠為他人占用',
+                probes: [true, false, true],
+                opt: { killForeignOnRestart: true },
+                act: (e) => e.sm.restart('backend'),
+                events: ['probe', 'query', 'sleep', 'query', 'probe', 'before', 'spawn', 'probe', 'verify'],
+            },
+        ]
+
+        it('[SG20] 於任一事件之內 cleanup: 其後不再有任何探測、等待、查詢、掛鉤、起行程或核對, 以固定訊息拒絕, 無存活之行程', async function() {
+            for (let scene of scenes) {
+                events = []
+                nQuery = 0
+                let e = await mkTraced(scene)
+                await scene.act(e)
+                assert.deepEqual(events, scene.events, `${scene.name}: 前提為完整之次序`)
+                assert.equal(e.alive.size, 1)
+                for (let at = 0; at < scene.events.length; at++) {
+                    if (scene.events[at] === 'query') {
+                        continue //查監聽者為同步之呼叫, 其間不會執行 cleanup
+                    }
+                    let label = `${scene.name}, 第 ${at} 個事件(${scene.events[at]})`
+                    events = []
+                    nQuery = 0
+                    e = await mkTraced(scene, at)
+                    await assert.rejects(scene.act(e), isAborted('backend'), label)
+                    assert.deepEqual(events, scene.events.slice(0, at + 1), label)
+                    assert.equal(e.alive.size, 0, label)
+                }
+            }
+        })
+
+        it('[SG21] 等待就緒: 恰到時限即不再探測; 時限為 0 者探測一次後不睡即拒絕', async function() {
+            for (let [readyTimeoutMs, waits] of [[200, ['probe', 'sleep', 'probe', 'sleep']], [0, ['probe']]]) {
+                events = []
+                let e = await mkTraced({ backend: { readyTimeoutMs } })
+                await assert.rejects(e.sm.startServersOnce({ only: ['backend'] }), { message: `server not ready on port 11007 after ${readyTimeoutMs / 1000}s` })
+                assert.deepEqual(events, ['probe', 'before', 'spawn', ...waits])
+            }
+        })
+
+        it('[SG22] 等待埠釋放: 時限為 0 者探測一次後不睡, 仍有回應亦照常起新行程並記錄', async function() {
+            let logs = []
+            let e = await mkTraced({ own: true, probes: [true, true], opt: { portReleaseTimeoutMs: 0, log: (m) => logs.push(m) } })
+            logs.length = 0
+            await e.sm.restart('backend')
+            assert.deepEqual(events, ['probe', 'before', 'spawn', 'probe', 'verify'])
+            assert.equal(logs[0], '[e2e-setup] port 11007 於 0ms 內仍有回應, 照常繼續')
+        })
+
+        it('[SG23] cleanup 之後核對才拋錯: 仍以固定訊息拒絕, 不以核對之錯誤', async function() {
+            let e = await mkTraced({ probes: [false, true] })
+            e.hook.verify = () => {
+                e.sm.cleanup()
+                throw new Error('核對失敗')
+            }
+            await assert.rejects(e.sm.startServersOnce({ only: ['backend'] }), isAborted('backend'))
+            assert.equal(e.alive.size, 0)
+        })
+
+        it('[SG24] 內建核對因查詢失敗而等待重試途中 cleanup: 不再查詢', async function() {
+            let checks = 0
+            let e = await mkTraced({
+                probes: [false, true],
+                opt: {
+                    verifyOwner: null,
+                    exec: () => {
+                        throw new Error('查詢失敗')
+                    },
+                    onTrace: (ev) => {
+                        checks += ev.type === 'owner-check' ? 1 : 0
+                    },
+                },
+            })
+            cleanupAt(e, 'sleep')
+            await assert.rejects(e.sm.startServersOnce({ only: ['backend'] }), isAborted('backend'))
+            assert.deepEqual([checks, e.alive.size], [1, 0])
+        })
+
+        it('[SG27] 排隊中之 restart 與 startServersOnce: 前者進行中 cleanup, 輪到時即拒絕而不探測', async function() {
+            let e = await mkTraced({}, 1) //第 1 個事件為第一個 restart 之 beforeSpawn
+            let ps = [e.sm.restart('backend'), e.sm.restart('backend'), e.sm.startServersOnce({ only: ['backend'] })]
+            let rs = await Promise.allSettled(ps)
+            assert.deepEqual(rs.map((r) => [r.status, isAborted('backend')(r.reason)]), [['rejected', true], ['rejected', true], ['rejected', true]])
+            assert.deepEqual(events, ['probe', 'before'])
+        })
+
+    })
+
+
+    it('[SG28] cleanup 於兩個服務之間: 後一個服務不處理, 其後再呼叫者照常啟動', async function() {
+        let e = mkEnv()
+        await e.sm.startServersOnce()
+        let p = e.sm.startServersOnce() //第一個服務已啟動過, 停在等它之結果
+        e.sm.cleanup()
+        await assert.rejects(p, isAborted('frontend'))
+        await e.sm.startServersOnce()
+        assert.deepEqual([e.spawns.length, e.alive.size], [4, 2])
+    })
+
+    it('[SG25] 前一次已結束者, 其後之 restart 於呼叫當下即開始(同步結束舊行程)', async function() {
+        let e = mkEnv()
+        await e.sm.startServersOnce({ only: ['backend'] })
+        await new Promise((resolve) => setImmediate(resolve))
+        let p = e.sm.restart('backend')
+        assert.deepEqual(e.kills, [1001])
+        await p
+        assert.equal(e.spawns.length, 2)
+    })
+
+    it('[SG29] restart 時埠為他人占用而未允許殺外部行程: 拒絕之訊息寫明服務名與埠', async function() {
+        let e = mkEnv()
+        e.up[11007] = true
+        await assert.rejects(e.sm.restart('backend'), { message: 'restart backend: port 11007 被非本行程建立之服務佔用, 且未允許殺外部行程 (killForeignOnRestart=false)' })
+        assert.deepEqual([e.spawns, e.queries], [[], 0])
+    })
+
+    it('[SG26] beforeSpawn 與 spawn 之參數皆附該服務之實際埠', async function() {
+        let ports = []
+        let e = mkEnv({
+            backend: {
+                beforeSpawn: async (o) => {
+                    ports.push(['before', o.port])
+                },
+                spawn: (o) => {
+                    ports.push(['spawn', o.port])
+                    e.up[11007] = true
+                    return { pid: 1, exitCode: null, signalCode: null }
+                },
+            },
+        })
+        await e.sm.startServersOnce({ only: ['backend'] })
+        assert.deepEqual(ports, [['before', 11007], ['spawn', 11007]])
+    })
+
+    it('[SG19] JSDoc 與 README 之 createServiceManager 範例不示範 killForeignOnRestart: true', function() {
+        let src = fs.readFileSync(new URL('../src/createServiceManager.mjs', import.meta.url), 'utf8')
+        let ex = src.slice(src.indexOf(' * @example'), src.indexOf('function createServiceManager('))
+        assert.ok(ex.includes('createServiceManager({'), '前提: 取得到範例')
+        assert.equal(/killForeignOnRestart/.test(ex), false)
+        let md = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+        assert.ok(md.includes('createServiceManager'), '前提: README 含本函數')
+        assert.equal(/^\s*killForeignOnRestart:\s*true/m.test(md), false)
+    })
+
+})

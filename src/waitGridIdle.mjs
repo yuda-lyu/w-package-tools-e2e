@@ -17,7 +17,7 @@ import isstr from 'wsemi/src/isstr.mjs'
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性；給了而無效(型別不符、超出範圍)之鍵取預設、不拋錯，預設{}
  * @param {Number} [opt.stableMs=1000] 輸入須連續相同之毫秒數(0至2147483647)，預設1000
  * @param {Number} [opt.intervalMs=100] 輸入取樣間隔毫秒數(0至2147483647)，預設100
- * @param {Number} [opt.timeout=15000] 輸入逾時毫秒數(0至2147483647)，預設15000
+ * @param {Number} [opt.timeout=15000] 輸入逾時毫秒數(0至2147483647，0為只取樣一次：頁面無表格者放行，其餘因無從判定靜止而reject)，預設15000
  * @param {String} [opt.scope=''] 輸入限定範圍之選擇器前綴字串(例如對話框內之表格)，預設''
  * @param {String} [opt.requireSelector=null] 輸入須已出現之選擇器字串(例如某欄之標頭)，預設null
  * @param {Number} [opt.rowIndex=0] 輸入納入簽章之列row-index，預設0
@@ -73,7 +73,7 @@ async function waitGridIdle(page, opt = {}) {
         let deadline = performance.now() + o.timeout //不用 Date.now: withAlertHeld 會停住它, 停住期間將永不逾時亦永不滿足靜止時間
         let prev = null
         let since = 0
-        while (performance.now() < deadline) {
+        do {
             let s = sample()
             if (s && s.skip) return true
             let now = performance.now()
@@ -87,8 +87,10 @@ async function waitGridIdle(page, opt = {}) {
             else if (now - since >= o.stableMs) {
                 return true
             }
+            //至少取樣一次; 逾時後不再睡
+            if (performance.now() >= deadline) break
             await new Promise((resolve) => setTimeout(resolve, o.intervalMs))
-        }
+        } while (performance.now() < deadline)
         return false
     }, { stableMs, intervalMs, timeout, scope, requireSelector, rowIndex, minCells, requireScrollLeftZero })
     if (!ok) {

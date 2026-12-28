@@ -347,6 +347,8 @@ describe('pollUntil', function() {
 
     //非預期之計時毫秒(timeout、interval 共用): 0、負數、NaN、Infinity、超過計時器上限、十六進位、非數字字串、空字串、布林、null、陣列、物件、BigInt
     let BAD_MS = [0, -1, '0', '-5', NaN, Infinity, -Infinity, 2147483648, 3e9, '3000000000', '0x10', 'abc', '', ' ', true, false, null, [], [5], {}, 10n]
+    //timeout 另收 0(只判斷一次, 見 unit-waitOnce), 故其無效集不含 0
+    let BAD_TIMEOUTS = BAD_MS.filter((v) => v !== 0 && v !== '0')
     let showMs = (v) => (typeof v === 'bigint' ? `${String(v)}n` : (typeof v === 'string' || Array.isArray(v) || (v && typeof v === 'object') ? JSON.stringify(v) : String(v)))
 
     it('[PU-A10] timeout、interval 給了而無效者(Infinity、NaN、0、負數、超界、十六進位或帶字之字串、空字串、布林、null、陣列、物件、BigInt)視為未給、不拋錯(K3); 有效者(大於 0 且不超過 2147483647 之數字或十進位數字字串)照常', async function() {
@@ -385,7 +387,7 @@ describe('pollUntil', function() {
         }
     }
 
-    it('[PU-A13] timeout 給了而無效者取預設 30000(假計時器: 判斷永不完成時, 單次期限為整體逾時, 於虛擬時間 30000 到點即拋逾時錯, 訊息之毫秒為 30000); 有效者採用其值(含數字字串, 轉換一次)', async function() {
+    it('[PU-A13] timeout 給了而無效者(0 除外)取預設 30000(假計時器: 判斷永不完成時, 單次期限為整體逾時, 於虛擬時間 30000 到點即拋逾時錯, 訊息之毫秒為 30000); 有效者採用其值(含數字字串, 轉換一次)', async function() {
         //spec 句(主控判定 1): 預設 timeout 30000; 給了而無效視為未給. 修前: 無效值於起跑前即拋 invalid opt.timeout, 不拋逾時錯
         let run = (opt) => withVirtualTime(async () => {
             let calls = 0
@@ -415,7 +417,7 @@ describe('pollUntil', function() {
             assert.strict.equal(r.settledEarly, false, `timeout=${JSON.stringify(good)}: ${ms - 1} 時尚未逾時`)
             assert.strict.match(r.err.message, new RegExp(`^pollUntil 超過 ${ms}ms\\(判斷 1 次\\)條件仍不成立「x」`), `timeout=${JSON.stringify(good)}`)
         }
-        for (let bad of [...BAD_MS, undefined]) {
+        for (let bad of [...BAD_TIMEOUTS, undefined]) {
             let r = await run({ timeout: bad, interval: 1000 })
             assert.strict.equal(r.before, 1, `timeout=${showMs(bad)}: 已進入首次判斷(未於起跑前拋錯)`)
             assert.strict.ok(r.err instanceof Error, `timeout=${showMs(bad)}: 應於虛擬時間 30000 拋逾時錯`)

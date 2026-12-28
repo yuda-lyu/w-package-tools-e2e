@@ -59,7 +59,7 @@ function readFlag(argv, flag) {
  * @param {Array} opt.cases 輸入案例宣告陣列(元素為物件或案例鍵字串)，必給，非非空陣列即拋錯
  * @param {Array} [opt.argv=process.argv] 輸入命令列參數陣列，非陣列視為未給，預設process.argv
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，非物件或為陣列視為未給，預設process.env
- * @param {RegExp} [opt.idPattern=/^(E2E-\d+)(?=-|$)/] 輸入自鍵取出案例編號之樣式，非RegExp視為未給，預設/^(E2E-\d+)(?=-|$)/
+ * @param {RegExp} [opt.idPattern=/^(E2E-\d+)(?=-|$)/] 輸入自鍵取出案例編號之樣式，非RegExp視為未給，預設/^(E2E-\d+)(?=-|$)/；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex)
  * @param {String} [opt.outDirEnv='E2E_BASELINE_OUT_DIR'] 輸入輸出目錄之環境變數名稱字串，非非空字串視為未給，預設'E2E_BASELINE_OUT_DIR'
  * @param {Number} [opt.threshold=0.1] 輸入write-mode為changed時pixelmatch之色差門檻(0至1)，非預期視為未給，預設0.1
  * @param {Number} [opt.maxDiffPixels=100] 輸入write-mode為changed時容許之真不同像素數(不小於0之有限數字)，非預期(含Infinity)視為未給，預設100
@@ -92,7 +92,8 @@ function createBaselineGate(opt = {}) {
     let cases = rd.read('cases')
     let argv = rd('argv', process.argv, Array.isArray, 'an array', 'process.argv')
     let env = rd('env', process.env, isObj, 'an object', 'process.env')
-    let idPattern = rd('idPattern', /^(E2E-\d+)(?=-|$)/, isreg, 'a RegExp', '/^(E2E-\\d+)(?=-|$)/')
+    let idPatternOpt = rd('idPattern', /^(E2E-\d+)(?=-|$)/, isreg, 'a RegExp', '/^(E2E-\\d+)(?=-|$)/')
+    let idPattern = new RegExp(idPatternOpt.source, idPatternOpt.flags.replace(/[gy]/g, '')) //去除 g、y 旗標之複本(g 使 match 不回傳群組, y 自 lastIndex 起比對), 不改動使用端之正則
     let outDirEnv = rd('outDirEnv', 'E2E_BASELINE_OUT_DIR', isestr, 'a non-empty string', '\'E2E_BASELINE_OUT_DIR\'')
     let threshold = rd.num('threshold', pixelmatchOpt.threshold, { min: 0, max: 1 }, 'a number from 0 to 1')
     let maxDiffPixels = rd.num('maxDiffPixels', 100, { min: 0 }, 'a non-negative number')

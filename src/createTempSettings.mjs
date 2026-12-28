@@ -3,7 +3,10 @@ import path from 'path'
 import JSON5 from 'json5'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import isstr from 'wsemi/src/isstr.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+
+
+let hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
 
 
 /**
@@ -11,13 +14,14 @@ import isstr from 'wsemi/src/isstr.mjs'
  *
  * 落點須為測試中介資料目錄(例如test/_tmp，gitignore)，絕不可為AI暫存區./tmp(隨時被整個清除，後端讀不到設定即假失敗)。
  * 檔名為`settings-e2e-<pid>-<序號>.json`；cleanupTempSettings逐一刪除本產生器建立之檔案，目錄空了再刪目錄。
- * forbiddenKeys內之鍵不可覆寫(例如測試實例固定之port與log目錄)，覆寫即拋錯
+ * forbiddenKeys內之鍵不可覆寫(例如測試實例固定之port與log目錄)，覆寫即拋錯；陣列於建立時複製，其後改動傳入之陣列不影響保護
+ * genTempSettings(overrides)之overrides須為一般物件(未給為{})，其他(null、字串、陣列、類別實例等)拋錯；只看其自有屬性。基底設定檔之內容亦須為物件，否則拋錯。皆先於任何寫入
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(只讀其自有屬性)；非一般物件(含陣列、函數、類別實例、已撤銷之Proxy)因含嚴格鍵而拋錯`createTempSettings: invalid opt: must be a readable object`，先於任何寫入或刪除
  * @param {String} opt.basePath 輸入基底設定檔路徑字串(JSON5)，於每次產生時讀取；相對路徑以當下工作目錄解析；必給，缺或非非空字串即拋錯
  * @param {String} opt.tmpDir 輸入臨時設定檔目錄字串，為寫入與刪除目標，必給；缺即拋錯，給了而非非空字串或含NUL即拋錯(嚴格)
  * @param {Array} [opt.forbiddenKeys=[]] 輸入不可覆寫之鍵陣列(保護清單)，給了而非陣列即拋錯(嚴格，不得靜默退為不保護)，預設[]
- * @param {String} [opt.prefix='settings-e2e'] 輸入檔名前綴字串，非字串視為未給，預設'settings-e2e'
+ * @param {String} [opt.prefix='settings-e2e'] 輸入檔名前綴字串，須為單一檔名片段(不含路徑分隔字元等，同wsemi之chkPath之segment)，給了而無效即拋錯(嚴格，決定寫入與刪除之檔案)，預設'settings-e2e'
  * @returns {Object} 回傳物件{genTempSettings(overrides),cleanupTempSettings(),files()}
  * @example
  *
@@ -32,19 +36,20 @@ import isstr from 'wsemi/src/isstr.mjs'
 function createTempSettings(opt = {}) {
     let rd = getOptReader('w-package-tools-e2e createTempSettings', opt)
 
-    //嚴格鍵先讀: tmpDir為寫入與刪除目標之路徑(給了而無效即拒), forbiddenKeys為保護清單(給了而無效即拒, 不得靜默退為不保護); 非一般物件之opt亦拒, 先於任何寫入
+    //嚴格鍵先讀: tmpDir、prefix決定寫入與刪除之檔案(給了而無效即拒), forbiddenKeys為保護清單(給了而無效即拒, 不得靜默退為不保護; 取複本); 非一般物件之opt亦拒, 先於任何寫入
     let tmpDir
     let forbiddenKeys
+    let prefix
     try {
         tmpDir = rd.strictPath('tmpDir', undefined)
-        forbiddenKeys = rd.strict('forbiddenKeys', [], Array.isArray, 'an array')
+        forbiddenKeys = [...rd.strict('forbiddenKeys', [], Array.isArray, 'an array')]
+        prefix = rd.strictPath('prefix', 'settings-e2e', { segment: true })
     }
     catch (err) {
         throw new Error(`createTempSettings: ${err.message}`)
     }
 
     let basePath = rd('basePath', undefined, isestr, 'a non-empty string')
-    let prefix = rd('prefix', 'settings-e2e', isstr, 'a string', '\'settings-e2e\'')
     if (!isestr(basePath)) {
         throw new Error('createTempSettings: invalid opt.basePath: must be a non-empty string')
     }
@@ -55,13 +60,18 @@ function createTempSettings(opt = {}) {
     let files = []
 
     function genTempSettings(overrides = {}) {
-        for (let k of forbiddenKeys) {
-            if (k in overrides) {
-                throw new Error('genTempSettings: invalid overrides: must be an object without the forbidden keys')
-            }
+        if (!isPlainObj(overrides)) {
+            throw new Error('genTempSettings: invalid overrides: must be a plain object')
+        }
+        let ov = { ...overrides } //檢查與合併用同一份複本(自有可列舉鍵)
+        if (forbiddenKeys.some((k) => hasOwn(ov, k))) {
+            throw new Error('genTempSettings: invalid overrides: must be an object without the forbidden keys')
         }
         let base = JSON5.parse(fs.readFileSync(basePath, 'utf8'))
-        let merged = { ...base, ...overrides }
+        if (!isPlainObj(base)) {
+            throw new Error('genTempSettings: invalid opt.basePath: must be a JSON5 file containing an object')
+        }
+        let merged = { ...base, ...ov }
         if (!fs.existsSync(tmpDir)) {
             fs.mkdirSync(tmpDir, { recursive: true })
         }

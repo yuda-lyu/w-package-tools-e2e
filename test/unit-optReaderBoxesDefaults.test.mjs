@@ -52,6 +52,7 @@ let mkFound = (init = {}) => {
         },
         boundingBox: async () => A,
         count: async () => 1,
+        isVisible: async () => true,
         evaluate: async (fn, arg, o) => {
             rec.evalArgs.push([arg, o])
             return arg && arg.mode === 'tall' ? rec.tall : null
@@ -113,15 +114,15 @@ describe('紅框類函數之預設值、界線與警告詞彙(mutcheck 補案)',
             assert.deepStrictEqual(f.rec.scrollArgs, [{ timeout: 8000 }])
         })
 
-        it('[OD02] 毫秒鍵之界線: 0、十進位數字字串、2147483647 有效(原值交給接縫); 2147483648、負數、NaN、Infinity、\'0x10\' 視為未給取預設', async function() {
+        it('[OD02] 毫秒鍵之界線: 0、十進位數字字串、2147483647 有效(原值交給接縫; scrollTimeoutMs 之 0 為只檢查一次, 不把 0 交給 Playwright); 2147483648、負數、NaN、Infinity、\'0x10\' 視為未給取預設', async function() {
             let KEYS = [
                 { key: 'styleTimeoutMs', def: 30000, pick: (r) => r.styleArgs[0].timeout },
                 { key: 'scrollIdleTimeoutMs', def: 3000, pick: (r) => r.idleArgs[0].timeout },
                 { key: 'preWaitMs', def: 300, pick: (r) => r.waitMs[0] },
-                { key: 'scrollTimeoutMs', def: 8000, pick: (r) => r.scrollArgs[0].timeout },
+                { key: 'scrollTimeoutMs', def: 8000, zero: 8000, pick: (r) => r.scrollArgs[0].timeout },
             ]
-            for (let { key, def, pick } of KEYS) {
-                for (let [v, want] of [[0, 0], ['25', 25], [2147483647, 2147483647], [2147483648, def], [-1, def], [NaN, def], [Infinity, def], ['0x10', def]]) {
+            for (let { key, def, zero = 0, pick } of KEYS) {
+                for (let [v, want] of [[0, zero], ['25', 25], [2147483647, 2147483647], [2147483648, def], [-1, def], [NaN, def], [Infinity, def], ['0x10', def]]) {
                     let f = mkFound()
                     await captureStableWithBox(f.page, f.loc, f.opt({ [key]: v }))
                     assert.strictEqual(pick(f.rec), want, `${key}=${String(v)}`)

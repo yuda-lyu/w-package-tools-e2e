@@ -57,6 +57,7 @@
 | S-O3 | 印可貼回之 `durations`(分); `updateDurations` 才寫回, 只改 `durations` 內實測到之鍵 | 同上 | `[S-I1]`、`[S-I2]` |
 | S-O4 | 測試層以 root after 呼叫 `process.exit` 時 run end 不發生: 報告器每個事件皆寫檔, 工具以 `total` 判定是否跑完. **每一案失敗當下即把案名、檔名與錯誤訊息(`message`, 至多 4000 字元)寫入該組之結果檔**(內建 spec 於全部跑完才印訊息, 執行中被終止者 log 內只有案名), 以 wsemi `fsWriteTextAtomic` 整檔取代(就地覆寫者恰於寫入中被終止時, 已記下之失敗一併遺失; 載入不了者退回就地覆寫). 彙整、回傳值與 `summary.json` 之 `failures` 格式不變(`{ title, file, group }`, 不含 `message`) | `shardE2eReporter`、`runShardedE2e` | `[S-I8]`、`[S-I7]`、`[SR1]`～`[SR3]` |
 | S-O5 | 未給 `outDir`(`undefined`、`null`;2026-12-21 起給了而非非空字串者拋錯、不再視為未給,見 `rulebook_input.md` R-DF-5)時為 `<root>/tmp/e2e-shards-out/<時間>`; `<時間>` 為**執行主機之本機時間** `YYYYMMDD-HHmmss-SSS`(供人對照主機時鐘找輸出夾; 本機時間為刻意, 非固定時區), 由 wsemi `nowms2strp` 產生後插入分隔, 本套件不自寫曆法格式化(主控 2026-12-03 使用端之回饋; 年份 0000～0999 補足四位, 實際「現在」不會發生) | `stamp`、`runShardedE2e` | `[S-O5]` |
+| S-O6 | 給了 `outDir` 者於 Windows 另以 wsemi `chkPath` 之 `winName` 檢核(路徑任一段為保留裝置名、以點或空白結尾者拒絕): 該夾留給使用者自行清理, 這類名稱建得出而一般工具刪不掉. 先於建立任何東西, `plan: true` 亦先檢. `workDir` 不檢: 由本工具自建自刪(以 `\\?\` 路徑可刪), 且 `...` 一類名稱為 S-D1 所載明可用者 | `src/runShardedE2e.mjs` 之 `readTargetPath` | `unit-harnessGuards` `[SO01]` |
 | S-CLI | `--plan` 不取鎖、不建立任何東西; 參數錯誤離開碼 2; 開跑前之問題離開碼 1 | `tools/shardE2e.mjs` | `[S-I3]` |
 | S-V1 | **不變式: 未經正面確認身分之行程一律不殺**(取樣、收尾、鎖檔殘留、占埠監聽者皆同). 可下殺: `identity`(PID 與起始時間完全相同, 容差 0)、`chain:<父>`(S-V2); 根為 `own-child-handle` | `reapShardProcesses` | `[S-V1]`、`[S-V1b]`、`[S-V2]`、`[S-V4]`、`[S-V5]`、`[S-W1]` |
 | S-V2 | 只沿存活父子鏈走: 父身分已確認且存活, 子之起始不早於父. 已結束之父不走其下(ParentProcessId 不清除且 PID 會回收); 起始早於存活之父者為假關係 | `walkLiveTree`、`findProcessDescendants` | `[S-P1]`～`[S-P4]`、`[S-V5]` |
@@ -106,6 +107,7 @@
 
 ## 6. 變更紀錄
 
+- 2026-12-28(pe1770): 新增 S-O6; README §5 之 2026-12-28 條.
 - 2026-12-24(同日第五輪): S-R1(`targets` 之空洞拒絕; 原由 `map`、`forEach` 略過, 該項沒有保護而無提示).
 - 2026-12-24(同日第四輪): S-R1(`expect` 之形狀於搬移之前檢查; 取自不存在之路徑者不論現在是否存在皆須明給 `optional: true`).
 - 2026-12-24(同日第二輪): S-K2(自己之鎖刪不掉時之警告)、S-O4(失敗訊息即時寫入、整檔取代)、S-R1(`targets` 須存在)、S-V7(非 Windows 逐筆核對); README §5 之 2026-12-24 條.

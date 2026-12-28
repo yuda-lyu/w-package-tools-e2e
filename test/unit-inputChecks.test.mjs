@@ -864,6 +864,7 @@ describe('unit-inputChecks', function() {
                 first() {
                     return loc
                 },
+                isVisible: async () => true,
                 count: async () => 0,
                 evaluate: async () => false,
                 scrollIntoViewIfNeeded: async (o) => {
@@ -930,7 +931,7 @@ describe('unit-inputChecks', function() {
             }
             assert.deepStrictEqual(await run({}), [8000, 3000, 300, 30000], '預設')
             assert.deepStrictEqual(await run({ scrollTimeoutMs: '1200', scrollIdleTimeoutMs: '1300', preWaitMs: '7', styleTimeoutMs: '1400' }), [1200, 1300, 7, 1400], '數字字串轉為數字')
-            assert.deepStrictEqual(await run({ scrollTimeoutMs: 0, scrollIdleTimeoutMs: 0, preWaitMs: 0, styleTimeoutMs: 0 }), [0, 0, 0, 0], '0 有效')
+            assert.deepStrictEqual(await run({ scrollTimeoutMs: 0, scrollIdleTimeoutMs: 0, preWaitMs: 0, styleTimeoutMs: 0 }), [8000, 0, 0, 0], '0 有效(scrollTimeoutMs 之 0 為只檢查一次目標可見, 不把 0 交給 Playwright; 捲入操作本身以 8000 為上限)')
             for (let bad of ['0x10', true, [5], 3e9, TIMER_MAX + 1, -1, NaN, Infinity, 'abc', null]) {
                 assert.deepStrictEqual(await run({ scrollTimeoutMs: bad, scrollIdleTimeoutMs: bad, preWaitMs: bad, styleTimeoutMs: bad }), [8000, 3000, 300, 30000], `毫秒選項=${String(bad)} 應取預設`)
             }

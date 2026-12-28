@@ -21,6 +21,7 @@
 - `acceptPendingShots` 之「準備寫入正式標準圖 … 時失敗(…)」「只採用了部分截圖(已採用者不回復)」「取代正式標準圖 … 時失敗(…)」「暫名檔刪不掉」「舊標準圖已移開而移不回」「已採用, 但舊標準圖刪不掉」(操作失敗,2026-12-24 新增;列出標籤與檔案路徑,供人工處置).
 - 回呼之回傳值無效:`createServiceManager`／`probeHttp` 之 `invalid return value of opt.<鍵>: must be true or false (or a promise of it)`(固定英文,不含收到之值,2026-12-24 新增).
 - `createCdnLocal.routeLaunch` 之 `掛路由失敗(code …): <原因>`(原因部分為內層 V19 訊息).
+- `createServiceManager` 之 `aborted because cleanup() has been called`(狀態,固定英文,帶 `code: 'E2E_CLEANED_UP'`、`service`;2026-12-28 新增);`runIsolatedE2e` 之 `提早結束後之 afterAll 失敗: …` 為日誌列.
 
 ## 3. 逐條舊新對照(2026-12-14;去行號)
 
@@ -181,6 +182,11 @@
 | 153(2026-12-21 新增) | src/runShardedE2e.mjs(opt.workDir、opt.outDir 給了而無效) | (無;原靜默改用預設) | runShardedE2e: invalid opt.workDir: must be a non-empty string / …must be a non-blank string / …must not contain a NUL character(opt.outDir 同;固定詞彙取自 wsemi `chkPath`,不回顯輸入值) |
 | 154(2026-12-21 新增) | tools/genCdnManifest.mjs(--concurrency) | invalid --concurrency: must be an integer from 1 to 16 | 同(訊息不變,拒收範圍擴大至十六進位等非十進位寫法) |
 | 155(2026-12-21 新增) | src/createServiceManager.mjs(failureMode 'once' 其後之呼叫) | (無;原吞錯) | 服務 ${name} 先前之啟動已失敗, failureMode 為 'once' 不重試, 其後之呼叫亦拋錯(首次錯誤: ${首次訊息}) — 狀態訊息(中文,屬操作／狀態類,帳本 §2 保留),帶 `code:'E2E_START_FAILED'`、`service`、`cause` |
+| 156(2026-12-28 新增) | src/assertTextSpec.mjs、src/pageHasText.mjs | (無;原照常比對) | assertTextSpec: invalid spec.value: must be a non-empty string / pageHasText: invalid text: must be a non-empty string |
+| 157(2026-12-28 新增) | src/checkPortFree.mjs | (無;原照常綁定或輪詢) | checkPortFree: invalid port: must be an integer from 1 to 65535 / waitPortsFree: invalid ports: must be an array of integers from 1 to 65535 / waitPortsFree: invalid timeoutMs: must be a non-negative number |
+| 158(2026-12-28 新增) | src/createTempSettings.mjs | (無;原照常寫入或拋原生錯誤) | createTempSettings: invalid opt.prefix: …(取自 wsemi `chkPath`) / genTempSettings: invalid overrides: must be a plain object / genTempSettings: invalid opt.basePath: must be a JSON5 file containing an object |
+| 159(2026-12-28 新增) | src/cropRegion.mjs | (原由 sharp 拋錯) | cropRegion: invalid rect: must overlap the image |
+| 160(2026-12-28 新增) | src/runShardedE2e.mjs(opt.outDir) | (無;原照常建立) | runShardedE2e: invalid opt.outDir: must not contain a name that is reserved on Windows or ends with a dot or space(取自 wsemi `chkPath`) |
 
 ## 4. 順帶觀察(未處理,不屬本輪範圍)
 
