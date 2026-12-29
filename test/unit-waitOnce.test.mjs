@@ -320,8 +320,9 @@ describe('timeout 為 0: 只檢查一次', function() {
             return rec
         }
         assert.deepEqual(await run(0, true), { scrolls: [8000], tall: [8000], asked: 1 })
-        assert.deepEqual((await run('0', false)).scrolls, [])
-        assert.deepEqual((await run(0, new Error('closed'))).scrolls, [])
+        //不可見者不捲入, 亦不量高度(量測會等元素至 8000 毫秒, 且可能印出不會發生之捲入告警)
+        assert.deepEqual(await run('0', false), { scrolls: [], tall: [], asked: 1 })
+        assert.deepEqual(await run(0, new Error('closed')), { scrolls: [], tall: [], asked: 1 })
         assert.deepEqual(await run(1200, false), { scrolls: [1200], tall: [1200], asked: 0 })
     })
 

@@ -318,6 +318,37 @@ describe('createCdnLocal 之並行掛接與對外副本', function() {
             await assert.rejects(b.close(), isExternal(1))
         })
 
+        it('[RO12b] 先前個別掛接之 context, 於 browser 首次掛接失敗後、重試前已關閉者, 其違規仍使 browser.close() 拋出; 並行掛接時亦由 browser.close() 拋出', async function() {
+            let cdn = await cdnOf()
+            let b = mkBrowser()
+            let [own, bad] = [mkCtx(), mkCtx()]
+            b.made.push(own, bad)
+            await cdn.routeBrowser(own, { failOnClose: false })
+            let route = bad.route
+            bad.route = async () => {
+                throw new Error('route failed')
+            }
+            await assert.rejects(cdn.routeBrowser(b), /route failed/)
+            await hit(own)
+            b.made.splice(0, 1)
+            bad.route = route
+            await cdn.routeBrowser(b)
+            await assert.rejects(b.close(), isExternal(1))
+            //browser 掛接途中再以其 context 呼叫: 等同一次掛接, 該 context 之 close() 不另檢查, 違規不遺失
+            let gate = deferred()
+            let b2 = mkBrowser()
+            let ctx = gatedCtx(gate)
+            b2.made.push(ctx)
+            let ps = [cdn.routeBrowser(b2)]
+            await settle()
+            ps.push(cdn.routeBrowser(ctx))
+            gate.resolve()
+            await Promise.all(ps)
+            await hit(ctx)
+            await ctx.close()
+            await assert.rejects(b2.close(), isExternal(1))
+        })
+
         it('[RO13] 多個 context 之違規依發生先後列出; newPage 不經 newContext 而自建 context 者, 於掛接完成後才交出', async function() {
             let cdn = await cdnOf()
             let b = mkBrowser()

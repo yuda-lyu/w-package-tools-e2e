@@ -1063,6 +1063,14 @@ let captureStableWithBox = (page, target, opts = {}) => pkgCaptureStableWithBox(
 
 ## 5. 改版須知：哪些變更會動到使用端之標準圖
 
+### Breaking changes (after 1.0.105, `browser.close()` also reports a context that was closed before a retried `routeBrowser`; `captureStableWithBox` with `scrollTimeoutMs: 0` does not measure a target that is not visible)
+
+No name, option or signature changes, and the output for valid input is the same as before.
+
+- **`createCdnLocal` `routeBrowser(browser)`** that failed part of the way and was called again: requests outside the list from a context that was attached on its own before, and closed before the second call, now also make `browser.close()` reject with `E_CDN_EXTERNAL`. They were only visible in `getViolations()`.
+- **`captureStableWithBox` with `scrollTimeoutMs: 0`**: for a target that is not visible at that moment, its height is no longer measured. The measurement could wait up to 8000 ms and print a `[box-scroll]` notice for a scroll that does not take place.
+- Not a change: a context that is attached together with its browser reports its requests when the browser closes, not in its own `close()`, also when `routeBrowser(context)` is called while the browser is being attached. This is now stated in the JSDoc.
+
 ### Breaking changes (2026-12-29, output folders with a name that Windows cannot delete are rejected by every function that writes one; `maxDiffPixels` is read the same way everywhere; `createServiceManager` no longer reuses a stranger's service after `cleanup()`; `createCdnLocal` reports external requests of every context on `browser.close()`; `createTempSettings` generators can share a `tmpDir`; `pollUntil` with `timeout: 0` follows `attemptTimeout`; image functions skip a `NaN` position; `resolveE2ePort` records a port only when it returns one)
 
 No name, option or signature changes. This package holds no baseline images, and the output for valid input is the same as before.

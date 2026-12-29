@@ -235,10 +235,10 @@ async function captureStableWithBox(page, target, opt) {
                 }
             }
             let firstLoc = isLoc(first) ? first.first() : page.locator(first).first()
-            //0 為只檢查一次: 不傳給 Playwright(其 0 為不設上限); 目標此刻可見才捲入, 操作本身以預設值為上限
+            //0 為只檢查一次: 不傳給 Playwright(其 0 為不設上限); 目標此刻可見才量高度與捲入(不可見者兩者皆不做, 不等它), 操作本身以預設值為上限
             let canScroll = scrollTimeoutMs > 0 || await firstLoc.isVisible().catch(() => false)
             let actTimeoutMs = scrollTimeoutMs > 0 ? scrollTimeoutMs : SCROLL_TIMEOUT_MS
-            let tall = (await firstLoc.count()) > 0 && await firstLoc.evaluate(inspectInPage, { mode: 'tall' }, { timeout: actTimeoutMs }).catch(() => false)
+            let tall = canScroll && (await firstLoc.count()) > 0 && await firstLoc.evaluate(inspectInPage, { mode: 'tall' }, { timeout: actTimeoutMs }).catch(() => false)
             if (tall && !scrollTall) {
                 //不捲動：框其可見部分
             }
