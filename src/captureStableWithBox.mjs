@@ -126,7 +126,7 @@ function inspectInPage(el, arg) {
  * mask：選擇器字串，或{sel,fixedWidth}(自元素右緣往左取固定寬，數字位數變動時黑塊邊界不浮動)。
  * clampTo：'buffer'(框夾在整張截圖內)或'viewport'(框夾在截圖當下之視窗內，全頁截圖時加捲動量)
  * 紅框與遮罩之座標依opt.shotOpts所定之截圖方式換算：全頁截圖(預設)加捲動量，{fullPage:false}為視窗座標，給clip者再減去clip左上角；
- * 目標完全落在截圖範圍外者依下述防護拋錯。自訂之opt.capture若不依opt.shotOpts而自行改變截圖範圍，本函數無從得知，須把同一參數一併給於opt.shotOpts。
+ * 目標完全落在截圖範圍(clampTo為'viewport'者為視窗)外者依下述防護拋錯，以目標本身(未外擴)判定，不因外擴後之框有一部分落入而畫框。自訂之opt.capture若不依opt.shotOpts而自行改變截圖範圍，本函數無從得知，須把同一參數一併給於opt.shotOpts。
  * 靜默無框防護(2026-09-28)：目標全數找不到或量得尺寸為 0 時於截圖前拋錯；框夾邊後過小(composeBox 將不畫)時於合成後拋錯——
  * 標準圖每張皆須有框(技能 §7.1)，原「找不到即回無框圖」會產出永遠比對通過之無框標準圖(SSO stainfor E2E-002 殷鑑)。
  * 確屬設計如此者(極少)須顯式傳 allowNoBox:true。
@@ -373,26 +373,40 @@ async function captureStableWithBox(page, target, opt) {
     }
     //無有效目標(皆找不到或尺寸為 0, 僅 allowNoBox:true 走得到此處)不畫框
     if (validRects.length > 0) {
-        let bounds = clampTo === 'viewport' ? { left: dx, top: dy, right: dx + env.vw, bottom: dy + env.vh } : undefined
-        if (bounds && frame.clip) {
-            //clip 可能只含視窗之一部分: 框須同時在視窗與截圖範圍內
-            let meta = await sharp(buf).metadata()
-            bounds = { left: Math.max(0, bounds.left), top: Math.max(0, bounds.top), right: Math.min(meta.width, bounds.right), bottom: Math.min(meta.height, bounds.bottom) }
+        let meta = await sharp(buf).metadata()
+        let bounds = { left: 0, top: 0, right: meta.width, bottom: meta.height }
+        if (clampTo === 'viewport') {
+            bounds = { left: dx, top: dy, right: dx + env.vw, bottom: dy + env.vh }
+            if (frame.clip) {
+                //clip 可能只含視窗之一部分: 框須同時在視窗與截圖範圍內
+                bounds = { left: Math.max(0, bounds.left), top: Math.max(0, bounds.top), right: Math.min(meta.width, bounds.right), bottom: Math.min(meta.height, bounds.bottom) }
+            }
         }
-        let skipped = null
-        buf = await composeBox(buf, {
+        let area = {
             left: Math.min(...validRects.map((r) => r.x)) + dx,
             top: Math.min(...validRects.map((r) => r.y)) + dy,
             right: Math.max(...validRects.map((r) => r.x + r.width)) + dx,
             bottom: Math.max(...validRects.map((r) => r.y + r.height)) + dy,
-        }, {
+        }
+        //目標(未外擴)與有效範圍之交集: 沒有交集者, 框即使因外擴(pad)而落入範圍, 框住的也是空白處
+        let w = Math.min(bounds.right, area.right) - Math.max(bounds.left, area.left)
+        let h = Math.min(bounds.bottom, area.bottom) - Math.max(bounds.top, area.top)
+        let isOutside = !(w > 0 && h > 0)
+        let skipped = null
+        let bufBox = await composeBox(buf, area, {
             ...boxOpts,
             bounds,
-            guardSmall,
+            guardSmall: guardSmall || isOutside,
             onSkip: (reason) => {
                 skipped = reason
             },
         })
+        if (isOutside && !skipped) {
+            skipped = '目標完全在截圖(或視窗)範圍外, 只有外擴之部分落入'
+        }
+        if (!skipped) {
+            buf = bufBox
+        }
         if (skipped && !allowNoBox) {
             throw new Error(`captureStableWithBox: 紅框未畫出——${skipped}; 標準圖每張皆須有框(技能 §7.1), 目標須先捲入可視範圍(技能 §7.3-5), 確屬設計者請傳 allowNoBox:true`)
         }

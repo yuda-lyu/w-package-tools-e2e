@@ -247,6 +247,25 @@ describe('測試輔助函數之輸入檢核與收尾', function() {
             assert.equal(r2.ran, 2)
         })
 
+        it('[IA05] 提早結束後 afterAll 與輸出函數皆拋錯: 仍以原錯誤拒絕', async function() {
+            let boom = new Error('first')
+            let n = 0
+            let r = await run({
+                beforeEachFile: () => {
+                    throw boom
+                },
+                afterAll: async () => {
+                    throw new Error('teardown failed')
+                },
+                log: () => {
+                    n++
+                    throw new Error('log unavailable')
+                },
+            })
+            assert.ok(r.err === boom, String(r.err))
+            assert.deepEqual([r.n, n], [1, 1])
+        })
+
         it('[IA04] 設定無效(一檔都未開始)者不執行 afterAll', async function() {
             let r = await run({ targets: ['none.test.mjs'] })
             assert.ok(/invalid opt\.targets/.test(r.err.message))
@@ -354,6 +373,39 @@ describe('測試輔助函數之輸入檢核與收尾', function() {
             }
             assert.equal((await waitPortsFree([8080, 8081], 5000)).length, 0, '占用者釋放後才回傳')
             assert.equal(binds, ONE + 1 + ONE, '首輪: 可用者五次、占用者一次; 次輪只查占用者')
+        })
+
+        it('[PF06] waitPortsFree: 無占用者不睡即回傳; 經過時間恰為上限時即回傳, 不再多等一輪', async function() {
+            //假時鐘: 每一次 300ms 之睡眠觸發時才前進 300(實際不等)
+            let realNow = Date.now
+            let realSet = globalThis.setTimeout
+            let base = realNow()
+            let slept = 0
+            let start = 0
+            Date.now = () => base + 300 * (slept - start)
+            globalThis.setTimeout = function(f, ms, ...args) {
+                if (ms !== 300) {
+                    return realSet.call(this, f, ms, ...args)
+                }
+                return realSet.call(this, (...vs) => {
+                    slept++
+                    f(...vs)
+                }, 0, ...args)
+            }
+            try {
+                install(false)
+                assert.deepEqual([await waitPortsFree([8080], 900), slept], [[], 0])
+                install(true)
+                for (let [ms, n] of [[300, 1], [301, 2], [600, 2]]) {
+                    start = slept
+                    let busy = await waitPortsFree([8080], ms)
+                    assert.deepEqual([busy.map((v) => v.port), slept - start], [[8080], n], String(ms))
+                }
+            }
+            finally {
+                Date.now = realNow
+                globalThis.setTimeout = realSet
+            }
         })
 
     })

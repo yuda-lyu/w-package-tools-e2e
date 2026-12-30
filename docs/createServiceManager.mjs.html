@@ -100,7 +100,8 @@ function withPort(o, port) {
  * cleanup：同步(exit與訊號處理器內非同步不會被等待)；依services反序殺自建行程、重置所有一次性狀態(使之後之startServersOnce重新偵測)、呼叫onCleanup。
  * cleanup之後，先前進行中(含排隊中)之startServersOnce與restart不再起任何行程：起行程前後與每次等待後各檢查一次，已收尾者結束剛起之行程並拋錯(err.code為'E2E_CLEANED_UP'、err.service為服務名)；cleanup之後才呼叫者照常執行。
  * 同一服務之啟動與重啟依呼叫順序逐一執行(並發之restart不會同時各起一個行程)，前一次失敗不影響後一次；故beforeSpawn內不得等待同一服務之另一次啟動或重啟。
- * 自建之服務於就緒前失敗(就緒逾時、探測拋錯、核對不符)即終止該行程再拋錯，不留待cleanup。
+ * 自建之服務於就緒前失敗(就緒逾時、探測拋錯、核對不符)即終止該行程再拋錯，不留待cleanup；自給之killTree於此時拋錯者保留該行程之紀錄(仍拋就緒失敗之原錯)，由其後之cleanup、restart或首次之startServersOnce再終止一次。
+ * 剛終止之自建行程可能片刻才放開埠：無自建行程而port有回應者，restart(及已導入reserveE2ePorts之startServersOnce)先等一次(上限portReleaseTimeoutMs)，仍有回應才視為被佔用。
  * 另有政策own(只用自建實例、port被佔即報錯、跨行程互斥)未於本版提供，參考w-web-task之test/tools/harnessLifecycle.mjs
  * 埠位移(多開臨時實例)：services[].port為基準埠，實際埠＝resolveE2ePort(基準埠)(環境變數E2E_PORT_OFFSET，未設為0即原值)；
  * 探測、就緒逾時與日誌、killListeners皆用實際埠；spawn與beforeSpawn之參數物件另帶port(實際埠；不可列舉屬性，以解構或o.port取用，物件之鍵集合同前版)，專案以之啟動服務(命令列參數或環境變數)；
@@ -242,16 +243,17 @@ function createServiceManager(opt = {}) {
         return r
     }
     //各服務之狀態: proc 為自建而尚未收回之行程; spawned 為「埠之回應可能來自本行程所起者」(起行程時設, 收回時清, 不隨 proc 推定: spawn 可能沒有回傳行程物件);
-    //  reaped 為曾收回自建行程而尚未等過其放開埠; pm 為 startServersOnce 之啟動(只試一次), busy 為進行中之啟動或重啟
+    //  reaped 為曾收回自建行程而尚未等過其放開埠; unkilled 為就緒前失敗而下殺拋錯、行程可能仍在(proc 即該行程); pm 為 startServersOnce 之啟動(只試一次), busy 為進行中之啟動或重啟
     let states = {}
     for (let s of svcs) {
-        states[s.name] = { proc: null, spawned: false, reaped: false, pm: null, busy: null }
+        states[s.name] = { proc: null, spawned: false, reaped: false, unkilled: false, pm: null, busy: null }
     }
     //自建行程已收回(結束或放棄): 其後該埠有回應者不是本行程所起, 或為片刻才結束之舊實例
     let forget = (st) => {
         st.reaped = st.reaped || st.spawned
         st.proc = null
         st.spawned = false
+        st.unkilled = false
     }
     let byName = (name) => {
         let s = svcs.find((x) => x.name === name)
@@ -296,7 +298,8 @@ function createServiceManager(opt = {}) {
             if (resOf() &amp;&amp; child &amp;&amp; child.pid &amp;&amp; !isChildAlive(child)) {
                 throw new Error(`服務 ${svc.name} 於就緒前結束(離開碼 ${child.exitCode}); 埠 ${svc.port}: ${ownersOf(svc.port)}`)
             }
-            if (!(Date.now() - start &lt; svc.readyTimeoutMs)) {
+            //時限為 0 者只探測一次, 不靠時刻比較(系統時鐘可能往回校正; waitReleased 同)
+            if (!(svc.readyTimeoutMs > 0) || !(Date.now() - start &lt; svc.readyTimeoutMs)) {
                 break
             }
             await sleep(pollMs)
@@ -358,11 +361,19 @@ function createServiceManager(opt = {}) {
         catch (err) {
             //st.proc 已非本次所起者: cleanup 已殺並清掉, 或其後另起了新的, 不重複殺
             if (child &amp;&amp; st.proc === child) {
+                let killed = true
                 try {
                     killTree(child)
                 }
-                catch (e2) {}
-                forget(st)
+                catch (e2) {
+                    killed = false
+                }
+                if (killed) {
+                    forget(st)
+                }
+                else {
+                    st.unkilled = true //紀錄(proc、spawned)保留: 該行程可能仍在, 由其後之 cleanup、restart 或啟動再試一次
+                }
             }
             checkGen(svc, g)
             throw err
@@ -378,7 +389,7 @@ function createServiceManager(opt = {}) {
             if (!up) {
                 return true
             }
-            if (!(Date.now() - start &lt; portReleaseTimeoutMs)) {
+            if (portReleaseTimeoutMs === 0 || !(Date.now() - start &lt; portReleaseTimeoutMs)) {
                 break
             }
             await sleep(portReleasePollMs)
@@ -388,18 +399,33 @@ function createServiceManager(opt = {}) {
         return false
     }
 
+    //沒有自建行程而埠有回應者, 是否仍視為他人(啟動與重啟共用): 剛收回之自建行程可能片刻才放開埠, 先等一次(同 restart 殺舊之後), 仍有回應者才是
+    async function isStillUp(svc, g) {
+        let st = states[svc.name]
+        if (!st.reaped) {
+            return true
+        }
+        let released = await waitReleased(svc, g, () => {})
+        st.reaped = false
+        return !released
+    }
+
     async function ensure(svc, g) {
         let st = states[svc.name]
         checkGen(svc, g)
+        if (st.unkilled) {
+            //前次就緒失敗而未收掉之行程: 同 restart 再試一次(拋錯者照拋), 不沿用, 亦不另起一個而失去其紀錄
+            killTree(st.proc)
+            await waitReleased(svc, g)
+            forget(st)
+        }
         let up = await probeFn(svc)
         checkGen(svc, g)
         let res = resOf()
         //本行程保留時已驗證此埠可綁定, 且沒有自己所起而尚未收回之服務(未起過, 或已由 cleanup、啟動失敗、restart 收回): 有回應者為他人, 沿用就是打到別人的服務
         let foreign = !!res &amp;&amp; res.source === 'auto' &amp;&amp; !st.spawned
-        if (up &amp;&amp; foreign &amp;&amp; st.reaped) {
-            //剛收回之自建行程可能片刻才放開埠: 同 restart 先等一次, 不把它當成他人
-            up = !(await waitReleased(svc, g, () => {}))
-            st.reaped = false
+        if (up &amp;&amp; foreign) {
+            up = await isStillUp(svc, g)
         }
         if (up) {
             if (foreign) {
@@ -516,7 +542,7 @@ function createServiceManager(opt = {}) {
         else {
             let up = await probeFn(svc)
             checkGen(svc, g)
-            if (up) {
+            if (up &amp;&amp; await isStillUp(svc, g)) {
                 if (!killForeignOnRestart) {
                     throw new Error(`restart ${svc.name}: port ${svc.port} 被非本行程建立之服務佔用, 且未允許殺外部行程 (killForeignOnRestart=false)`)
                 }
@@ -577,7 +603,7 @@ export default createServiceManager
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 14:28:23 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 04:01:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

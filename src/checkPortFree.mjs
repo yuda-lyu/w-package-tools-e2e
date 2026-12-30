@@ -98,7 +98,8 @@ export async function waitPortsFree(ports, timeoutMs) {
     while (true) {
         let rs = await Promise.all(remain.map((p) => checkPortFree(p)))
         let busy = rs.filter((r) => !r.free)
-        if (busy.length === 0 || Date.now() - start >= limit) {
+        //時限為 0 者只檢查一次, 不靠時刻比較(系統時鐘可能往回校正)
+        if (busy.length === 0 || limit === 0 || Date.now() - start >= limit) {
             return busy
         }
         remain = busy.map((r) => r.port)

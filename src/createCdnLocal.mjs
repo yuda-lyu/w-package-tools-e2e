@@ -10,6 +10,7 @@ import fsGetFileBasicHash from 'wsemi/src/fsGetFileBasicHash.mjs'
 import pmMap from 'wsemi/src/pmMap.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import delay from 'wsemi/src/delay.mjs'
+import genPm from 'wsemi/src/genPm.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import chkValues from 'wsemi/src/chkValues.mjs'
@@ -283,7 +284,7 @@ let canonOf = (u) => {
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{ensure,routeBrowser,routeLaunch,useMocha,install,suspendInstall,isRouted,patchFetch,violationMark,assertNoViolation,getViolations,lookup,fileOf,stats,cacheDir,lockDir,journalFp,timeouts,hookTimeoutMs}；
  * install({wpw,patchFetch,failOnClose})同步回傳還原函數(見上述「啟動出口之接線(首選)」)；suspendInstall(fn)回傳Promise，resolve為fn之結果；
- * ensure()回傳Promise(本實例內只做一次)；routeBrowser(target,{failOnClose})回傳Promise，resolve為傳入之browser或context，傳入page者為其context；對同一目標並行呼叫者共用同一次掛接(failOnClose依先到者)，皆於掛接完成後才resolve(context已隨其browser掛接或正在掛接者，再以該context呼叫不另檢查其close()，違規由browser.close()拋出)，掛失敗則皆reject且可重試；第二參數須為一般物件(非一般物件視為未給)，failOnClose預設true，非布林值視為未給；
+ * ensure()回傳Promise(本實例內只做一次)；routeBrowser(target,{failOnClose})回傳Promise，resolve為傳入之browser或context，傳入page者為其context；對同一目標並行呼叫者共用同一次掛接(failOnClose依先到者)，皆於掛接完成後才resolve(context已隨其browser掛接或正在掛接者，再以該context呼叫不另檢查其close()，違規由browser.close()拋出；browser掛接一開始即含其當下全部context)，掛失敗則皆reject且可重試；第二參數須為一般物件(非一般物件視為未給)，failOnClose預設true，非布林值視為未給；
  * routeLaunch(next,...args)回傳Promise，resolve為next(...args)啟動並掛好路由之browser，掛失敗時先關閉瀏覽器再reject原錯誤；
  * useMocha({hooks,ensure,guard,install})於mocha環境註冊掛鉤，無回傳(參數須為一般物件，非一般物件視為未給；hooks為{before,beforeEach,afterEach,after}，預設取globalThis之mocha全域，非物件視為未給，缺掛鉤拋E_CDN_ARG；ensure與guard預設true，非布林值視為未給；install為函數，收routeLaunch，回傳還原函數，非函數視為未給)；
  * isRouted(target)回傳該browser、context或page之context是否已經本實例routeBrowser掛接完成(掛接進行中為false)；
@@ -1065,6 +1066,40 @@ function createCdnLocal(opt) {
         return attachOnce(ctx, b, () => attachContextCore(ctx, b))
     }
 
+    //掛接 browser 之全部既有 context：先(同步)全部登記為掛接中，使其間對這些 context 之個別呼叫併入同一次掛接(不各自包裝 close())，再逐一掛接；中途失敗者撤回未掛者之登記，併入者以同一錯誤拒絕
+    let attachContexts = async (ctxs, bucket, buckets) => {
+        let held = new Map()
+        for (let ctx of ctxs) {
+            if (!routedBy.has(ctx) && !routing.has(ctx)) {
+                let pm = genPm()
+                pm.catch(() => {}) //沒有併入者時不成為未處理之拒絕
+                routing.set(ctx, pm)
+                held.set(ctx, pm)
+            }
+        }
+        try {
+            for (let ctx of ctxs) {
+                let pm = held.get(ctx)
+                if (pm) {
+                    held.delete(ctx)
+                    routing.delete(ctx) //由 attachContext 同步換成實際之掛接
+                }
+                let p = attachContext(ctx, bucket, buckets)
+                if (pm) {
+                    p.then(pm.resolve, pm.reject)
+                }
+                await p
+            }
+        }
+        catch (err) {
+            for (let [ctx, pm] of held) {
+                routing.delete(ctx)
+                pm.reject(err)
+            }
+            throw err
+        }
+    }
+
     //關閉後若buckets(違規桶之集合)內有違規即拋E_CDN_EXTERNAL(包裝close)
     let wrapClose = (target, buckets) => {
         let close = target.close.bind(target)
@@ -1126,9 +1161,7 @@ function createCdnLocal(opt) {
             return page
         }
         try {
-            for (let ctx of target.contexts()) {
-                await attachContext(ctx, bucket, buckets)
-            }
+            await attachContexts(target.contexts(), bucket, buckets)
         }
         catch (err) {
             for (let k of ['newContext', 'newPage']) {
@@ -1161,9 +1194,14 @@ function createCdnLocal(opt) {
             return target
         }
         let joined = routing.has(target)
-        let bucket = bucketFor(target)
         try {
-            await attachOnce(target, bucket, () => attachTarget(target, isContext, failOnClose, bucket))
+            if (joined) {
+                await routing.get(target) //不於此取桶：尚未輪到之 context 由其 browser 之掛接定桶
+            }
+            else {
+                let bucket = bucketFor(target)
+                await attachOnce(target, bucket, () => attachTarget(target, isContext, failOnClose, bucket))
+            }
         }
         catch (err) {
             routed.failed++

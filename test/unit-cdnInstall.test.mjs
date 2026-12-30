@@ -8,7 +8,7 @@ import createCdnLocal from '../src/createCdnLocal.mjs'
 import { makeFixture, mkCtx, mkBrowser, mkRoute, deferred } from './tools/cdnLocalFixture.mjs'
 
 
-//規則帳本 sgud/rule/rulebook_cdn.md R-CL-17(I1～I10): createCdnLocal 之安裝輔助 install、suspendInstall 與 stats().routed／installed
+//規則帳本 sgud/rule/rulebook_cdn_wire.md R-CL-17(I1～I10): createCdnLocal 之安裝輔助 install、suspendInstall 與 stats().routed／installed
 //  以替身 wpw(只實作 onBrowserCreated，記錄註冊與還原)與 Playwright 替身(mkBrowser／mkCtx)驗證，不起瀏覽器、不連網；真 w-playwright 與真瀏覽器見 e2e-createCdnLocal [CE19]
 //  install 為模組層單一安裝(同一行程只容許一個實例)：每案皆於 afterEach 還原並探測無殘留，免連累其後之案例
 

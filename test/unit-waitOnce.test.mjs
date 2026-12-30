@@ -8,6 +8,9 @@ import waitDrawerReady from '../src/waitDrawerReady.mjs'
 import waitGridIdle from '../src/waitGridIdle.mjs'
 import pollUntil from '../src/pollUntil.mjs'
 import captureStableWithBox from '../src/captureStableWithBox.mjs'
+import { waitPortsFree } from '../src/checkPortFree.mjs'
+import createServiceManager from '../src/createServiceManager.mjs'
+import net from 'net'
 
 
 //收 timeout 之等待函數: timeout 為 0 時只檢查一次, 不成立即拒絕(waitDrawerReady 依其契約不拋錯而放行), 且不把 0 交給 Playwright(其 0 為不設上限)
@@ -108,6 +111,34 @@ describe('timeout 為 0: 只檢查一次', function() {
         }
         finally {
             mock.timers.reset()
+        }
+    })
+
+    it('[WO17] waitUntilExist(async 判斷函數): 檢查本身用掉時間而恰到時限者即拒絕, 不再睡; 未到者睡一次', async function() {
+        for (let [ms, settled] of [[250, true], [249, false]]) {
+            mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+            try {
+                let { page, rec } = mkPage([false])
+                let evaluate = page.evaluate
+                page.evaluate = async (...a) => {
+                    mock.timers.tick(ms)
+                    return evaluate(...a)
+                }
+                let done = false
+                let p = waitUntilExist(page, 'L', async () => false, { timeout: 250, polling: 100 }).then(() => null, (err) => err).finally(() => {
+                    done = true
+                })
+                for (let i = 0; i < 10; i++) {
+                    await new Promise((resolve) => setImmediate(resolve))
+                }
+                assert.deepEqual([done, rec.evals.length], [settled, 1], String(ms))
+                mock.timers.tick(100)
+                assert.ok(/超過 250ms/.test((await p).message))
+                assert.equal(rec.evals.length, 1, String(ms))
+            }
+            finally {
+                mock.timers.reset()
+            }
         }
     })
 
@@ -259,6 +290,120 @@ describe('timeout 為 0: 只檢查一次', function() {
                 mock.timers.reset()
             }
         }
+    })
+
+    //spec 句(JSDoc): timeout 為 0 只檢查一次——與系統時鐘無關
+    describe('檢查途中系統時鐘往回校正: 時限為 0 者仍只檢查一次', function() {
+
+        //Date.now 每呼叫一次即倒退 10 毫秒; 第 30 次起停住, 使以時刻比較而多檢查者能結束(不懸置)
+        let withClockBack = async (fn) => {
+            let now = Date.now
+            let n = 0
+            Date.now = () => (n < 30 ? 1e12 - 10 * n++ : 1e12 + 1e9)
+            try {
+                return await fn()
+            }
+            finally {
+                Date.now = now
+            }
+        }
+
+        it('[WO14] waitUntilExist(async 判斷函數)、pollUntil: 第一次不成立即拒絕, 不檢查第二次', async function() {
+            let { page, rec } = mkPage([false, true])
+            let e1 = await withClockBack(() => waitUntilExist(page, 'L', async () => true, { timeout: 0, polling: 1 }).then(() => null, (err) => err))
+            assert.ok(e1 && /超過 0ms/.test(e1.message))
+            assert.equal(rec.evals.length, 1)
+            let n = 0
+            let e2 = await withClockBack(() => pollUntil('x', () => {
+                n++
+                return n > 1
+            }, { timeout: 0, interval: 1 }).then(() => null, (err) => err))
+            assert.ok(e2 && /超過 0ms\(判斷 1 次\)/.test(e2.message))
+            assert.equal(n, 1)
+        })
+
+        it('[WO15] waitPortsFree: 只檢查一輪即回仍被占用者', async function() {
+            let create = net.createServer
+            let binds = 0
+            net.createServer = () => {
+                let onError
+                return {
+                    once: (ev, fn) => {
+                        onError = fn
+                    },
+                    listen: () => {
+                        binds++
+                        setImmediate(() => onError({ code: 'EADDRINUSE' }))
+                    },
+                    close: (cb) => cb(),
+                }
+            }
+            try {
+                let busy = await waitPortsFree([8081], 0)
+                let once = binds
+                assert.ok(once > 0 && busy.length === 1, '對照')
+                binds = 0
+                let r = await withClockBack(() => waitPortsFree([8081], 0))
+                assert.deepEqual([r.map((v) => v.port), binds], [[8081], once])
+            }
+            finally {
+                net.createServer = create
+            }
+        })
+
+        it('[WO16] createServiceManager 之 readyTimeoutMs 與 portReleaseTimeoutMs: 各只探測一次而不睡', async function() {
+            let sleeps = 0
+            let probes = 0
+            let up = false
+            let child = { pid: 1001, exitCode: null, signalCode: null }
+            let sm = createServiceManager({
+                env: {},
+                services: [{ name: 'backend', port: 11007, readyTimeoutMs: 0, spawn: () => child }],
+                probe: () => {
+                    probes++
+                    return up
+                },
+                sleep: async () => {
+                    sleeps++
+                },
+                killTree: () => {},
+                verifyOwner: async () => {},
+                portReleaseTimeoutMs: 0,
+                log: () => {},
+            })
+            let err = await withClockBack(() => sm.restart('backend').then(() => null, (e) => e))
+            assert.ok(err && /^server not ready on port 11007 after 0s$/.test(err.message))
+            assert.deepEqual([probes, sleeps], [2, 0], '起行程前偵測一次、就緒探測一次')
+            //就緒後再重啟: 殺舊後之等候(一直有回應)探測一次, 就緒探測一次
+            up = false
+            let sm2 = createServiceManager({
+                env: {},
+                services: [{
+                    name: 'backend',
+                    port: 11007,
+                    spawn: () => {
+                        up = true
+                        return child
+                    }
+                }],
+                probe: () => {
+                    probes++
+                    return up
+                },
+                sleep: async () => {
+                    sleeps++
+                },
+                killTree: () => {},
+                verifyOwner: async () => {},
+                portReleaseTimeoutMs: 0,
+                log: () => {},
+            })
+            await sm2.restart('backend')
+            probes = 0
+            await withClockBack(() => sm2.restart('backend'))
+            assert.deepEqual([probes, sleeps], [2, 0])
+        })
+
     })
 
     it('[WO13] pollUntil 之最後一次判斷開始時已過整體期限者, 期限以 0 計(不為負、不另給時間), 放棄之原因寫 0ms', async function() {

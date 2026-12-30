@@ -112,6 +112,80 @@ describe('captureStableWithBox 之座標換算(替身)', function() {
         assert.deepEqual(await shot({ clip: { x: 305, y: 408, width: 100, height: 100 } }, 100, 100, far), [3, 3, 51, 48])
     })
 
+    //spec 句(JSDoc): 目標完全落在截圖(clampTo 為 viewport 者為視窗)範圍外者拋錯, 以未外擴之目標判定
+    describe('目標完全在有效範圍外而外擴後落入', function() {
+
+        let M_OUT = 'captureStableWithBox: 紅框未畫出——目標完全在截圖(或視窗)範圍外, 只有外擴之部分落入; 標準圖每張皆須有框(技能 §7.1), 目標須先捲入可視範圍(技能 §7.3-5), 確屬設計者請傳 allowNoBox:true'
+        let S = 20
+        //各截圖方式: [shotOpts, 圖寬, 圖高, clampTo, 有效範圍之視窗座標 {l,t,r,b}, 視窗座標換截圖座標之位移]
+        let ways = [
+            ['視窗', { fullPage: false }, VW, VH, 'buffer', { l: 0, t: 0, r: VW, b: VH }, [0, 0]],
+            ['視窗 viewport', { fullPage: false }, VW, VH, 'viewport', { l: 0, t: 0, r: VW, b: VH }, [0, 0]],
+            ['整頁', undefined, 700, 800, 'buffer', { l: -SX, t: -SY, r: 700 - SX, b: 800 - SY }, [SX, SY]],
+            ['整頁 viewport', undefined, 700, 800, 'viewport', { l: 0, t: 0, r: VW, b: VH }, [SX, SY]],
+            ['clip', { fullPage: false, clip: { x: 40, y: 30, width: 100, height: 90 } }, 100, 90, 'buffer', { l: 40, t: 30, r: 140, b: 120 }, [-40, -30]],
+            ['clip viewport', { fullPage: false, clip: { x: 40, y: 30, width: 100, height: 90 } }, 100, 90, 'viewport', { l: 40, t: 30, r: 140, b: 120 }, [-40, -30]],
+        ]
+        //目標於四個方向上, 其近側緣進入範圍 n 像素(n 為 0 即恰相接、負為在外)
+        let targets = (o, n) => {
+            let mx = (o.l + o.r) / 2 - S / 2
+            let my = (o.t + o.b) / 2 - S / 2
+            return {
+                '左': { x: o.l - S + n, y: my, width: S, height: S },
+                '右': { x: o.r - n, y: my, width: S, height: S },
+                '上': { x: mx, y: o.t - S + n, width: S, height: S },
+                '下': { x: mx, y: o.b - n, width: S, height: S },
+            }
+        }
+        let shoot = (way, target, extra = {}) => captureStableWithBox(mkPage(), target, {
+            preWaitMs: 0,
+            waitStyles: false,
+            coverCheck: 'off',
+            clampTo: way[4],
+            boxOpts: { pad: 20 },
+            ...(way[1] === undefined ? {} : { shotOpts: way[1] }),
+            capture: async () => white(way[2], way[3]),
+            ...extra,
+        })
+
+        it('[SF16] 四個方向、各截圖方式與 clampTo: 恰相接或相距 1 像素者拋錯(guardSmall 為 false 亦然); allowNoBox 為 true 者回傳原圖而無框', async function() {
+            for (let way of ways) {
+                for (let n of [0, -1]) {
+                    for (let [side, t] of Object.entries(targets(way[5], n))) {
+                        let name = `${way[0]} ${side} ${n}`
+                        await assert.rejects(shoot(way, t), { message: M_OUT }, name)
+                        await assert.rejects(shoot(way, t, { guardSmall: false }), { message: M_OUT }, `${name} guardSmall`)
+                        assert.equal(await rangeOf(await shoot(way, t, { allowNoBox: true }), [255, 34, 102]), null, name)
+                    }
+                }
+            }
+        })
+
+        it('[SF17] 只要有一部分在範圍內(1 像素或不足 1 像素)即照畫, 框為外擴後夾在範圍內(距緣 3 像素)之矩形', async function() {
+            for (let way of ways) {
+                let o = way[5]
+                let [dx, dy] = way[6]
+                for (let n of [1, 0.4]) {
+                    for (let [side, t] of Object.entries(targets(o, n))) {
+                        let q = [Math.max(o.l + 3, t.x - 20) + dx, Math.max(o.t + 3, t.y - 20) + dy, Math.min(o.r - 3, t.x + S + 20) + dx, Math.min(o.b - 3, t.y + S + 20) + dy]
+                        let got = await rangeOf(await shoot(way, t), [255, 34, 102])
+                        assert.ok(got !== null, `${way[0]} ${side} ${n}`)
+                        //不足 1 像素者框緣落在像素之間, 純色之範圍至多內縮 1 像素
+                        got.forEach((v, i) => assert.ok(Math.abs(v - q[i]) <= (n === 1 ? 0 : 1), `${way[0]} ${side} ${n}: ${got} 對 ${q}`))
+                    }
+                }
+            }
+        })
+
+        it('[SF18] 多個目標以聯集判定: 其一在範圍內即照畫; 外擴後仍不落入範圍者, 訊息之原因同框過小', async function() {
+            let way = ways[4]
+            let out = targets(way[5], -1)['右']
+            assert.deepEqual(await rangeOf(await shoot(way, [out, { x: 100, y: 65, width: S, height: S }]), [255, 34, 102]), [40, 15, 97, 75])
+            await assert.rejects(shoot(way, { x: 400, y: 65, width: S, height: S }), /^Error: captureStableWithBox: 紅框未畫出——框過小\(夾邊後 -243x60px, 不足 stroke 5px; 目標可能在畫面外或尺寸為 0\); /)
+        })
+
+    })
+
     it('[SF15] captureStable: <img> 動畫區之遮罩依同一換算——視窗座標加捲動量(整頁)後再減去 clip 左上角', async function() {
         let run = async (shotOpts) => {
             let args = []

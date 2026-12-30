@@ -67,7 +67,7 @@
 - **mutcheck 分批與還原**: `--test-files` 給全套時每個被殺變異約 35 秒、存活者約 100 秒,故依被變異之檔以 `--at` 分批,各批只列提到該函式之測試檔(被殺者降至數秒);中止(`TaskStop`)後 `src/` 留在被變異狀態,須 `mutcheck --restore <輸出夾>`,並以 `git diff --stat` 與 `<輸出夾>/orig/` 核對;變異期間之 `git diff` 讀到被變異之內容.存活者先分「等價」(附可重跑之證據腳本)與「缺口」(補案後以同批 `--rerun` 驗轉殺).
 - **工具備忘**: 守門鉤子禁 `node -e` 寫檔與 `cd .`,批次改檔寫成 `./tmp/<案>/` 下之 `.mjs` 再跑並附 `git diff --stat`;Bash 變數含中文路徑在雙引號內曾被弄亂,改用相對路徑.
 
-## 注意事項: `createCdnLocal` 之 `install`／`suspendInstall`／`stats().routed`(2026-12-22 te0653; 規則見 `sgud/rule/rulebook_cdn.md` R-CL-17)
+## 注意事項: `createCdnLocal` 之 `install`／`suspendInstall`／`stats().routed`(2026-12-22 te0653; 規則見 `sgud/rule/rulebook_cdn_wire.md` R-CL-17)
 
 - **接線單一化而不引入 w-playwright**: `wpw` 以參數注入,只要求物件且 `onBrowserCreated` 為函式(讀一次,存取器只呼叫一次);`createCdnLocal.mjs` 不得出現 `w-playwright` 之 `import`(盤點指令見帳本).`wpw` 屬 K3 例外鍵(安全相關):非一般物件之 `opt`、缺或無效之 `wpw` 一律拋 `E_CDN_ARG`,不靜默略過;其餘兩鍵(`patchFetch`、`failOnClose`)非布林視為未給.
 - **鉤子與 `routeLaunch` 共用同一份失敗處置**(`routeChecked`:`routeBrowser` 後以 `isRouted` 斷言、失敗發 `route-launch-failed`、遮蔽後之原因印 stderr、原錯誤原樣重拋),各自保留自己之後續動作:`routeLaunch` 關閉瀏覽器,鉤子不關(關閉由 w-playwright 之 `E_LAUNCH_HOOK` 路徑負責,若鉤子也關即重複關閉).stderr 前綴帶呼叫者名稱(`routeLaunch`／`install`),屬小幅擴充,主控已定案保留.

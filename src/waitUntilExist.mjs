@@ -44,8 +44,8 @@ async function waitUntilExist(page, label, fn, opt = {}) {
             if (v) {
                 return
             }
-            //至少檢查一次; 逾時後不再睡
-            if (Date.now() >= deadline) {
+            //至少檢查一次; 逾時後不再睡. 時限為 0 者只檢查一次, 不靠時刻比較(系統時鐘可能往回校正)
+            if (timeout === 0 || Date.now() >= deadline) {
                 break
             }
             await delay(polling)

@@ -310,6 +310,100 @@ describe('unit-serviceCleanup', function() {
             await assert.rejects(e.sm.startServersOnce(), /^Error: server not ready on port 11007 after 0s$/)
         })
 
+        //spec 句(JSDoc): 終止該行程之函數拋錯者保留其紀錄(原錯誤照拋), 由其後之 cleanup、restart 或啟動再試一次
+        //  替身: 第 1 次就緒前失敗, 且 killTree 於 broken 為 true 時拋錯(行程仍在、埠仍有回應)
+        let mkStuck = (over = {}) => {
+            let e = mkEnv({
+                opt: {
+                    portReleaseTimeoutMs: 0,
+                    killTree: (child) => {
+                        e.kills.push(child.pid)
+                        if (e.broken) {
+                            throw new Error('殺不掉')
+                        }
+                        e.alive.delete(child)
+                        e.up[child.port] = false
+                    },
+                    verifyOwner: async () => {
+                        if (e.fail) {
+                            throw new Error('verify failed')
+                        }
+                    },
+                    ...over
+                }
+            })
+            e.broken = true
+            e.fail = true
+            return e
+        }
+        let only = { only: ['backend'] }
+
+        it('[SG35] 結束自建行程之函數拋錯: 紀錄保留, 其後 cleanup 再試一次而收掉; cleanup 自己之下殺拋錯者照舊清掉紀錄而不拋', async function() {
+            for (let how of ['start', 'restart']) {
+                let e = mkStuck()
+                await assert.rejects(how === 'start' ? e.sm.startServersOnce(only) : e.sm.restart('backend'), { message: 'verify failed' }, how)
+                assert.deepEqual([e.kills, e.alive.size], [[1001], 1], '前提: 下殺失敗, 行程仍在')
+                assert.deepEqual([e.sm.state('backend').owned, e.sm.state('backend').pid], [true, 1001], how)
+                e.broken = false
+                e.sm.cleanup()
+                assert.deepEqual([e.kills, e.alive.size, e.sm.state('backend').owned], [[1001, 1001], 0, false], how)
+                e.sm.cleanup()
+                assert.equal(e.kills.length, 2, '收掉後不再下殺')
+            }
+            let k = mkStuck()
+            await assert.rejects(k.sm.startServersOnce(only), { message: 'verify failed' })
+            k.sm.cleanup()
+            assert.deepEqual([k.kills, k.sm.state('backend').owned], [[1001, 1001], false])
+            k.sm.cleanup()
+            assert.equal(k.kills.length, 2, 'cleanup 之下殺拋錯者不再有紀錄')
+        })
+
+        it('[SG36] 結束自建行程之函數拋錯後 restart: 再試一次——收掉後起新的; 仍拋錯者以其錯誤拒絕, 紀錄仍在, 不起行程', async function() {
+            let e = mkStuck()
+            await assert.rejects(e.sm.startServersOnce(only), { message: 'verify failed' })
+            await assert.rejects(e.sm.restart('backend'), { message: '殺不掉' })
+            assert.deepEqual([e.kills, e.spawns.length, e.sm.state('backend').pid], [[1001, 1001], 1, 1001])
+            e.broken = false
+            e.fail = false
+            await e.sm.restart('backend')
+            assert.deepEqual([e.kills, e.spawns.length, [...e.alive].map((c) => c.pid), e.sm.state('backend').pid], [[1001, 1001, 1001], 2, [1002], 1002])
+        })
+
+        it('[SG37] 結束自建行程之函數拋錯後首次 startServersOnce: 先再試一次, 不沿用未通過就緒之行程, 亦不另起一個而失去其紀錄', async function() {
+            for (let source of ['none', 'auto']) {
+                let e = mkStuck(source === 'none' ? {} : { exec: () => ({ status: 1, stdout: '', stderr: '' }), reservation: { source: 'auto', noteOwn: () => {}, killOwnListeners: () => ({ pids: [], killed: [], skipped: [] }) } })
+                await assert.rejects(e.sm.restart('backend'), { message: 'verify failed' }, source)
+                await assert.rejects(e.sm.startServersOnce(only), { message: '殺不掉' }, source)
+                assert.deepEqual([e.kills, e.spawns.length, e.sm.state('backend').pid], [[1001, 1001], 1, 1001], source)
+                await assert.rejects(e.sm.startServersOnce(only), { code: 'E2E_START_FAILED' }, '啟動只試一次')
+                //另一個: 再試時收掉, 等其放開埠後起新的
+                let f = mkStuck({ ...(source === 'none' ? {} : { exec: () => ({ status: 1, stdout: '', stderr: '' }), reservation: { source: 'auto', noteOwn: () => {}, killOwnListeners: () => ({ pids: [], killed: [], skipped: [] }) } }), portReleaseTimeoutMs: 60000 })
+                await assert.rejects(f.sm.restart('backend'), { message: 'verify failed' }, source)
+                f.broken = false
+                f.fail = false
+                //收掉後該埠再過兩次等待才放開: 沒有等它者會把舊實例之回應當成可沿用之服務
+                let left = 2
+                let sleptAtSpawn = -1
+                f.hook.sleep = () => {
+                    left--
+                }
+                f.hook.spawn = () => {
+                    sleptAtSpawn = 2 - left
+                }
+                f.probe = () => f.alive.size > 0 || left > 0
+                await f.sm.startServersOnce(only)
+                assert.deepEqual([f.kills, f.spawns.length, [...f.alive].map((c) => c.pid), sleptAtSpawn], [[1001, 1001], 2, [1002], 2], source)
+                //再一個: 收掉後該埠仍有回應者為他人——自動換埠者拒絕沿用, 其餘沿用而不視為自己所起
+                let h = mkStuck(source === 'none' ? {} : { exec: () => ({ status: 1, stdout: '', stderr: '' }), reservation: { source: 'auto', noteOwn: () => {}, killOwnListeners: () => ({ pids: [], killed: [], skipped: [] }) } })
+                await assert.rejects(h.sm.restart('backend'), { message: 'verify failed' }, source)
+                h.broken = false
+                h.probe = () => true
+                let r = await h.sm.startServersOnce(only).then(() => '沿用', (err) => err.message)
+                assert.ok(source === 'none' ? r === '沿用' : /於保留後被他人占用/.test(r), `${source}: ${r}`)
+                assert.deepEqual([h.kills, h.spawns.length, h.sm.state('backend').owned], [[1001, 1001], 1, false], source)
+            }
+        })
+
     })
 
 
@@ -438,6 +532,33 @@ describe('unit-serviceCleanup', function() {
                 let e = await mkTraced({ backend: { readyTimeoutMs } })
                 await assert.rejects(e.sm.startServersOnce({ only: ['backend'] }), { message: `server not ready on port 11007 after ${readyTimeoutMs / 1000}s` })
                 assert.deepEqual(events, ['probe', 'before', 'spawn', ...waits])
+            }
+        })
+
+        it('[SG40] 探測本身用掉時間而恰到時限者不再睡(等待就緒、等待埠釋放); 時限大於 0 而未到者(1 毫秒)睡一次', async function() {
+            //每次探測推進 ms 毫秒
+            let slowProbe = (e, ms) => {
+                let hook = e.hook.probe
+                e.hook.probe = (...a) => {
+                    hook(...a)
+                    mock.timers.tick(ms)
+                }
+            }
+            for (let [readyTimeoutMs, ms, waits] of [[200, 200, ['probe']], [200, 199, ['probe', 'sleep']], [1, 0, ['probe', 'sleep']]]) {
+                events = []
+                let e = await mkTraced({ backend: { readyTimeoutMs } })
+                if (ms > 0) {
+                    slowProbe(e, ms)
+                }
+                await assert.rejects(e.sm.startServersOnce({ only: ['backend'] }), { message: `server not ready on port 11007 after ${readyTimeoutMs / 1000}s` })
+                assert.deepEqual(events, ['probe', 'before', 'spawn', ...waits], `${readyTimeoutMs}, ${ms}`)
+            }
+            for (let [ms, waits] of [[200, ['probe']], [199, ['probe', 'sleep']]]) {
+                events = []
+                let e = await mkTraced({ own: true, probes: [true, true], opt: { portReleaseTimeoutMs: 200 } })
+                slowProbe(e, ms)
+                await e.sm.restart('backend')
+                assert.deepEqual(events, [...waits, 'before', 'spawn', 'probe', 'verify'], String(ms))
             }
         })
 
@@ -683,6 +804,97 @@ describe('unit-serviceCleanup', function() {
             }
             await c.sm.startServersOnce(only)
             assert.equal(c.spawns.length, 2)
+        })
+
+    })
+
+    //spec 句(JSDoc): 剛收回自建行程者, 其後之 restart 先等其放開埠(上限 portReleaseTimeoutMs), 仍有回應者才視為他人
+    describe('收回自建行程後之 restart 先等埠放開', function() {
+
+        //自建行程被下殺後仍回應, 至第 nWait 次等候後才放開
+        let mkSlow = (over, nWait) => {
+            let polls = []
+            let e = mkEnv({
+                opt: {
+                    portReleaseTimeoutMs: 60000,
+                    portReleasePollMs: 7,
+                    killTree: (child) => {
+                        e.kills.push(child.pid)
+                        e.alive.delete(child)
+                    },
+                    verifyOwner: async () => {
+                        if (e.fail) {
+                            throw new Error('verify failed')
+                        }
+                    },
+                    ...over
+                }
+            })
+            e.polls = polls
+            e.hook.sleep = (ms) => {
+                polls.push(ms)
+                if (polls.length >= nWait) {
+                    e.up[11007] = false
+                }
+            }
+            return e
+        }
+        let only = { only: ['backend'] }
+
+        it('[SG38] 就緒失敗後立即 restart、cleanup 之後之 restart: 埠片刻才放開者不判為他人, 等到放開即起新的', async function() {
+            for (let how of ['failed', 'cleanup']) {
+                for (let killForeignOnRestart of [false, true]) {
+                    let e = mkSlow({ killForeignOnRestart }, 3)
+                    e.fail = how === 'failed'
+                    if (how === 'failed') {
+                        await assert.rejects(e.sm.startServersOnce(only), { message: 'verify failed' })
+                    }
+                    else {
+                        await e.sm.startServersOnce(only)
+                        e.sm.cleanup()
+                    }
+                    assert.deepEqual([e.kills, e.up[11007], e.alive.size], [[1001], true, 0], '前提: 已收回而埠仍有回應')
+                    e.fail = false
+                    await e.sm.restart('backend')
+                    assert.deepEqual([e.spawns.length, e.polls, e.queries], [2, [7, 7, 7], 0], `${how} ${killForeignOnRestart}: 不查亦不殺監聽者`)
+                }
+            }
+        })
+
+        it('[SG39] 逾上限仍有回應者才視為他人(依 killForeignOnRestart 處置); 只等一次; 從未起過者不等', async function() {
+            let isForeign = /^Error: restart backend: port 11007 被非本行程建立之服務佔用, 且未允許殺外部行程/
+            //時限 0: 等候只探測一次
+            let e = mkSlow({ portReleaseTimeoutMs: 0 }, Infinity)
+            await e.sm.startServersOnce(only)
+            e.sm.cleanup()
+            let nProbe = 0
+            e.probe = () => {
+                nProbe++
+                return true
+            }
+            await assert.rejects(e.sm.restart('backend'), isForeign)
+            assert.deepEqual([nProbe, e.polls, e.spawns.length], [2, [], 1], '偵測一次、等候一次')
+            nProbe = 0
+            await assert.rejects(e.sm.restart('backend'), isForeign)
+            assert.equal(nProbe, 1, '已等過者不再等')
+            //允許時: 等過之後才查監聽者
+            let k = mkSlow({ portReleaseTimeoutMs: 0, killForeignOnRestart: true }, Infinity)
+            await k.sm.startServersOnce(only)
+            k.sm.cleanup()
+            await assert.rejects(k.sm.restart('backend'), /查不到 port 11007 之監聽者/)
+            assert.equal(k.queries, 3)
+            //從未起過: 不等
+            let n = mkSlow({}, Infinity)
+            n.up[11007] = true
+            await assert.rejects(n.sm.restart('backend'), isForeign)
+            assert.deepEqual(n.polls, [])
+            //等候途中收尾: 以固定訊息中止, 不起行程
+            let c = mkSlow({}, Infinity)
+            await c.sm.startServersOnce(only)
+            c.sm.cleanup()
+            let done = cleanupAt(c, 'sleep')
+            await assert.rejects(c.sm.restart('backend'), isAborted('backend'))
+            assert.deepEqual([done(), c.spawns.length], [true, 1])
         })
 
     })

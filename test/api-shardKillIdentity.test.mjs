@@ -752,4 +752,86 @@ describe('runShardedE2e 之下殺判定(注入行程表與下殺)', function() {
         assert.strict.equal(fs.existsSync(fx.workDir), false)
     })
 
+    //需求(S-X4): 收尾途中之輸出拋錯者略過該則; 收尾與回驗埠之後兩個階段皆核對身分並留紀錄
+    it('[S-W17] 收尾兩階段(收尾、埠仍被占用)之下殺與未下殺之輸出皆拋錯: 核對照做, 紀錄與各則內容完整, 實例移除', async function() {
+        let fx = mkProj(waitGateBody)
+        let tBegin = Date.now()
+        let [FAKE, ORPHAN, LISTENER] = [900000211, 900000212, 900000213]
+        let rootPid = null
+        let tFake = null
+        let s = null
+        let { exec } = overlayExec({
+            extra: (rows) => {
+                let root = rootRowOf(rows, tBegin)
+                rootPid = rootPid || (root ? root.pid : null)
+                if (!rootPid) {
+                    return []
+                }
+                tFake = tFake || Date.now()
+                return [
+                    { pid: FAKE, ppid: rootPid, startMs: tFake, image: 'known.exe' }, //曾被取樣; 夾具之下殺只記錄, 故第二階段仍在
+                    { pid: ORPHAN, ppid: 900000299, startMs: tFake, image: 'orphan.exe' }, //父不存在, 未曾被取樣
+                    { pid: LISTENER, ppid: 4, startMs: tFake, image: 'listen.exe' }, //父仍在; 為占埠者
+                ]
+            },
+        })
+        let execWithListener = (prog, args, opt) => {
+            if (opt.src === 'netstat') {
+                //查得占埠者之後放開埠
+                if (s) {
+                    s.close()
+                }
+                return ok(`  TCP    127.0.0.1:${PORT_BUSY}    0.0.0.0:0    LISTENING    ${LISTENER}\r\n`)
+            }
+            if (opt.src === 'powershell' && !isTableCall(prog, args, opt)) {
+                return ok(psOut([[PORT_BUSY, '127.0.0.1', 0, LISTENER]]))
+            }
+            return exec(prog, args, opt)
+        }
+        let logs = []
+        let n = 0
+        let { pm } = runProj(fx, {
+            exec: execWithListener,
+            ports: [PORT_BUSY],
+            treeSampleMs: 200,
+            log: (x) => {
+                logs.push(String(x))
+                if (/階段 teardown|無身分證據/.test(String(x))) {
+                    n++
+                    throw new Error('log unavailable')
+                }
+            },
+        })
+        await until(() => {
+            let lk = readLock(fx)
+            return lk && lk.known && lk.known.some((k) => k.pid === FAKE) && fs.existsSync(fx.fpEnv)
+        }, '入 known')
+        s = net.createServer()
+        await new Promise((resolve) => s.listen(PORT_BUSY, '127.0.0.1', resolve))
+        fs.writeFileSync(fx.fpGate, 'open')
+        let r = null
+        try {
+            r = await pm
+        }
+        finally {
+            s.close()
+        }
+        assert.strict.deepEqual([r.exitCode, r.totals.passing, r.teardownErrors], [0, 1, []], logs.join('\n'))
+        assert.strict.deepEqual(r.kills.map((v) => [v.pid, v.phase, v.basis, v.result]), [
+            [FAKE, 'teardown', 'identity', 'killed'],
+            [FAKE, 'teardown-port', 'identity', 'killed'],
+        ])
+        assert.strict.deepEqual(r.killSkipped.filter((v) => [ORPHAN, LISTENER].includes(v.pid)).map((v) => [v.pid, v.phase, v.reason, v.port]), [
+            [ORPHAN, 'teardown', 'no-evidence', undefined],
+            [ORPHAN, 'teardown-port', 'no-evidence', undefined],
+            [LISTENER, 'teardown-port', 'no-evidence', PORT_BUSY],
+        ])
+        assert.strict.ok(n >= 5, '前提: 兩階段之輸出確有拋錯')
+        for (let phase of ['teardown', 'teardown-port']) {
+            assert.strict.ok(logs.includes(`[shard] 下殺 PID ${FAKE} known.exe 起始 ${new Date(tFake).toISOString()} 依據 identity 階段 ${phase} 結果 killed`), logs.join('\n'))
+        }
+        assert.strict.ok(logs.includes(`[shard] 警告: 埠 ${PORT_BUSY} 之監聽者 PID ${LISTENER} listen.exe 無身分證據, 不下殺`), logs.join('\n'))
+        assert.strict.equal(fs.existsSync(fx.workDir), false)
+    })
+
 })

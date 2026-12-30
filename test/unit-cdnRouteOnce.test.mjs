@@ -6,7 +6,7 @@ import createCdnLocal from '../src/createCdnLocal.mjs'
 import { HOST, sha, deferred, makeFixture, startServer, mkCtx, mkBrowser, mkRoute } from './tools/cdnLocalFixture.mjs'
 
 
-//createCdnLocal 之 routeBrowser 並行呼叫、isRouted 之時點、lookup 之副本、allow 之正則(帳本 sgud/rule/rulebook_cdn.md R-CL-18、R-CL-19)
+//createCdnLocal 之 routeBrowser 並行呼叫、isRouted 之時點、lookup 之副本、allow 之正則(帳本 sgud/rule/rulebook_cdn_wire.md R-CL-18、R-CL-19)
 //  spec 句(JSDoc): 對同一目標並行呼叫者共用同一次掛接, 皆於掛接完成後才 resolve, 掛失敗則皆 reject 且可重試; isRouted 於掛接進行中為 false; lookup 回凍結之副本
 
 
@@ -347,6 +347,131 @@ describe('createCdnLocal 之並行掛接與對外副本', function() {
             await hit(ctx)
             await ctx.close()
             await assert.rejects(b2.close(), isExternal(1))
+        })
+
+        //spec 句(JSDoc): browser 掛接一開始即含其當下全部 context; 其間再以該 context 呼叫者不另檢查其 close(), 違規由 browser.close() 拋出
+        it('[RO14] browser 掛接途中以尚未輪到之 context 呼叫: 併入同一次掛接(完成前不 resolve, 只掛一次), 其 close() 不拋, 違規依發生先後由 browser.close() 拋出', async function() {
+            let cdn = await cdnOf()
+            let b = mkBrowser()
+            let gate = deferred()
+            let gate2 = deferred()
+            let [c1, c2, c3] = [gatedCtx(gate), gatedCtx(gate2), mkCtx()]
+            b.made.push(c1, c2, c3)
+            let wb = watch(cdn.routeBrowser(b))
+            let w2 = watch(cdn.routeBrowser(c2))
+            let w3 = watch(cdn.routeBrowser(c3, { failOnClose: true }))
+            await settle()
+            assert.deepEqual([wb.done, w2.done, w3.done, c1.nRoute, c2.nRoute, c3.routes.length], [false, false, false, 1, 0, 0], '前提: 尚停在第 1 個')
+            assert.deepEqual([b, c1, c2, c3].map((t) => cdn.isRouted(t)), [false, false, false, false])
+            gate.resolve()
+            await settle()
+            assert.deepEqual([wb.done, w2.done, w3.done, c2.nRoute], [false, false, false, 1], '輪到第 2 個')
+            gate2.resolve()
+            await Promise.all([wb.p, w2.p, w3.p])
+            assert.deepEqual([wb.err, w2.err, w3.err], [null, null, null])
+            assert.deepEqual([c1, c2, c3].map((c) => c.routes.length), [1, 1, 1])
+            assert.deepEqual(cdn.stats().routed, { calls: 3, attached: 1, repeated: 2, failed: 0 })
+            let us = [[c3, 'n1'], [c2, 'n2'], [c1, 'n3'], [c3, 'n4']].map(([c, s]) => [c, `https://other.example.test/${s}.js`])
+            for (let [c, u] of us) {
+                await hit(c, u)
+            }
+            await c2.close()
+            await c3.close()
+            assert.deepEqual([c2.closed, c3.closed], [1, 1])
+            await assert.rejects(b.close(), (err) => {
+                assert.equal(err.code, 'E_CDN_EXTERNAL')
+                assert.deepEqual(err.violations.map((v) => v.url), us.map(([, u]) => u))
+                return true
+            })
+        })
+
+        it('[RO15] 掛接中途失敗: 尚未輪到而已併入者以同一錯誤拒絕, 登記一併撤回——其後個別掛接者自成一處(close() 自行拋出), 重試 browser 亦照常; 沒有併入者時不留未處理之拒絕', async function() {
+            let unhandled = []
+            let onUnhandled = (err) => unhandled.push(err)
+            process.on('unhandledRejection', onUnhandled)
+            try {
+                for (let join of [true, false]) {
+                    let cdn = await cdnOf()
+                    let b = mkBrowser()
+                    let gate = deferred()
+                    let boom = new Error('route failed')
+                    let c1 = gatedCtx(gate, boom)
+                    let [c2, c3] = [mkCtx(), mkCtx()]
+                    b.made.push(c1, c2, c3)
+                    let wb = watch(cdn.routeBrowser(b))
+                    let w2 = join ? watch(cdn.routeBrowser(c2)) : null
+                    await settle()
+                    gate.resolve()
+                    await wb.p
+                    await settle()
+                    assert.ok(wb.err === boom)
+                    if (join) {
+                        assert.ok(w2.err === boom, '併入者之錯誤同 browser 者')
+                        assert.deepEqual(cdn.stats().routed, { calls: 2, attached: 0, repeated: 0, failed: 2 })
+                    }
+                    assert.deepEqual([b, c1, c2, c3].map((t) => cdn.isRouted(t)), [false, false, false, false])
+                    assert.deepEqual([c2.routes.length, c3.routes.length], [0, 0], '未輪到者未掛')
+                    await cdn.routeBrowser(c2)
+                    await hit(c2)
+                    await assert.rejects(c2.close(), isExternal(1), '撤回後個別掛接者, 其 close() 自行檢查')
+                    c1.route = async (...a) => c1.routes.push(a)
+                    await cdn.routeBrowser(b)
+                    assert.deepEqual([c1, c2, c3].map((c) => c.routes.length), [1, 1, 1])
+                    await hit(c3)
+                    await c3.close()
+                    await assert.rejects(b.close(), isExternal(1))
+                }
+                assert.deepEqual(unhandled, [])
+            }
+            finally {
+                process.off('unhandledRejection', onUnhandled)
+            }
+        })
+
+        it('[RO16] 掛接 browser 之前已個別掛接或正在個別掛接之 context 不在此限: 其 close() 仍自行檢查; 只掛一次', async function() {
+            for (let state of ['done', 'doing']) {
+                let cdn = await cdnOf()
+                let b = mkBrowser()
+                let gate = deferred()
+                let own = gatedCtx(gate)
+                b.made.push(own)
+                let w = watch(cdn.routeBrowser(own))
+                if (state === 'done') {
+                    gate.resolve()
+                    await w.p
+                }
+                let wb = watch(cdn.routeBrowser(b))
+                await settle()
+                assert.equal(wb.done, state === 'done', state)
+                gate.resolve()
+                await Promise.all([w.p, wb.p])
+                assert.deepEqual([w.err, wb.err, own.nRoute], [null, null, 1], state)
+                await hit(own)
+                await assert.rejects(own.close(), isExternal(1), state)
+                await b.close()
+            }
+        })
+
+        //spec 句(README §5): 重試所含之已關閉 context 只限第一次呼叫當下仍開著者
+        it('[RO17] 先前個別掛接之 context 於第一次 routeBrowser(browser) 之前已關閉者: 其違規不由 browser.close() 拋出, 仍列於 getViolations()', async function() {
+            let cdn = await cdnOf()
+            let own = mkCtx()
+            await cdn.routeBrowser(own, { failOnClose: false })
+            await hit(own)
+            await own.close()
+            let b = mkBrowser()
+            let bad = mkCtx()
+            let route = bad.route
+            bad.route = async () => {
+                throw new Error('route failed')
+            }
+            b.made.push(bad)
+            await assert.rejects(cdn.routeBrowser(b), /route failed/)
+            bad.route = route
+            await cdn.routeBrowser(b)
+            await b.close()
+            assert.equal(b.closed, 1)
+            assert.deepEqual(cdn.getViolations().map((v) => v.url), [X])
         })
 
         it('[RO13] 多個 context 之違規依發生先後列出; newPage 不經 newContext 而自建 context 者, 於掛接完成後才交出', async function() {

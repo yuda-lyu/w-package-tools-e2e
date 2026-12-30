@@ -11,7 +11,7 @@ import { psOut, ok } from './tools/portPidsFake.mjs'
 import { isTableCall, procTableOk, procTableFail } from './tools/procTableFake.mjs'
 
 
-//自動換埠之單元測試(規格〈e2e埠與多套件同跑〉E1～E7, 主控規格庫; 帳本 sgud/rule/rulebook_port.md R-*)。
+//自動換埠之單元測試(規格〈e2e埠與多套件同跑〉E1～E7, 主控規格庫; 帳本 sgud/rule/rulebook_port_reserve.md R-*)。
 //偵測與行程表一律注入, 不碰真實埠與行程; 真實監聽行程見 api-reserveE2ePorts。預約檔落 test/_tmp/reserveE2ePorts/, 不碰使用者之登錄目錄。
 
 

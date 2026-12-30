@@ -119,8 +119,8 @@ async function pollUntil(label, fn, opt) {
                 return r.v
             }
         }
-        //至少判斷一次; 逾時後不再睡
-        if (Date.now() >= deadline) {
+        //至少判斷一次; 逾時後不再睡. 時限為 0 者只判斷一次, 不靠時刻比較(系統時鐘可能往回校正)
+        if (timeout === 0 || Date.now() >= deadline) {
             break
         }
         await delay(Math.min(interval, Math.max(0, deadline - Date.now())))

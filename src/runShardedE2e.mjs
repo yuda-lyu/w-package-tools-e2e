@@ -569,6 +569,13 @@ async function runShardedE2e(opt = {}) {
     let knownEver = new Set()
     //埠預約: 持有至收尾; 各組之 mocha 以環境變數繼承(使用端呼叫 reserveE2ePorts 時沿用, 不再換埠)
     let claimer = createE2ePortClaimer({ root, regDir: rd('portRegDir', undefined, isestr, 'a non-empty string'), exec: ctx.exec, log: (s) => log(s.replace(/^\[e2e-port\]/, '[shard]')) })
+    //收尾(含終止子行程)途中之輸出: 輸出函數拋錯時略過該則, 收尾照做, 亦不蓋過原錯誤; 一般進度之輸出不經此
+    let logSafe = (s) => {
+        try {
+            log(s)
+        }
+        catch (err) {}
+    }
     //下殺一律經此: 只殺身分已確認者並留紀錄
     let reap = (o) => {
         let r = reapShardProcesses({ ...ctx, log, ...o })
@@ -590,11 +597,11 @@ async function runShardedE2e(opt = {}) {
     let handlers = SIGNALS.map((sig) => {
         let h = () => {
             if (signal) {
-                log(`[shard] 再次收到 ${sig}: 收尾中, 請稍候(中斷收尾會留下實例)`)
+                logSafe(`[shard] 再次收到 ${sig}: 收尾中, 請稍候(中斷收尾會留下實例)`)
                 return
             }
             signal = sig
-            log(`[shard] 收到 ${sig}: 終止子行程並收尾`)
+            logSafe(`[shard] 收到 ${sig}: 終止子行程並收尾`)
             onAbort.forEach((f) => f())
         }
         proc.on(sig, h)
@@ -602,7 +609,7 @@ async function runShardedE2e(opt = {}) {
     })
 
     //清除一個實例(搬回證據、拆連結、回驗、刪除); 失敗只記錄, 不影響其他實例之清除
-    let removeInst = (instRoot, expectPics) => {
+    let removeInst = (instRoot, expectPics, logInst = log) => {
         let pendingMoves = []
         if (fs.existsSync(instRoot)) {
             for (let ent of fs.readdirSync(instRoot, { withFileTypes: true })) {
@@ -611,7 +618,7 @@ async function runShardedE2e(opt = {}) {
                 }
             }
         }
-        removeE2eInstance({ instRoot, workDir, pendingMoves, targets: targetsOf(expectPics), log })
+        removeE2eInstance({ instRoot, workDir, pendingMoves, targets: targetsOf(expectPics), log: logInst })
     }
 
     try {
@@ -770,7 +777,7 @@ async function runShardedE2e(opt = {}) {
             for (let v of list) {
                 let rec = mkKillRecord(v.row, v.basis, 'stop', 'tree-kill-requested')
                 kills.push(rec)
-                log(fmtKillRecord(rec))
+                logSafe(fmtKillRecord(rec))
             }
         }
 
@@ -855,7 +862,7 @@ async function runShardedE2e(opt = {}) {
             }
             let tTimeout = setTimeout(() => {
                 run.timedOut = true
-                log(`[shard] 第 ${g.index} 組逾時(${min2(groupTimeoutMs)} 分), 終止`)
+                logSafe(`[shard] 第 ${g.index} 組逾時(${min2(groupTimeoutMs)} 分), 終止`)
                 run.stop()
             }, groupTimeoutMs)
             tTimeout.unref()
@@ -938,13 +945,13 @@ async function runShardedE2e(opt = {}) {
     let busyPorts = []
     if (started.length > 0) {
         let knownNow = () => started.flatMap((r) => r.known)
-        reap({ known: knownNow(), since: t0, phase: 'teardown' })
+        reap({ known: knownNow(), since: t0, phase: 'teardown', log: logSafe })
         let portsOfRun = started.flatMap((r) => r.rec.ports)
         let busy = await waitPortsFree(portsOfRun, 15000)
         if (busy.length > 0) {
             //仍占埠之監聽者: 開跑後才起之行程不一定是本次的(可能是他人接手該埠), 身分未確認者不下殺, 由下方大聲報錯
             let extra = busy.flatMap((b) => (listenerPids(b.port, { useBoth: true, timeout: PORT_QUERY_TIMEOUT_MS, exec: ctx.exec }) || []).map((pid) => ({ pid: Number(pid), port: b.port })))
-            reap({ known: knownNow(), since: t0, extra, phase: 'teardown-port' })
+            reap({ known: knownNow(), since: t0, extra, phase: 'teardown-port', log: logSafe })
             busy = await waitPortsFree(busy.map((b) => b.port), 15000)
         }
         busyPorts = busy.map((b) => b.port)
@@ -954,7 +961,7 @@ async function runShardedE2e(opt = {}) {
     }
     let knownCount = { current: started.flatMap((r) => r.known).length, total: knownEver.size }
     if (started.length > 0 || kills.length > 0) {
-        log(`[shard] 行程清理: known 現存 ${knownCount.current} 筆(累計 ${knownCount.total}), 下殺 ${kills.length} 筆, 未下殺 ${killSkipped.length} 筆`)
+        logSafe(`[shard] 行程清理: known 現存 ${knownCount.current} 筆(累計 ${knownCount.total}), 下殺 ${kills.length} 筆, 未下殺 ${killSkipped.length} 筆`)
     }
     let picsChanged = false
     if (picsBefore) {
@@ -977,7 +984,7 @@ async function runShardedE2e(opt = {}) {
             continue
         }
         try {
-            removeInst(inst, picsBefore)
+            removeInst(inst, picsBefore, logSafe)
         }
         catch (err) {
             teardownErrors.push(err.message)
@@ -991,12 +998,12 @@ async function runShardedE2e(opt = {}) {
     })
     //預約一律釋放: 埠未釋放者仍在監聽, 他人之實際綁定會擋下
     claimer.releaseAll()
-    releaseLock(lock, workDir, log)
+    releaseLock(lock, workDir, logSafe)
     for (let e of teardownErrors) {
-        log(`[shard] ✘ 收尾失敗: ${e}`)
+        logSafe(`[shard] ✘ 收尾失敗: ${e}`)
     }
     if (teardownErrors.length > 0 && fs.existsSync(workDir)) {
-        log(`[shard] ✘ 工作目錄仍存在(可能含 .env 等憑證副本): ${workDir}; 查明後重跑本工具即依拆除程序清除, 切勿直接遞迴刪除或 robocopy 鏡像清除`)
+        logSafe(`[shard] ✘ 工作目錄仍存在(可能含 .env 等憑證副本): ${workDir}; 查明後重跑本工具即依拆除程序清除, 切勿直接遞迴刪除或 robocopy 鏡像清除`)
     }
 
     if (fatal) {
@@ -1011,7 +1018,7 @@ async function runShardedE2e(opt = {}) {
                 writeSummary({ planned: false, fatal: fatal.message, teardownErrors, kills, killSkipped, knownCount, outDir })
             }
             catch (err) {
-                log(`[shard] 警告: 寫 summary.json 失敗${err.code ? `(${err.code})` : ''}`)
+                logSafe(`[shard] 警告: 寫 summary.json 失敗${err.code ? `(${err.code})` : ''}`)
             }
         }
         throw fatal

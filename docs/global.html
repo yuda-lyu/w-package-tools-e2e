@@ -3951,7 +3951,7 @@ capture(預設captureStable，其餘opt原樣透傳，例如strict、settle) →
 mask：選擇器字串，或{sel,fixedWidth}(自元素右緣往左取固定寬，數字位數變動時黑塊邊界不浮動)。
 clampTo：'buffer'(框夾在整張截圖內)或'viewport'(框夾在截圖當下之視窗內，全頁截圖時加捲動量)
 紅框與遮罩之座標依opt.shotOpts所定之截圖方式換算：全頁截圖(預設)加捲動量，{fullPage:false}為視窗座標，給clip者再減去clip左上角；
-目標完全落在截圖範圍外者依下述防護拋錯。自訂之opt.capture若不依opt.shotOpts而自行改變截圖範圍，本函數無從得知，須把同一參數一併給於opt.shotOpts。
+目標完全落在截圖範圍(clampTo為'viewport'者為視窗)外者依下述防護拋錯，以目標本身(未外擴)判定，不因外擴後之框有一部分落入而畫框。自訂之opt.capture若不依opt.shotOpts而自行改變截圖範圍，本函數無從得知，須把同一參數一併給於opt.shotOpts。
 靜默無框防護(2026-09-28)：目標全數找不到或量得尺寸為 0 時於截圖前拋錯；框夾邊後過小(composeBox 將不畫)時於合成後拋錯——
 標準圖每張皆須有框(技能 §7.1)，原「找不到即回無框圖」會產出永遠比對通過之無框標準圖(SSO stainfor E2E-002 殷鑑)。
 確屬設計如此者(極少)須顯式傳 allowNoBox:true。
@@ -4868,7 +4868,7 @@ let buf2 = await captureStableWithBox(page, [page.locator('.ag-row').filter({ ha
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line117">line 117</a>
+        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line118">line 118</a>
     </li></ul></dd>
     
 
@@ -5035,7 +5035,7 @@ console.log(cdnMimeOf('https://cdn.example.com/a/b.mjs?v=1'))
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line143">line 143</a>
+        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line144">line 144</a>
     </li></ul></dd>
     
 
@@ -7638,7 +7638,7 @@ E_CDN_ROUTE(routeLaunch：啟動之瀏覽器未掛路由)、E_CDN_EXTERNAL(清�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line330">line 330</a>
+        <a href="createCdnLocal.mjs.html">createCdnLocal.mjs</a>, <a href="createCdnLocal.mjs.html#line331">line 331</a>
     </li></ul></dd>
     
 
@@ -8608,7 +8608,7 @@ describe('demo', function() {
 <div class="param-desc">
     <p>回傳物件{ensure,routeBrowser,routeLaunch,useMocha,install,suspendInstall,isRouted,patchFetch,violationMark,assertNoViolation,getViolations,lookup,fileOf,stats,cacheDir,lockDir,journalFp,timeouts,hookTimeoutMs}；
 install({wpw,patchFetch,failOnClose})同步回傳還原函數(見上述「啟動出口之接線(首選)」)；suspendInstall(fn)回傳Promise，resolve為fn之結果；
-ensure()回傳Promise(本實例內只做一次)；routeBrowser(target,{failOnClose})回傳Promise，resolve為傳入之browser或context，傳入page者為其context；對同一目標並行呼叫者共用同一次掛接(failOnClose依先到者)，皆於掛接完成後才resolve(context已隨其browser掛接或正在掛接者，再以該context呼叫不另檢查其close()，違規由browser.close()拋出)，掛失敗則皆reject且可重試；第二參數須為一般物件(非一般物件視為未給)，failOnClose預設true，非布林值視為未給；
+ensure()回傳Promise(本實例內只做一次)；routeBrowser(target,{failOnClose})回傳Promise，resolve為傳入之browser或context，傳入page者為其context；對同一目標並行呼叫者共用同一次掛接(failOnClose依先到者)，皆於掛接完成後才resolve(context已隨其browser掛接或正在掛接者，再以該context呼叫不另檢查其close()，違規由browser.close()拋出；browser掛接一開始即含其當下全部context)，掛失敗則皆reject且可重試；第二參數須為一般物件(非一般物件視為未給)，failOnClose預設true，非布林值視為未給；
 routeLaunch(next,...args)回傳Promise，resolve為next(...args)啟動並掛好路由之browser，掛失敗時先關閉瀏覽器再reject原錯誤；
 useMocha({hooks,ensure,guard,install})於mocha環境註冊掛鉤，無回傳(參數須為一般物件，非一般物件視為未給；hooks為{before,beforeEach,afterEach,after}，預設取globalThis之mocha全域，非物件視為未給，缺掛鉤拋E_CDN_ARG；ensure與guard預設true，非布林值視為未給；install為函數，收routeLaunch，回傳還原函數，非函數視為未給)；
 isRouted(target)回傳該browser、context或page之context是否已經本實例routeBrowser掛接完成(掛接進行中為false)；
@@ -10482,7 +10482,8 @@ hookArg為restart之opt.hookArg(例如{reseed:true})；用於須在服務啟動�
 cleanup：同步(exit與訊號處理器內非同步不會被等待)；依services反序殺自建行程、重置所有一次性狀態(使之後之startServersOnce重新偵測)、呼叫onCleanup。
 cleanup之後，先前進行中(含排隊中)之startServersOnce與restart不再起任何行程：起行程前後與每次等待後各檢查一次，已收尾者結束剛起之行程並拋錯(err.code為'E2E_CLEANED_UP'、err.service為服務名)；cleanup之後才呼叫者照常執行。
 同一服務之啟動與重啟依呼叫順序逐一執行(並發之restart不會同時各起一個行程)，前一次失敗不影響後一次；故beforeSpawn內不得等待同一服務之另一次啟動或重啟。
-自建之服務於就緒前失敗(就緒逾時、探測拋錯、核對不符)即終止該行程再拋錯，不留待cleanup。
+自建之服務於就緒前失敗(就緒逾時、探測拋錯、核對不符)即終止該行程再拋錯，不留待cleanup；自給之killTree於此時拋錯者保留該行程之紀錄(仍拋就緒失敗之原錯)，由其後之cleanup、restart或首次之startServersOnce再終止一次。
+剛終止之自建行程可能片刻才放開埠：無自建行程而port有回應者，restart(及已導入reserveE2ePorts之startServersOnce)先等一次(上限portReleaseTimeoutMs)，仍有回應才視為被佔用。
 另有政策own(只用自建實例、port被佔即報錯、跨行程互斥)未於本版提供，參考w-web-task之test/tools/harnessLifecycle.mjs
 埠位移(多開臨時實例)：services[].port為基準埠，實際埠＝resolveE2ePort(基準埠)(環境變數E2E_PORT_OFFSET，未設為0即原值)；
 探測、就緒逾時與日誌、killListeners皆用實際埠；spawn與beforeSpawn之參數物件另帶port(實際埠；不可列舉屬性，以解構或o.port取用，物件之鍵集合同前版)，專案以之啟動服務(命令列參數或環境變數)；
@@ -10495,7 +10496,7 @@ url給字串者其埠(含協定預設埠80/443)須等於基準埠(位移時改�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="createServiceManager.mjs.html">createServiceManager.mjs</a>, <a href="createServiceManager.mjs.html#line105">line 105</a>
+        <a href="createServiceManager.mjs.html">createServiceManager.mjs</a>, <a href="createServiceManager.mjs.html#line106">line 106</a>
     </li></ul></dd>
     
 
@@ -40066,7 +40067,7 @@ console.log(r) //{ written: false, reason: 'same', numDiff: 0 }</code></pre>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 14:28:23 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 04:01:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

@@ -9,7 +9,7 @@ import { stripComments, matchParen } from './tools/srcScan.mjs'
 
 
 //使用端之回饋 ⑤(本庫 launchBrowser 轉出安裝預算與 before 時限; createCdnLocal 系列不依賴 w-playwright; 本庫測試中啟動瀏覽器之 before 之時限)
-//規則帳本: sgud/rule/rulebook_launch.md R-LB-8、sgud/rule/rulebook_cdn.md R-CL-16
+//規則帳本: sgud/rule/rulebook_launch.md R-LB-8、sgud/rule/rulebook_cdn_wire.md R-CL-16
 //[LH01]～[LH03b]: INSTALL_BUDGET_MS、LAUNCH_HOOK_TIMEOUT_MS 自 w-playwright 轉出(單一事實來源, 不複製字面值、不設備援值)
 //[LH04]: createCdnLocal 系列(createCdnLocal、createDirLock、loadCdnManifest、genCdnManifest 與 tools/genCdnManifest.mjs, 含其相對匯入之閉包)不依賴 w-playwright
 //[LH05]～[LH06]: 本庫測試中於 before 啟動瀏覽器者, 時限須用 LAUNCH_HOOK_TIMEOUT_MS(盤點器之鑑別力與全庫盤點)

@@ -153,8 +153,8 @@ function compareImageDirs(dirA, dirB, opt) {
         }
     }
 
-    //files 同樣取去除 g、y 旗標之副本(登錄點不得隨檔案次序忽有忽無); 其餘各鍵原樣
-    let drift = driftOpt.map((p) => (p.files ? { ...p, files: new RegExp(p.files.source, p.files.flags.replace(/[gy]/g, '')) } : p))
+    //files 同樣取去除 g、y 旗標之副本(登錄點不得隨檔案次序忽有忽無); 登錄點本身不複製(展開只帶自有屬性, 會失去繼承之座標與上限), 其餘各鍵由原物件讀
+    let drift = driftOpt.map((p) => ({ p, files: p.files ? new RegExp(p.files.source, p.files.flags.replace(/[gy]/g, '')) : null }))
 
     //兩側皆以列舉所得之檔名逐字配對(區分大小寫, 不論檔案系統是否區分): 只在一側列舉到者即只在該側, 同一檔不會既被比對又被列為只在一側
     let list = (names) => names.filter((f) => pattern.test(f)).sort()
@@ -167,7 +167,7 @@ function compareImageDirs(dirA, dirB, opt) {
     //RGBA 相異像素數、外接框, 以及是否全數落在登錄漂移點內; maxDelta 為相異像素各通道差絕對值之最大值
     let rgbaDiffOf = (file, a, b) => {
         let w = a.width
-        let pts = drift.filter((p) => !p.files || p.files.test(file))
+        let pts = drift.filter((d) => d.files === null || d.files.test(file)).map((d) => d.p)
         let n = 0
         let maxDelta = 0
         let unexplained = 0

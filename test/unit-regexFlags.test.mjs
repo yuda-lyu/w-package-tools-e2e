@@ -107,6 +107,47 @@ describe('收正則之選項不受 g、y 旗標影響', function() {
         assert.deepEqual(idxOf(res), [0, 2, 2, 2])
     })
 
+    //spec 句(JSDoc): files 只決定適用哪些檔, 登錄點之其餘各鍵同未給 files 者
+    it('[RF08] compareImageDirs 之 drift: 座標與上限由原型繼承(多筆共用)、以存取器或不可列舉屬性提供者, 給了 files 之結果同未給者; 傳入之物件與正則不被改動', function() {
+        let fdA = path.join(fdTmp, 'pa')
+        let fdB = path.join(fdTmp, 'pb')
+        fs.mkdirSync(fdA)
+        fs.mkdirSync(fdB)
+        let png = (d) => {
+            let p = new PNG({ width: 4, height: 4 })
+            p.data.fill(200)
+            p.data[(1 * 4 + 2) * 4] = 200 + d //(2,1) 之 R
+            return PNG.sync.write(p)
+        }
+        fs.writeFileSync(path.join(fdA, 'shot.png'), png(8))
+        fs.writeFileSync(path.join(fdB, 'shot.png'), png(0))
+        let base = { x: 2, y: 1, maxDelta: 8 }
+        let kinds = {
+            '繼承': (files) => Object.assign(Object.create(base), { files }),
+            '全部繼承': (files) => Object.create({ ...base, files }),
+            '存取器': (files) => ({
+                get x() {
+                    return 2
+                },
+                get y() {
+                    return 1
+                },
+                get maxDelta() {
+                    return 8
+                },
+                files
+            }),
+            '不可列舉': (files) => Object.defineProperties({ files }, { x: { value: 2 }, y: { value: 1 }, maxDelta: { value: 8 } }),
+        }
+        for (let [k, mk] of Object.entries(kinds)) {
+            for (let files of [undefined, null, /^shot/, /^shot/g]) {
+                let p = Object.freeze(mk(files))
+                assert.equal(compareImageDirs(fdA, fdB, { drift: [p] }).files[0].equivalent, true, `${k} ${files}`)
+            }
+            assert.equal(compareImageDirs(fdA, fdB, { drift: [mk(/^other/)] }).files[0].equivalent, false, `${k}: 對照, 不適用之檔`)
+        }
+    })
+
     it('[RF05] genCdnManifest 之 esm: 相對匯入鏈之每一檔皆解析, 閉包不因旗標而缺檔', async function() {
         let site = {}
         for (let i = 0; i < 4; i++) {

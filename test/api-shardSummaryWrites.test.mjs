@@ -2,6 +2,7 @@ import fs from 'fs'
 import net from 'net'
 import path from 'path'
 import assert from 'assert'
+import EventEmitter from 'events'
 import { createRequire } from 'module'
 import { spawnSync } from 'child_process'
 import listDirLinks from '../src/listDirLinks.mjs'
@@ -218,6 +219,234 @@ describe('api-shardSummaryWrites', function() {
         finally {
             await new Promise((resolve) => s.close(resolve))
         }
+    })
+
+    //spec 句(rulebook_shard.md S-X4): 收尾途中輸出函數拋錯者略過該則, 收尾照做, 不蓋過原錯誤
+    describe('收尾途中輸出函數拋錯', function() {
+
+        //符合 re 之輸出即拋錯; 記下所拋之錯誤與各則
+        let badLog = (re) => {
+            let o = { thrown: [], logs: [] }
+            o.log = (s) => {
+                o.logs.push(String(s))
+                if (re.test(String(s))) {
+                    let err = new Error(`log unavailable ${o.thrown.length}`)
+                    o.thrown.push(err)
+                    throw err
+                }
+            }
+            return o
+        }
+        let isCleaned = (fx) => {
+            assert.strict.equal(fs.existsSync(fx.fpLock), false, '鎖已釋放')
+            assert.strict.equal(fs.existsSync(fx.workDir), false, '實例已移除, 工作目錄為空而刪除')
+        }
+        //一直不結束之測試: 進入後寫一個標記檔
+        let hang = (fp) => `import fs from 'fs'
+describe('a', function() {
+    it('x', function() {
+        this.timeout(0)
+        fs.writeFileSync(${JSON.stringify(fp)}, String(process.pid))
+        return new Promise((resolve) => setTimeout(resolve, 600000))
+    })
+})
+`
+        let mkHang = () => {
+            let fx = mkProj()
+            fx.fpMark = path.join(fx.fdCase, 'mark.txt')
+            fs.writeFileSync(path.join(fx.root, 'test', 'e2e-a.test.mjs'), hang(fx.fpMark))
+            return fx
+        }
+        let isAlive = (pid) => {
+            try {
+                process.kill(pid, 0)
+                return true
+            }
+            catch (err) {
+                return false
+            }
+        }
+        //等到條件成立(上限 60 秒)
+        let until = async (fn, what) => {
+            let t0 = Date.now()
+            while (!fn()) {
+                if (Date.now() - t0 > 60000) {
+                    throw new Error('等候逾時: ' + what)
+                }
+                await new Promise((resolve) => setTimeout(resolve, 50))
+            }
+        }
+
+        it('[SW06] 正常跑完者: 收尾之輸出拋錯不影響結果, 實例與鎖照常移除', async function() {
+            let fx = mkProj()
+            let o = badLog(/行程清理|\[e2e-instance\] 已移除/)
+            let r = await run(fx, { log: o.log }).pm
+            assert.strict.deepEqual([r.exitCode, r.totals.passing, r.teardownErrors], [0, 1, []])
+            assert.ok(o.logs.some((s) => /行程清理/.test(s)) && o.logs.some((s) => /\[e2e-instance\] 已移除/.test(s)), '前提: 收尾之輸出確有執行')
+            let { current, total } = r.knownCount
+            assert.ok(o.logs.includes(`[shard] 行程清理: known 現存 ${current} 筆(累計 ${total}), 下殺 ${r.kills.length} 筆, 未下殺 ${r.killSkipped.length} 筆`), o.logs.join('\n'))
+            isCleaned(fx)
+        })
+
+        it('[SW07] 例外路徑: 以原錯誤拒絕(不以其後輸出之錯誤), 鎖與實例照常清除; 有下殺者 kills 照附, 寫 summary.json 失敗之警告拋錯亦然', async function() {
+            //原錯誤即進度之輸出拋錯(建立實例), 其後每一則皆拋錯
+            let fx = mkProj()
+            let on = false
+            let thrown = []
+            let err = await run(fx, {
+                log: (s) => {
+                    on = on || /建立實例/.test(String(s))
+                    if (on) {
+                        thrown.push(new Error(`log unavailable ${thrown.length}`))
+                        throw thrown[thrown.length - 1]
+                    }
+                }
+            }).pm.then(() => null, (e) => e)
+            assert.ok(err !== null && err === thrown[0], String(err))
+            isCleaned(fx)
+            //鎖檔殘留下殺後預檢失敗, summary.json 又寫不成
+            let P = 900000710
+            let s = net.createServer()
+            await new Promise((resolve) => s.listen(PORT_BUSY, '127.0.0.1', resolve))
+            try {
+                let fx2 = mkProj()
+                let { exec } = staleLockAndExec(fx2, P)
+                dirSummary(fx2)
+                let o = badLog(/行程清理|寫 summary\.json 失敗/)
+                let err2 = await run(fx2, { ports: [PORT_BUSY], portTries: 1, exec, log: o.log }).pm.then(() => null, (e) => e)
+                assert.ok(err2 && /預檢失敗/.test(err2.message), String(err2))
+                assert.strict.deepEqual(err2.kills.map((v) => v.pid), [P])
+                assert.strict.equal(o.thrown.length, 2, '前提: 兩則皆曾輸出')
+                assert.strict.equal(fs.existsSync(fx2.fpLock), false, '鎖已釋放')
+            }
+            finally {
+                await new Promise((resolve) => s.close(resolve))
+            }
+        })
+
+        it('[SW08] 收到訊號(含重複)與每組逾時: 輸出拋錯時仍終止子行程並收尾', async function() {
+            for (let how of ['signal', 'timeout']) {
+                let fx = mkHang()
+                let proc = new EventEmitter()
+                let on = false
+                let done = false
+                let n = 0
+                let logs = []
+                let pm = run(fx, {
+                    proc,
+                    ...(how === 'timeout' ? { groupTimeoutMs: 15000 } : {}),
+                    log: (s) => {
+                        logs.push(String(s))
+                        on = on || /逾時|收到 SIG/.test(String(s))
+                        //收尾結束(彙整)後恢復
+                        done = done || /各組結果/.test(String(s))
+                        if (on && !done) {
+                            n++
+                            throw new Error('log unavailable')
+                        }
+                    }
+                }).pm
+                await until(() => fs.existsSync(fx.fpMark) && fs.readFileSync(fx.fpMark, 'utf8') !== '', '進入測試')
+                let pid = Number(fs.readFileSync(fx.fpMark, 'utf8'))
+                assert.ok(isAlive(pid), '前提: 子行程執行中')
+                let r = null
+                try {
+                    if (how === 'signal') {
+                        proc.emit('SIGTERM')
+                        proc.emit('SIGTERM')
+                    }
+                    r = await Promise.race([pm, new Promise((resolve, reject) => setTimeout(() => reject(new Error('60 秒內未收尾')), 60000).unref())])
+                }
+                finally {
+                    //沒有收尾者由本案結束所起之行程, 不留到測試之後
+                    if (isAlive(pid)) {
+                        process.kill(pid)
+                        await pm.catch(() => {})
+                    }
+                }
+                assert.strict.equal(r.exitCode, how === 'signal' ? 143 : 1, how)
+                assert.ok(n >= 3, `${how}: 前提, 收尾之輸出確有拋錯`)
+                assert.strict.equal(isAlive(pid), false, `${how}: 子行程已終止`)
+                assert.ok(r.kills.some((v) => v.pid === pid && v.phase === 'stop'), how)
+                //各則之內容與輸出函數正常時相同
+                let text = logs.join('\n')
+                for (let s of how === 'signal' ? ['[shard] 收到 SIGTERM: 終止子行程並收尾', '[shard] 再次收到 SIGTERM: 收尾中, 請稍候(中斷收尾會留下實例)'] : [`[shard] 第 ${r.groups[0].index} 組逾時(0.25 分), 終止`]) {
+                    assert.ok(logs.includes(s), text)
+                }
+                assert.ok(logs.some((s) => s.startsWith(`[shard] 下殺 PID ${pid} `)), text)
+                isCleaned(fx)
+            }
+        })
+
+        it('[SW09] 收尾有錯者: 「收尾失敗」「工作目錄仍存在」之輸出拋錯時, 結果照常回傳而鎖已釋放, 各則內容完整', async function() {
+            //測試改動 test/pics(多開只讀比對): 實例保留待查
+            let fx = mkProj(`import fs from 'fs'
+${ONE}after(function() {
+    fs.writeFileSync('test/pics/evil.png', 'x')
+})
+`)
+            fs.mkdirSync(path.join(fx.root, 'test', 'pics'), { recursive: true })
+            let o = badLog(/收尾失敗|工作目錄仍存在/)
+            let r = await run(fx, { log: o.log }).pm
+            assert.strict.notEqual(r.exitCode, 0)
+            assert.strict.equal(r.totals.passing, 1)
+            assert.strict.equal(r.teardownErrors.length, 2, r.teardownErrors.join('\n'))
+            assert.strict.deepEqual(o.logs.filter((s) => /收尾失敗|工作目錄仍存在/.test(s)), [
+                ...r.teardownErrors.map((e) => `[shard] ✘ 收尾失敗: ${e}`),
+                `[shard] ✘ 工作目錄仍存在(可能含 .env 等憑證副本): ${fx.workDir}; 查明後重跑本工具即依拆除程序清除, 切勿直接遞迴刪除或 robocopy 鏡像清除`,
+            ])
+            assert.strict.equal(o.thrown.length, 3)
+            assert.strict.equal(fs.existsSync(fx.fpLock), false, '鎖已釋放')
+        })
+
+    })
+
+    //spec 句(rulebook_shard.md S-F2): 逐實例搬回 testPending、拆連結、回驗、刪除
+    it('[SW10] 移除實例: 其 testPending 搬回專案; 標準圖於收尾之核對以後才被改動者, 移除時以開跑當時之快照回驗而不刪除該實例', async function() {
+        //搬回證據
+        let a = mkProj(`import fs from 'fs'
+${ONE}after(function() {
+    fs.mkdirSync('testPending', { recursive: true })
+    fs.writeFileSync('testPending/flow__capture.png', 'from-instance')
+})
+`)
+        let ra = await run(a).pm
+        assert.strict.deepEqual([ra.exitCode, ra.teardownErrors], [0, []])
+        assert.strict.equal(fs.readFileSync(path.join(a.root, 'testPending', 'flow__capture.png'), 'utf8'), 'from-instance')
+        assert.strict.equal(fs.existsSync(a.workDir), false)
+
+        //收尾之核對(行程清理之後)通過, 至移除該實例時標準圖才被改動
+        let b = mkProj()
+        let fdPics = path.join(b.root, 'test', 'pics')
+        fs.mkdirSync(fdPics, { recursive: true })
+        fs.writeFileSync(path.join(fdPics, 'a.png'), 'old')
+        let fdInst = path.join(b.workDir, 'inst0')
+        let { existsSync } = fs
+        let on = false
+        let hit = 0
+        fs.existsSync = (fp) => {
+            if (on && hit === 0 && path.resolve(String(fp)) === fdInst) {
+                hit++
+                fs.writeFileSync(path.join(fdPics, 'a.png'), 'changed')
+            }
+            return existsSync(fp)
+        }
+        let rb = null
+        try {
+            rb = await run(b, {
+                log: (s) => {
+                    on = on || /行程清理/.test(String(s))
+                },
+            }).pm
+        }
+        finally {
+            fs.existsSync = existsSync
+        }
+        assert.strict.equal(hit, 1, '前提: 於移除該實例時改動')
+        assert.strict.notEqual(rb.exitCode, 0)
+        assert.strict.equal(rb.teardownErrors.length, 1, rb.teardownErrors.join('\n'))
+        assert.ok(/連結目標不完好/.test(rb.teardownErrors[0]), rb.teardownErrors[0])
+        assert.strict.equal(fs.existsSync(fdInst), true, '實例保留')
     })
 
     it('[SW05] updateDurations: true 且有實測值時以 4 個空白縮排(結尾換行)寫回設定檔並記錄; 未給、false、無實測值(空跑)皆不建立設定檔', async function() {

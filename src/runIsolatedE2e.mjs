@@ -261,7 +261,10 @@ async function runIsolatedE2e(opt = {}) {
             await afterAll()
         }
         catch (e) {
-            log(`=== [run-e2e-isolated] 提早結束後之 afterAll 失敗: ${getErrorMessage(e)} ===`)
+            try {
+                log(`=== [run-e2e-isolated] 提早結束後之 afterAll 失敗: ${getErrorMessage(e)} ===`)
+            }
+            catch (e2) {} //輸出函數自己拋錯者亦不得蓋過原錯誤
         }
         throw err
     }

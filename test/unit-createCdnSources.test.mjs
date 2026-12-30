@@ -7,7 +7,7 @@ import createCdnLocal from '../src/createCdnLocal.mjs'
 import { HOST, sha, makeFixture, startServer, mkCtx, mkRoute, mkReq } from './tools/cdnLocalFixture.mjs'
 
 
-//規則帳本 sgud/rule/rulebook_cdn.md R-CL-13(opt.sources 本機檔來源、opt.stubs 空腳本)、R-CL-15(opt.loopbackPorts 只放行指定回送埠)
+//規則帳本 sgud/rule/rulebook_cdn_wire.md R-CL-13(opt.sources 本機檔來源、opt.stubs 空腳本)、R-CL-15(opt.loopbackPorts 只放行指定回送埠)
 //  夾具伺服器與本機檔皆在本機, 不連外網; 「外部網址」為 https://cdn.fixture.invalid(不可解析之主機)
 
 let fdTmp = fileURLToPath(new URL('./_tmp/createCdnSources/', import.meta.url))

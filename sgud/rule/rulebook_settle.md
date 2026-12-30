@@ -51,10 +51,11 @@
 
 ## 5. 截圖之座標換算(`captureStable`、`captureStableWithBox`)
 
-- **R-SF-1 紅框與遮罩依實際之截圖方式換算**: 截圖座標＝視窗座標＋(全頁者之捲動量)－(`clip` 之左上角,負者以 0 計),由 `src/rectKit.mjs` 之 `shotFrame` 單一實作,`captureStable` 之 `<img>` 動畫區遮罩與 `captureStableWithBox` 之紅框、遮罩共用.`fullPage` 未給者為全頁(本套件之預設).`clampTo: 'viewport'` 於給 `clip` 者另夾在圖內.`shotOpts` 非物件或為陣列視為未給(與 `captureStable` 同一判定),原樣交給 `capture`.限制:自訂 `capture` 自行改變截圖範圍而未把同一參數給於 `opt.shotOpts` 者無從得知.預設(全頁)之輸出與 2026-12-28 前逐位元組相同.測試:`unit-captureShotFrame` `[SF11]`～`[SF15]`與`unit-captureBoxScroll` `[CB04]`、`[CB05]`(替身)、`e2e-captureShotFrame` `[SF01]`～`[SF06]`(真 Chromium).
+- **R-SF-1 紅框與遮罩依實際之截圖方式換算**: 截圖座標＝視窗座標＋(全頁者之捲動量)－(`clip` 之左上角,負者以 0 計),由 `src/rectKit.mjs` 之 `shotFrame` 單一實作,`captureStable` 之 `<img>` 動畫區遮罩與 `captureStableWithBox` 之紅框、遮罩共用.`fullPage` 未給者為全頁(本套件之預設).`clampTo: 'viewport'` 於給 `clip` 者另夾在圖內.**目標須與有效範圍有交集**(2026-12-30):以未外擴之目標聯集與有效範圍(`clampTo: 'viewport'` 為視窗,其餘為整張圖)求交集,沒有交集者即視為紅框未畫出(預設拋錯,`allowNoBox: true` 者回無框圖),不看外擴後之框是否落入;否則空白處會被框起而不報錯.`shotOpts` 非物件或為陣列視為未給(與 `captureStable` 同一判定),原樣交給 `capture`.限制:自訂 `capture` 自行改變截圖範圍而未把同一參數給於 `opt.shotOpts` 者無從得知.預設(全頁)之輸出與 2026-12-28 前逐位元組相同.測試:`unit-captureShotFrame` `[SF11]`～`[SF18]`與`unit-captureBoxScroll` `[CB04]`、`[CB05]`(替身)、`e2e-captureShotFrame` `[SF01]`～`[SF06]`(真 Chromium).
 
 ## 6. 變更紀錄
 
+- 2026-12-30(fh1951): R-SF-1 補「目標須與有效範圍有交集」.
 - 2026-12-28(pe1770): `opt.timeout` 改收 0(只檢查一次即放行),依「全套件一致」之裁定;新增 §5 R-SF-1(原 §5 變更紀錄改為 §6).
 - 2026-11-01(pte35b,主控複審後): `opt.selector` 之非字串、空白字串、無法解析原為拋錯,改依 K3 視為未給、改用預設;`opt.timeout` 原未檢測(數字字串、0、負數交給 Playwright),改為大於 0 且不超過 2147483647 之有效數字才採用(轉換後使用),否則 10000;`opt=null` 原拋 TypeError,改視為 `{}`;新增 `opt.debug`／`opt.funLog`(R4b、R4c).簽名、預設逾時、逾時不拋錯不變.
 - 2026-11-01(Gitea #35): 裸 `[state]` → `[state][changedrawerwidth]`;新增 `opt.selector`;不動標準圖像素;使用端(用 WDrawer 者)無須改動,自家 `state` 元件須傳 `selector`(README §5).既有測試夾具(`e2e-browserPrimitives`、`e2e-captureEquivalence` 之 `PAGE`)補 WDrawer 辨識屬性.
