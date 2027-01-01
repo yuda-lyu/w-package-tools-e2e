@@ -16,6 +16,8 @@ import isstr from 'wsemi/src/isstr.mjs'
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {String} [opt.ref=''] 輸入已知落差條目識別字串(例如spec檔名與日期)，非字串視為未給，預設''
  * @param {Buffer|Object|Array} [opt.shots] 輸入缺陷之前已取得之截圖，格式同run之回傳(Buffer、{圖鍵:Buffer}、[{name,buf}]、{shots,page})，預設不帶(整案已知缺陷)；給定時須為物件，否則拋錯
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.ref無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Error} 回傳帶knownDefect標記之錯誤物件，有給shots時另帶shots
  * @example
  *

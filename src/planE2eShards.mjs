@@ -49,6 +49,8 @@ function checkNames(names, set, key, what = 'an array of file names') {
  * @param {Object} [opt.durations={}] 輸入各檔耗時(分)物件，只用於分組，預設{}；給了而非物件(含陣列)者視為未給，各檔之值須為大於0之數字或其十進位數字字串，否則視為缺
  * @param {Number} [opt.availMemGb=null] 輸入可用記憶體(GB)，有限數字或其十進位數字字串，null為不做記憶體守門，預設null；給了而無效者視為未給
  * @param {Number} [opt.memPerInstanceGb=1.5] 輸入每實例需要之記憶體(GB)，大於0之數字或其十進位數字字串，預設1.5；給了而無效者視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.durations、opt.instances、opt.memPerInstanceGb、opt.availMemGb無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{instancesRequested,instancesUsed,reasons,warnings,groups,estimated,unknownFiles,serialMin,wallMin}，groups元素為{index,files,estMin,officialOnly}，reasons為調降實例數之原因字串陣列，estimated為各檔採用之估計值，unknownFiles為以平均值估算之檔
  * @example
  *

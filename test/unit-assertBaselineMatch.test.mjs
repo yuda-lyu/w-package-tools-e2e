@@ -136,6 +136,34 @@ describe('assertBaselineMatch', function() {
         fs.rmSync(fdPending, { recursive: true, force: true })
     })
 
+    it('同名證據只剩標準圖一份者(截圖已移走), 亦改用-N, 不覆蓋該份', async function() {
+        let cap = await withDiffPixels(base, 300)
+        let RealDate = Date
+        let fixed = new RealDate('2026-09-27T12:34:56.789Z')
+        let fpLeft = path.join(fdPending, 'left__2026-09-27_12-34-56-789__baseline.png')
+        fs.mkdirSync(fdPending, { recursive: true })
+        fs.writeFileSync(fpLeft, 'left')
+        global.Date = class extends RealDate {
+            constructor(...a) {
+                super(...(a.length ? a : [fixed.getTime()]))
+            }
+
+            static now() {
+                return fixed.getTime()
+            }
+        }
+        try {
+            assert.throws(() => assertBaselineMatch(cap, fpBase, 'left', { pendingDir: fdPending }))
+        }
+        finally {
+            global.Date = RealDate
+        }
+        assert.strict.deepStrictEqual(fs.readFileSync(fpLeft, 'utf8').slice(0, 10), 'left')
+        let fsN = listPending()
+        assert.strict.deepStrictEqual([fsN.length, fsN.filter((f) => f.startsWith('left__2026-09-27_12-34-56-789-1__')).length], [4, 3])
+        fs.rmSync(fdPending, { recursive: true, force: true })
+    })
+
     it('不再提供寫檔旁路: 傳 opt.regen 即拋錯且不寫任何檔(標準圖寫檔一律經 runBaselineCase)', async function() {
         let fpNew = path.join(fdTmp, 'pics2', 'sub', 'flow-cht-E2E-002-y.png')
         let cap = await withDiffPixels(base, 500)

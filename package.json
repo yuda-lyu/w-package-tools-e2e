@@ -1,6 +1,6 @@
 {
   "name": "w-package-tools-e2e",
-  "version": "1.0.107",
+  "version": "1.0.108",
   "description": "Playwright之e2e測試與標準圖比對共用工具",
   "dependencies": {
     "dotenv": "^18.0.10",
@@ -9,10 +9,10 @@
     "pngjs": "^7.0.0",
     "sharp": "^0.35.6",
     "w-playwright": "^1.0.22",
-    "wsemi": "^1.9.132"
+    "wsemi": "^1.9.135"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.49"
+    "w-package-tools": "^1.1.50"
   },
   "scripts": {
     "test": "mocha --no-parallel \"test/*.test.mjs\" --timeout 180000",

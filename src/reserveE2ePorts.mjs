@@ -254,6 +254,8 @@ function probeDef(ports) {
  * @param {Function} [opt.exec] 輸入同步執行子指令函數(與child_process.spawnSync同形)，預設為不經shell、隱藏視窗之spawnSync；非函數視為未給
  * @param {Function} [opt.exists=pidExists] 輸入判斷PID存在之函數，預設pidExists；非函數視為未給
  * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log；非函數視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{token,root,regDir,tryOffset(bases,offset),release(ports),releaseAll(),held()}，tryOffset回傳{ok,ports,kills,blocked}，blocked元素為{base,offset,port,code,host,owners}；殺殘留後等待釋放時偵測失敗(probe回傳null)視為仍忙(無法確認已釋放)，用盡仍失敗即不可用，該元素code為'PROBE_FAILED'、owners寫明偵測失敗
  * @example
  *
@@ -739,6 +741,8 @@ function hookExit() {
  * @param {Number} [opt.noteRetryMs=1000] 輸入noteOwn取樣失敗後重試之間隔毫秒數(0至2147483647之數字或其十進位數字字串，超過2147483647者視為未給)，預設1000(同createServiceManager之ownerRetryMs)；給了而無效者視為未給
  * @param {Number} [opt.noteTimeoutMs=60000] 輸入noteOwn單次取行程表之等待上限毫秒數(1至2147483647之整數或其十進位數字字串，超過2147483647者視為未給)，預設PORT_QUERY_TIMEOUT_MS(60000)；給了而無效者視為未給；逾時視為該次查詢失敗，已解開之結果不受其後才回調之查詢影響。最壞情形noteOwn約需noteTries×noteTimeoutMs＋(noteTries-1)×noteRetryMs才解開
  * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，傳入凍結之事件物件{ type, ... }，type為'try'(試某位移；offset)、'blocked'(該位移不可用；offset、ports、codes)、'wait'(baseOnly等待中；offset)、'selected'(已選定；offset、ports、source)、'exhausted'(重選用盡；tries)、'note-attempt'(noteOwn取樣一次；attempt為第幾次、ok、reason為失敗原因'table-failed'|'table-timeout'|'write-failed'|'sample-error'或null、count為本輪涵蓋之noteOwn呼叫數)、'noted'(noteOwn之child已記入預約檔；pid、attempts)、'note-failed'(noteOwn未記入；pid、attempts、reason)，每個noteOwn呼叫恰有一個'noted'或'note-failed'，於其Promise解開之前同步發出，預設null；非函數視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{source,token,offset,shifted,basePorts,ports,portOf(base),noteOwn(child),killOwnListeners(port),reselect(reason),release()}，source為'auto'(本行程選定)、'pinned'(環境變數已指定)、'inherited'(上層已保留)；noteOwn(child)背景取樣後把child與其子孫之真實起始時間寫入預約檔，回傳Promise<{ok,attempts,reason}>：涵蓋該child之那次取樣已寫入預約檔後解開(合併取樣時各呼叫各等涵蓋自己之那次，不被較早開始之取樣提前解開)；ok為true且reason為'recorded'表示child已記入預約檔(屬本持有鏈之預約檔至少一個寫成；下次開跑回收殘留預約時取各檔known之聯集；basePorts為空時無預約檔可寫，只記於記憶體亦回'recorded')，ok為false時reason為'invalid-child'(child無效，attempts為0)、'child-exited'(取樣時child已結束)、'not-in-table'(child存活而行程表無其列)、'no-reservation'(屬本持有鏈之預約檔一個都沒寫成：已release或屬他人)、'table-failed'|'table-timeout'|'write-failed'(暫時性失敗，重試用盡仍失敗；write-failed含寫入拋錯與預約檔存在而讀不出，多埠時已寫成之檔不回復)、'sample-error'(取樣內部拋錯，非暫時性，不重試)；行程表查不到、逾時、解析不出時預約檔一字不動；永不拒絕(不重新拋出任何錯)、不同步拋錯，故不等待者(fire-and-forget)行為不受影響；Promise之計時器與背景查詢皆不阻擋行程結束，行程若無其他事物保持事件迴圈，等待中之Promise不會使行程留著；重試期間才呼叫者排入下一輪(不併入進行中之重試)，其等待上限另自下一輪起算
  * @example
  *
@@ -1073,6 +1077,8 @@ export function getActiveE2ePortReservation() {
  * @param {String} [flow=''] 輸入流程名稱字串，寫入錯誤訊息，預設''
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件亦視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env；給了而非物件者視為未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {undefined} 無回傳
  * @example
  *

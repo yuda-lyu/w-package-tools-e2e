@@ -60,6 +60,8 @@ function restoreInPage(key) {
  * @param {Number} [opt.count=1] 輸入須同時顯示之提示數正整數，預設1
  * @param {String} [opt.selector='div[id^="alt-"]'] 輸入提示之選擇器非空字串，只計最外層符合者(符合者之內另有符合者時不重複計)，預設'div[id^="alt-"]'(wsemi domAlert之容器)
  * @param {Number} [opt.timeout=10000] 輸入等待提示出現之上限毫秒數(0至2147483647，0為只檢查一次，提示未出現即reject)，預設10000
+ * @param {Boolean} [opt.debug=false] 輸入是否輸出警告布林值，須恰為true才生效；本函數各鍵無效時直接拋錯，目前無會輸出警告之鍵，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @param {Function} run 輸入停住期間執行之函數，可為async函數，通常為截圖
  * @returns {Promise} 回傳Promise，resolve回傳run之結果；等待逾時、run拋錯、執行後提示不足、無法還原時鐘時reject
  * @example

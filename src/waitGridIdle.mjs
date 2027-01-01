@@ -23,6 +23,8 @@ import isstr from 'wsemi/src/isstr.mjs'
  * @param {Number} [opt.rowIndex=0] 輸入納入簽章之列row-index，預設0
  * @param {Number} [opt.minCells=0] 輸入至少須有之儲存格數，預設0；大於0時表格尚未出現亦視為未就緒
  * @param {Boolean} [opt.requireScrollLeftZero=false] 輸入是否要求水平捲動量為0布林值，預設false
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve代表已靜止，逾時reject
  * @example
  *

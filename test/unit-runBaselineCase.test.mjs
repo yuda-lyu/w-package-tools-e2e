@@ -121,9 +121,10 @@ describe('runBaselineCase', function() {
         let log = []
         let { opt, writes } = baseOpt(log)
         let r = await runBaselineCase(opt)
+        //R-PATH-AT-CALL: writeFile 收到者為呼叫當時定案之絕對路徑
         assert.strict.deepStrictEqual(log, [
             'prepare', 'launch', 'b1.newContext:{}', 'b1.newPage', 'beforeRun', 'run', 'semantic', 'verify',
-            'write:./test/pics/x/x-eng-E2E-005-1-a.png', 'write:./test/pics/x/x-eng-E2E-005-2-b.png', 'b1.close', 'afterCase',
+            `write:${path.resolve('./test/pics/x/x-eng-E2E-005-1-a.png')}`, `write:${path.resolve('./test/pics/x/x-eng-E2E-005-2-b.png')}`, 'b1.close', 'afterCase',
         ])
         assert.strict.deepStrictEqual(r.written, ['E2E-005-1-a', 'E2E-005-2-b'])
         assert.strict.equal(writes.length, 2)
@@ -153,7 +154,7 @@ describe('runBaselineCase', function() {
         let { opt, writes } = baseOpt(log, { gate })
         let r = await runBaselineCase(opt)
         assert.strict.deepStrictEqual(r.skipped, ['E2E-005-1-a'])
-        assert.strict.deepStrictEqual(writes.map((w) => w[0].split('\\').join('/')), ['test/_tmp/out/x-eng-E2E-005-2-b.png'])
+        assert.strict.deepStrictEqual(writes.map((w) => w[0]), [path.resolve('test/_tmp/out/x-eng-E2E-005-2-b.png')])
         gate.finalize()
     })
 
@@ -720,8 +721,8 @@ describe('runBaselineCase 部分已知缺陷(createKnownDefect shots + defectSta
         let b = mk([], { gate: g2 })
         await runBaselineCase(b.opt)
         assert.strict.deepStrictEqual(
-            b.paths.map((p) => p.split('\\').join('/')),
-            FRONT_KEYS.map((k) => `test/_tmp/out/x-eng-${k}.png`),
+            b.paths,
+            FRONT_KEYS.map((k) => path.resolve(`test/_tmp/out/x-eng-${k}.png`)),
         )
     })
 

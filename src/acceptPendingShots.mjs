@@ -12,6 +12,7 @@ import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isFileName from 'wsemi/src/isFileName.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import pathAtCall, { cwdAtCall } from './pathAtCall.mjs'
 import sleepSync from './sleepSync.mjs'
 
 
@@ -196,7 +197,7 @@ function cleanUnused(tmps, made) {
  *
  * 只處理labels明列之標籤(未給或空陣列即拋錯，不會改寫任何標準圖)；分三段：檢查、準備、就位。檢查任一標籤不合即整批拒收、一張都不採用，訊息列出全部不合之標籤與原因：
  * ①證據目錄須有該標籤之證據(給since者只看其後)；②正式標準圖路徑取自收集模式之案例清單(baselinePath)；無清單者無法證實其案例結局，須明示legacy:true並以pathOf(label)給定，否則拒收；
- * 相對路徑以明給之root解析，未給root則以案例清單所記比對時之工作目錄(cwd)解析，皆無才用process.cwd()(自他目錄執行時不寫錯地方)；
+ * 相對路徑以明給之root解析，未給root則以案例清單所記比對時之工作目錄(cwd)解析，皆無才用呼叫當時之process.cwd()(自他目錄執行時不寫錯地方)；root與pendingDir本身為相對路徑者亦以呼叫當時之工作目錄解析，其後切換不影響；
  * ③案例清單之outcome為'failed'(案例另因語意斷言、比對錯誤等失敗)者、或證據被不同案例清單引用(conflict)者拒收(截圖可能是壞畫面；修好後重跑該案)；
  * ④證據過期即拒收：有baseline副本者正式標準圖須仍與副本逐位元相同(其後已被改寫即拒收)，缺標準圖之證據(MISSING)者正式標準圖須仍不存在；
  * ⑤capture須為可解碼之PNG；⑥多個標籤指向同一正式標準圖者拒收(後者會覆蓋前者；以檔案身分判定，標準圖尚不存在者以實際位置判定，junction、符號連結(含目標尚不存在之懸空連結)、硬連結、大小寫別名皆視為同一)；
@@ -221,6 +222,8 @@ function cleanUnused(tmps, made) {
  * @param {Boolean} [opt.dryRun=false] 輸入是否只驗證不寫檔，真值即只驗證不寫檔，預設false
  * @param {Date|Number|String} [opt.since=null] 輸入只採用此時刻(含)之後之證據(同reviewPendingShots；本趟開始時間，免採用前幾趟殘留之舊證據)，原樣交給reviewPendingShots判定，預設null代表全部
  * @param {Function} [opt.log=console.log] 輸入輸出函數，未給取console.log，給了而非函數則不輸出，全部就位後才逐張輸出(舊標準圖刪不掉者另輸出其路徑)，預設console.log
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.pendingDir、opt.pathOf、opt.legacy無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳陣列，元素為{label,cls,from,to}；檢查不合、準備或就位失敗時reject
  * @example
  *
@@ -241,7 +244,9 @@ async function acceptPendingShots(opt = {}) {
     catch (err) {
         throw new Error(`acceptPendingShots: ${err.message}`)
     }
-    let root = rootGiven === undefined ? process.cwd() : rootGiven
+    //root 與 pendingDir 於呼叫當時定案(先於 reviewPendingShots 之等待), 其後之讀寫一律用定案後之值
+    let cwd0 = cwdAtCall()
+    let at = (p) => pathAtCall(p, cwd0)
     let labels = rd.read('labels')
     let pendingDir = rd('pendingDir', './testPending', isestr, 'a non-empty string', '\'./testPending\'')
     let pathOf = rd('pathOf', null, isfun, 'a function', 'null')
@@ -276,8 +281,8 @@ async function acceptPendingShots(opt = {}) {
             problems.push(`${label}: 無案例清單(無法證實其案例結局)；確為非收集模式之證據者給 legacy:true 並以 pathOf 給路徑`)
             continue
         }
-        //相對路徑之根: 明給 root 者以之, 否則以比對當時之工作目錄(案例清單之 cwd), 皆無則 process.cwd()
-        let base = rootGiven !== undefined ? root : (r.cwd || process.cwd())
+        //相對路徑之根: 明給 root 者以之, 否則以比對當時之工作目錄(案例清單之 cwd), 皆無則呼叫當時之工作目錄
+        let base = at(rootGiven ?? (r.cwd || '.'))
         let raw = r.baselinePath || (isfun(pathOf) ? pathOf(label) : null)
         if (!raw) {
             problems.push(`${label}: 無案例清單可取標準圖路徑(非收集模式之證據)，請給 pathOf`)
@@ -290,14 +295,14 @@ async function acceptPendingShots(opt = {}) {
             continue
         }
         try {
-            PNG.sync.read(fs.readFileSync(r.capturePath))
+            PNG.sync.read(fs.readFileSync(at(r.capturePath)))
         }
         catch (err) {
             problems.push(`${label}: 證據之 capture 不是可解碼之 PNG(${err.message})`)
             continue
         }
         if (r.baselineCopyPath) {
-            if (!fs.existsSync(to) || !fs.readFileSync(to).equals(fs.readFileSync(r.baselineCopyPath))) {
+            if (!fs.existsSync(to) || !fs.readFileSync(to).equals(fs.readFileSync(at(r.baselineCopyPath)))) {
                 problems.push(`${label}: 正式標準圖 ${to} 已與證據中之標準圖副本不同(證據過期)，請重跑比對`)
                 continue
             }
@@ -369,7 +374,7 @@ async function acceptPendingShots(opt = {}) {
             let fd = path.dirname(dsts[i])
             makeFolder(fd, made)
             tmps.push(genTmpFilePath('tmp', { fd, prefix: 'accept-', reserve: true }))
-            fs.copyFileSync(p.from, tmps[i])
+            fs.copyFileSync(at(p.from), tmps[i])
             retryBusy(() => fs.renameSync(tmps[i], tmps[i]))
         }
         catch (err) {

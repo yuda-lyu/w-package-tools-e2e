@@ -16,6 +16,8 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Function} [opt.accept] 輸入狀態碼判斷函數(status)=>Boolean，可為async函數，須回傳布林值，非函數視為未給，預設全部接受
  * @param {Function} [opt.identify] 輸入內文判斷函數(text)=>Boolean，可為async函數，須回傳布林值，非函數視為未給，預設不讀內文
  * @param {Function} [opt.fetchFn=fetch] 輸入fetch函數(供測試注入)，非函數視為未給，預設全域fetch
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳是否有(符合條件之)回應；accept或identify之回傳值非布林值時reject
  * @example
  *

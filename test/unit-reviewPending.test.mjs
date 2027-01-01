@@ -133,6 +133,11 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
         let chg = rs.find((r) => r.label === 'chg')
         assert.strict.deepStrictEqual(chg.box, { x: 10, y: 10, w: 199, h: 4 })
         assert.strict.equal(path.resolve(chg.baselinePath), picOf('chg'))
+        //證據三聯組之路徑: 存在者為其檔, 不存在者為 null(缺標準圖者只有當次截圖)
+        assert.strict.deepStrictEqual(['chg', 'miss'].map((label) => {
+            let r = rs.find((v) => v.label === label)
+            return [r.capturePath, r.baselineCopyPath, r.diffPath].map((p) => p && p.slice(r.stem.length))
+        }), [['__capture.png', '__baseline.png', '__diff.png'], ['__capture.png', null, null]])
         assert.strict.deepStrictEqual(snap(), before)
         //labels 篩選、容差放寬即改判 NOISE、RGBA 相同為 SAME
         let rs2 = await reviewPendingShots({ pendingDir: fdPending, labels: ['chg'], maxDiffPixels: 200 })
@@ -293,6 +298,10 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
         }
         let r = (await reviewPendingShots({ pendingDir: p2 }))[0]
         assert.strict.deepStrictEqual([r.cwd, r.conflict, r.acceptable], [cwdB, false, true])
+        if (process.platform === 'win32') { //Windows 之路徑不分大小寫: 所給證據目錄之大小寫與清單所記者不同仍對應到同一筆
+            let rr = (await reviewPendingShots({ pendingDir: p2.toUpperCase() }))[0]
+            assert.strict.deepStrictEqual([rr.cwd, rr.conflict, rr.acceptable], [cwdB, false, true])
+        }
         await acceptPendingShots({ pendingDir: p2, labels: ['x'], log: null })
         assert.strict.deepStrictEqual([fs.existsSync(path.join(cwdB, 'pics', 'x.png')), fs.existsSync(path.join(cwdA, 'pics', 'x.png'))], [true, false])
     })

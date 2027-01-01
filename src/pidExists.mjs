@@ -14,6 +14,8 @@ import isPidAlive from 'wsemi/src/isPidAlive.mjs'
  * @param {Number|String} pid 輸入PID，須為1至2147483647之整數或其十進位數字字串
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件視為{})，預設{}
  * @param {Function} [opt.kill] 輸入kill函數(測試接縫)，格式為(pid, signal)=>any，非函數視為未給，預設process.kill
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Boolean} 回傳是否存在
  * @example
  *

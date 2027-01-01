@@ -22,6 +22,8 @@ let isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
  * @param {*} opt.after 輸入操作後之框選目標；為函數時於ready之後呼叫取得(目標於操作後才出現者)；必給(undefined與null即拋錯)
  * @param {Object} [opt.beforeOpt={}] 輸入操作前截圖之設定物件(透傳capture)，非物件或為陣列視為未給，預設{}
  * @param {Object} [opt.afterOpt={}] 輸入操作後截圖之設定物件(透傳capture)，非物件或為陣列視為未給，預設{}
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.ready、opt.beforeOpt、opt.afterOpt無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳{before,after}，before為Buffer或null(兼任)，after為Buffer
  * @example
  *

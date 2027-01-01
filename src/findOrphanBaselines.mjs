@@ -17,6 +17,8 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Array} opt.langs 輸入已宣告之語系陣列，必給，非非空陣列即拋錯
  * @param {Function} opt.pathOf 輸入標準圖路徑函數(lang,key)=>路徑字串，須與runBaselineCase之pathOf相同，必給，非函數即拋錯
  * @param {RegExp} [opt.idPattern=/^(E2E-\d+)(?=-|$)/] 輸入自圖鍵取出案例編號之樣式，非RegExp視為未給，預設/^(E2E-\d+)(?=-|$)/；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex)
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.idPattern無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Array} 回傳孤兒圖路徑陣列(依語系、檔名排序)
  * @example
  *

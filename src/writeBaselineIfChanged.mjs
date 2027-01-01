@@ -7,6 +7,7 @@ import fsWriteBufferAtomic from 'wsemi/src/fsWriteBufferAtomic.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import pathAtCall from './pathAtCall.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 
@@ -92,6 +93,7 @@ export function writeBaselineFile(p, buf) {
  * RGBA逐像素相同 → 保留(same)；keepMaxDiff為0 → 寫(只保留完全相同者；不以pixelmatch計數0為相同)；
  * 否則以pixelmatch(選項取自pixelmatchOpt、threshold同比對端)計真不同像素數，≤keepMaxDiff → 保留，> → 寫。
  * 寫出者一律為當次截圖本身(不是覆蓋後之影像)；判定一律對正式標準圖路徑，寫出落點為outPath(E2E_BASELINE_OUT_DIR等)
+ * baselinePath與opt.outPath之相對路徑以呼叫當時之工作目錄解析，其後切換工作目錄不影響讀寫位置；故toCompare與writeFile收到者為絕對路徑(給絕對路徑者為原字串)
  *
  * @param {Buffer} buf 輸入當次截圖PNG之Buffer
  * @param {String} baselinePath 輸入正式標準圖路徑字串
@@ -100,11 +102,11 @@ export function writeBaselineFile(p, buf) {
  * @param {Boolean} [opt.keepSame] 輸入是否啟用有變更才改寫布林值，恰為布林才採用(非布林如字串'false'視為未給)，預設依環境變數E2E_BASELINE_KEEP_SAME==='1'
  * @param {Number} [opt.keepMaxDiff] 輸入保留之差異上限(非負整數或其十進位數字字串)，預設依環境變數E2E_BASELINE_KEEP_MAXDIFF，再預設為maxDiffPixels；0代表只保留RGBA完全相同者；啟用時給了而無效即拋錯'invalid opt.keepMaxDiff: must be a non-negative integer'
  * @param {Boolean} [opt.transient=false] 輸入是否為暫時狀態圖布林值(啟用時既有者不改寫)，恰為布林才採用，無效取預設，預設false
- * @param {Function} [opt.toCompare=null] 輸入比對端覆蓋函數async(buf,baselinePath)=>Buffer，非函數視為未給，預設null代表不覆蓋
+ * @param {Function} [opt.toCompare=null] 輸入比對端覆蓋函數async(buf,baselinePath)=>Buffer，baselinePath為解析後之絕對路徑，非函數視為未給，預設null代表不覆蓋
  * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(keepMaxDiff之預設；不小於0之有限數字或其十進位數字字串，同assertBaselineMatch)，無效取預設，預設100
  * @param {Number} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(須同比對端；0至1之數字或十進位數字字串)，無效取預設，預設0.1
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，非物件視為未給，預設process.env
- * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，非函數視為未給，預設writeBaselineFile(以原子寫入，先寫同資料夾暫存檔再改名，上層資料夾不存在時建立，失敗以固定訊息拋錯)
+ * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，path為解析後之絕對路徑，非函數視為未給，預設writeBaselineFile(以原子寫入，先寫同資料夾暫存檔再改名，上層資料夾不存在時建立，失敗以固定訊息拋錯)
  * @param {Boolean} [opt.debug=false] 輸入是否輸出無效之鍵之警告，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳{written,reason,numDiff}，reason於未啟用時為''，啟用時為'missing'、'transient'、'sizeChanged'、'same'、'same(diff=Npx≤M)'、'rgbaDiff(diff=0px)'或'diff=Npx'
@@ -127,6 +129,9 @@ async function writeBaselineIfChanged(buf, baselinePath, opt) {
     let threshold = readThreshold(rd)
     let writeFile = rd('writeFile', writeBaselineFile, isfun, 'a function', 'writeBaselineFile')
     let { keepSame, keepMaxDiff } = resolveWith(rd)
+    //兩個路徑皆於呼叫當時定案(先於 toCompare 之等待), 其後之讀寫與交給 toCompare、writeFile 者只用定案後之值
+    outPath = pathAtCall(outPath)
+    baselinePath = pathAtCall(baselinePath)
     let write = (reason, numDiff = null) => {
         writeFile(outPath, buf)
         return { written: true, reason, numDiff }

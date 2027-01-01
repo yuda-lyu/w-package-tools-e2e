@@ -19,6 +19,8 @@ let isreg = (v) => Object.prototype.toString.call(v) === '[object RegExp]'
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {RegExp} [opt.pattern=/\.png$/i] 輸入納入之檔名樣式，非RegExp視為未給，預設/\.png$/i；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex)
  * @param {Boolean} [opt.recursive=true] 輸入是否遞迴子目錄布林值，非布林視為未給，預設true
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件，鍵為相對路徑，值為{sha256,size,mtimeMs}
  * @example
  *

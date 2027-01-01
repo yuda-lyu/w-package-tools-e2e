@@ -22,6 +22,8 @@ import { isRect, toRect } from './rectKit.mjs'
  * @param {Number|Object} [opt=INK_PAD] 輸入外擴像素數字(或十進位數字字串)，或設定物件{pad,neighbors}，物件須為一般物件(undefined、null視為未給；給了而非一般物件者拋錯)
  * @param {Number} [opt.pad=INK_PAD] 輸入外擴像素(有限非負數或十進位數字字串，轉換一次後使用)，給了而無效者拋錯，預設INK_PAD(4)
  * @param {Array} [opt.neighbors=[]] 輸入鄰項矩形陣列(同為{x,y,width,height}，非矩形之元素略過)，非陣列視為未給，預設[]
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.neighbors無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳外擴後之矩形物件{x,y,width,height}
  * @example
  *

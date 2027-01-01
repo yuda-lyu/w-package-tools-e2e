@@ -13,6 +13,8 @@ import isbol from 'wsemi/src/isbol.mjs'
  * @param {Array} [opt.argv=process.argv] 輸入命令列參數陣列，非陣列視為未給，預設process.argv
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，非物件或為陣列視為未給，預設process.env
  * @param {Boolean} [opt.guard=true] 輸入是否啟用診斷閘門布林值，非布林視為未給(取預設true即啟用閘門)，預設true
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳模式物件{regen,diag,strictCapture}
  * @example
  *

@@ -20,6 +20,8 @@ import isstr from 'wsemi/src/isstr.mjs'
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性；給了而無效之鍵取預設，預設{}
  * @param {String} [opt.rootSel=''] 輸入掛有Vue 2根實例(__vue__)之元素選擇器字串，預設''(用window.$vo或body直屬元素之__vue__)
  * @param {Function} [opt.createError] 輸入依殘留文字陣列產生錯誤物件之函數(texts)=>Error，預設產生一般Error(訊息列出各提示文字)
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，無殘留時resolve回傳空陣列；有殘留時reject回傳錯誤物件
  * @example
  *

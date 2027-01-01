@@ -56,6 +56,8 @@ import isstr from 'wsemi/src/isstr.mjs'
  * @param {Number} [opt.inkPad=4] 輸入fit下文字墨跡之外擴像素(不小於0之有限數字或十進位數字字串)，給了而無效即拋錯，預設4
  * @param {Boolean} [opt.graphics=true] 輸入fit下浮層四周是否判定svg圖形與可讀2d canvas像素為框外內容布林值，非布林視為未給，預設true；false停用該判定
  * @param {String|Array} [opt.graphicAreas=null] 輸入整區視為框外內容之選擇器字串或其陣列(img、video、WebGL或跨域污染之canvas、地圖、熱圖等無從自動判定者)，預設null；空字串或非字串項拋錯
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.within、opt.fit、opt.graphics無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳量測型目標物件{label,scroll,measure}
  * @example
  *

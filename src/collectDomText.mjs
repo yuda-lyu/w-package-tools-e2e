@@ -11,6 +11,8 @@ import isstr from 'wsemi/src/isstr.mjs'
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {String} [opt.sep=' | '] 輸入分隔字串，非字串視為未給，預設' | '
  * @param {Number} [opt.maxLen=2000] 輸入回傳字串最大長度(0以上之數字，可為Infinity表示不截斷)，非預期視為未給，預設2000
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳串接後之字串
  * @example
  *

@@ -102,6 +102,8 @@ function isRealDir(fp) {
  * @param {String} [opt.snapDir='test/_tmp/dist-guard'] 輸入備份目錄字串(相對projRoot或絕對；測試中介資料之落點，應已被gitignore)，預設'test/_tmp/dist-guard'
  * @param {Function} [opt.log=console.log] 輸入訊息輸出函數，預設console.log；傳null不印
  * @param {Function} [opt.onStep] 輸入步驟回呼(供測試模擬中途結束：於回呼內拋錯即如同該時點被結束)，傳入{phase,rel}，phase為'backup'、'restore'、'useBuild'，預設無
+ * @param {Boolean} [opt.debug=false] 輸入是否輸出警告布林值，須恰為true才生效；本函數projRoot、distDir、snapDir無效時直接拋錯，log、onStep無效時視為未給，目前無會輸出警告之鍵，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{start,restore,useBuild,status,distDir,snapDir}；start()回傳{staleRestored,existed,nFiles}；restore()回傳{restored,nFiles}(無備份時restored:false)；useBuild(buildDir,{mode})回傳{nFiles}，mode為'replace'(dist/改為與buildDir完全相同，預設)或'overlay'(buildDir之檔覆蓋進dist/，其餘保留)，須先start；status()回傳{backedUp,same,extra,missing,changed,extraDirs,missingDirs}
  * @example
  *
@@ -427,7 +429,7 @@ function createDistGuard(opt = {}) {
         if (typeof buildDir !== 'string' || buildDir === '') {
             throw new Error('createDistGuard: invalid buildDir: must be a non-empty string')
         }
-        let fdBuild = path.resolve(projRoot, buildDir)
+        let fdBuild = path.resolve(fdProj, buildDir) //以建立當時定案之專案根解析, 其後切換工作目錄不影響
         if (!fs.existsSync(fdBuild) || !isRealDir(fdBuild)) {
             throw new Error('createDistGuard: invalid buildDir: must be an existing directory')
         }

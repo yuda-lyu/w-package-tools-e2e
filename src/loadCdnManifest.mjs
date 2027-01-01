@@ -1,6 +1,6 @@
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
-import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import { maskUrl } from './urlMaskKit.mjs'
 
 
 let RE_URL = /^https?:\/\/[^\s#]+$/
@@ -28,7 +28,7 @@ function mkErr(msg, extra = {}) {
  * size為非負安全整數(位元組數，0為空檔)；type為選填之content-type(1至200字之可見ASCII)，供副檔名無法判定內容類型之網址(無副檔名、僅有查詢者)使用，未給時依副檔名判定。
  * roots為產生清單時之根網址(鍵為使用端自訂之名稱)，不參與取得與路由，缺省為{}。
  * 清單由genCdnManifest(或tools/genCdnManifest.mjs)依網址清單產生，sha256為首次取得時之釘選值，其後之下載一律以其校驗(不符即拒收)。
- * 給了而不合法者一律拋錯(E_CDN_MANIFEST，fail-closed)：清單決定「什麼內容被信任」，不改用預設；錯誤訊息不回顯sha256，網址經maskDiagText遮蔽。
+ * 給了而不合法者一律拋錯(E_CDN_MANIFEST，fail-closed)：清單決定「什麼內容被信任」，不改用預設；錯誤訊息不回顯sha256；files之項目不合法者，錯誤另帶url指出是哪一項，只留來源與路徑(不含查詢、片段與帳密段；含此等而無法解析為網址者為'(invalid-url)')。
  *
  * @param {String|Object} input 輸入清單物件，或清單JSON檔之路徑字串
  * @returns {Object} 回傳清單物件{ schema, note, roots, files }，files之各項為{ sha256, size }
@@ -88,7 +88,7 @@ function loadCdnManifest(input) {
             ok = typeof e.type === 'string' && RE_TYPE.test(e.type) && e.type.trim() !== ''
         }
         if (!ok) {
-            throw mkErr('loadCdnManifest: invalid input.files: must be an object of http(s) url to { sha256 of 64 hex digits, size of a non-negative integer, optional type of 1 to 200 printable ASCII characters }', { url: maskDiagText(u) })
+            throw mkErr('loadCdnManifest: invalid input.files: must be an object of http(s) url to { sha256 of 64 hex digits, size of a non-negative integer, optional type of 1 to 200 printable ASCII characters }', { url: maskUrl(u) })
         }
         files[u] = { sha256: e.sha256.toLowerCase(), size: e.size }
         if (hasType) {

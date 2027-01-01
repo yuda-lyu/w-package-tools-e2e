@@ -15,9 +15,10 @@ import getTrace from 'wsemi/src/getTrace.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import chkValues from 'wsemi/src/chkValues.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
-import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import createDirLock from './createDirLock.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
+import { maskUrl, maskUrlText } from './urlMaskKit.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
@@ -62,9 +63,6 @@ function mkErr(code, msg, extra = {}) {
     err.code = code
     return Object.assign(err, extra)
 }
-
-
-let maskUrl = (u) => maskDiagText(String(u))
 
 
 //網路請求(http、https、ws、wss)；data:、blob:、about:、file: 等非網路請求不屬外部請求
@@ -235,7 +233,7 @@ let canonOf = (u) => {
  * 空腳本併入有效清單(stats().files與stubs計入)，內容為空檔(sha256固定)，網址已在清單內者須同為空檔，否則拋錯(清單與opt.stubs不得各說各話)。
  *
  * 啟動出口之接線(不依w-playwright之選項)：routeLaunch(next, ...args)呼叫next(...args)啟動瀏覽器，啟動後掛routeBrowser並斷言已掛(isRouted)，掛失敗時先關閉已啟動之瀏覽器再拋原錯誤
- * (啟動函數之替身內拋出之錯誤常被改寫為固定訊息而隱藏原因，故失敗時先把原因經maskDiagText遮蔽後印到stderr，並發'route-launch-failed'事件)；
+ * (啟動函數之替身內拋出之錯誤常被改寫為固定訊息而隱藏原因，故失敗時先把原因經遮蔽(其內之網址只留來源與路徑)後印到stderr，並發'route-launch-failed'事件)；
  * useMocha(opt)於mocha之describe內註冊before(this.timeout對齊hookTimeoutMs並ensure)、beforeEach／afterEach(每案前取違規標記、案後斷言自標記起無新增違規)，
  * opt.install(routeLaunch)於取得之後呼叫、其回傳之函數於after還原(例如安裝w-playwright之setBrowserTypeForTest替身)，使各使用端免自寫接線。
  *
@@ -252,7 +250,7 @@ let canonOf = (u) => {
  * E_CDN_OFFLINE_MISSING(離線缺檔，err.missing為[{url,sha256,size,cachePath}]，只列須連網者，訊息只含檔名)、E_CDN_ACQUIRE_TIMEOUT(下載逾預算或等候他行程逾時)、E_CDN_VERIFY(回驗仍缺)、
  * E_CDN_SOURCE(opt.sources之本機檔或空腳本無法補入快取，err.reason為'missing'、'not-file'、'unreadable'、'size-mismatch'、'sha256-mismatch'、'cache-write'(寫入快取失敗，不是來源檔之問題，原錯誤置於err.cause)，訊息只含網址不含本機路徑與sha256)、
  * E_CDN_ROUTE(routeLaunch：啟動之瀏覽器未掛路由)、E_CDN_EXTERNAL(清單外之外部請求，err.violations為違規陣列)、E_CDN_UNAVAILABLE(清單內之網址而本地副本不可用，Node端fetch)、E_CDN_DOWNLOAD(無可用之fetch等)，
- * 下載失敗沿用fsDownloadFileVerify之code(如E_HASH_MISMATCH、E_HTTP)。網址於訊息與違規紀錄中經maskDiagText遮蔽憑證與查詢秘密值。
+ * 下載失敗沿用fsDownloadFileVerify之code(如E_HASH_MISMATCH、E_HTTP)。交給使用端之網址(錯誤之cdnUrl與missing[].url、違規紀錄、事件、快取資料夾內之下載紀錄檔)與訊息內之網址一律只留來源與路徑(不含查詢、片段與帳密段)，底層錯誤之訊息另遮該網址之查詢值與密碼(只有帳號者為其帳號)；故不能以之作為清單之鍵，同來源同路徑而查詢不同者亦無從由此分辨。
  *
  * 設定物件opt須為一般物件(原型為Object.prototype或null，只讀其自有屬性、每鍵只讀一次)，undefined、null與非一般物件(陣列、函數、類別實例等)視為未給(必給之opt.manifest缺而拋E_CDN_ARG)。
  * 安全相關之opt(影響信任範圍、檔案落點或檔案來源者：manifest、cacheDir、allow、sources、stubs、loopbackPorts)給了而無效(含存取器讀取拋錯)即拋錯(fail-closed)，不改用預設；其餘opt非預期之輸入視為未給、改用預設(不報錯；opt.debug為true時另輸出不含值之警告)。
@@ -591,9 +589,7 @@ function createCdnLocal(opt) {
                 }
                 else {
                     let r = a(u)
-                    if (r && isfun(r.catch)) {
-                        r.catch(() => {}) //async 函數不被等待，其 rejection 不成為未處理之拒絕
-                    }
+                    pm2resolve(() => r)() //async 函數不被等待，其 rejection 不成為未處理之拒絕
                     if (r === true) { //須恰回傳 true 才放行(async 函數回傳之 Promise、回傳 'yes' 等皆不放行)
                         return true
                     }
@@ -700,7 +696,7 @@ function createCdnLocal(opt) {
                     emit('downloaded', { url: maskUrl(url) })
                 }
                 catch (err) {
-                    failure = failure || mkErr(err && typeof err.code === 'string' ? err.code : 'E_CDN_DOWNLOAD', `createCdnLocal: 本地副本取得失敗: ${maskUrl(url)} → ${getErrorMessage(err)}`, { cdnUrl: maskUrl(url) })
+                    failure = failure || mkErr(err && typeof err.code === 'string' ? err.code : 'E_CDN_DOWNLOAD', `createCdnLocal: 本地副本取得失敗: ${maskUrl(url)} → ${maskUrlText(getErrorMessage(err), url)}`, { cdnUrl: maskUrl(url) })
                 }
             }
         }
@@ -1233,7 +1229,7 @@ function createCdnLocal(opt) {
         catch (err) {
             let code = err && typeof err.code === 'string' ? err.code : 'unknown'
             emit('route-launch-failed', { code })
-            console.error(`createCdnLocal.${who}: 掛路由失敗(code ${code}): ${maskDiagText(getErrorMessage(err))}`)
+            console.error(`createCdnLocal.${who}: 掛路由失敗(code ${code}): ${maskUrlText(getErrorMessage(err))}`)
             throw err
         }
     }
@@ -1391,7 +1387,7 @@ function createCdnLocal(opt) {
                     off()
                 }
                 catch (err) {
-                    console.error(`createCdnLocal.install: 還原失敗: ${maskDiagText(getErrorMessage(err))}`)
+                    console.error(`createCdnLocal.install: 還原失敗: ${maskUrlText(getErrorMessage(err))}`)
                 }
             }
         }
@@ -1514,7 +1510,7 @@ function createCdnLocal(opt) {
         suspending = false
         if (!ok) {
             if (backErr) {
-                console.error(`createCdnLocal.suspendInstall: 復裝失敗(code ${typeof backErr.code === 'string' ? backErr.code : 'unknown'}): ${maskDiagText(getErrorMessage(backErr))}`)
+                console.error(`createCdnLocal.suspendInstall: 復裝失敗(code ${typeof backErr.code === 'string' ? backErr.code : 'unknown'}): ${maskUrlText(getErrorMessage(backErr))}`)
             }
             throw out
         }

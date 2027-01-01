@@ -3,10 +3,11 @@ import path from 'path'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import normalizeShots from './normalizeShots.mjs'
 import openCasePage from './openCasePage.mjs'
-import assertBaselineMatch from './assertBaselineMatch.mjs'
+import { matchBaselineAt } from './assertBaselineMatch.mjs'
 import createBaselineCollector, { activeBaselineCollector, insideEnabledCollect, runOutsideCollector, runTaggedCall } from './createBaselineCollector.mjs'
 import writeBaselineIfChanged, { resolveKeepSame, writeBaselineFile } from './writeBaselineIfChanged.mjs'
 import { hasMaxDiffPixels, readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
+import pathAtCall, { cwdAtCall } from './pathAtCall.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
@@ -41,6 +42,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * 寫檔經writeBaselineIfChanged，以compareBuf(比對端覆蓋)與maxDiffPixels/threshold(比對端容差)判定，相同者[keep]不改寫；transient所列之暫時狀態圖既有者不改寫；
  * 配自訂match時須明給maxDiffPixels或keepMaxDiff(套件看不到自訂match之容差；maxDiffPixels無效者視同未給)；gate之--write-mode changed之容差判定由此取代(未啟用時同步逐張寫出，時序同前版)。
  * 比對端覆蓋(compareBuf)：給定時比對端先以之處理當次截圖再交match(標準圖不存在時不呼叫)，有變更才改寫之判定亦用同一函數，使兩端覆蓋必然一致
+ * 相對路徑(pendingDir、pathOf所回者)一律以呼叫當時之工作目錄解析，案例執行期間切換工作目錄不影響讀寫位置；writeFile收到者為絕對路徑(pathOf回絕對路徑者為原字串)，compareBuf與自訂match收到者為pathOf之原字串
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(未給或null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，一般之鍵視為未給而取預設，必給之鍵因此缺漏而拋錯)，只讀其自有屬性；pendingDir為證據寫入目標，給了而無效或opt非一般物件即拒絕(invalid opt.pendingDir／invalid opt: must be a readable object，先於prepare與開瀏覽器)，其餘選項給了而無效(型別不符、超出範圍)取預設、不拋錯
  * @param {String} opt.mode 輸入模式字串，'regen'或'compare'
@@ -64,7 +66,7 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Boolean} [opt.compareAll=false] 輸入比對端是否比完全部階段再彙總拋錯布林值，預設false(首張不符即拋)
  * @param {Function} [opt.onKnownDefect=null] 輸入比對端遇已知缺陷之處理函數，async(err)，預設null代表原樣拋出；部分已知缺陷時於前段全部比對通過後才呼叫
  * @param {Function} [opt.match=assertBaselineMatch] 輸入比對函數(buf,baselinePath,label)，預設assertBaselineMatch(有給maxDiffPixels或threshold時以之為容差)
- * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，預設writeBaselineFile(以原子寫入，先寫同資料夾暫存檔再改名，上層資料夾不存在時建立，失敗以固定訊息拋錯)
+ * @param {Function} [opt.writeFile] 輸入寫檔函數(path,buf)，path為解析後之絕對路徑，預設writeBaselineFile(以原子寫入，先寫同資料夾暫存檔再改名，上層資料夾不存在時建立，失敗以固定訊息拋錯)
  * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
  * @param {Boolean} [opt.collect] 輸入比對端是否用收集模式布林值，恰為布林才採用(非布林如字串'false'視為未給)，預設依環境變數E2E_COLLECT==='1'
  * @param {String} [opt.pendingDir='./testPending'] 輸入證據目錄字串(未自訂match時傳給預設比對；收集模式之案例清單與證據同處，皆無證據時落此)；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設'./testPending'
@@ -75,6 +77,8 @@ import isfun from 'wsemi/src/isfun.mjs'
  * @param {Number} [opt.maxDiffPixels=100] 輸入比對端容差(有變更才改寫判定用；未自訂match時亦為比對容差；不小於0之有限數字或其十進位數字字串，兩端同一讀法)，無效取預設，預設100
  * @param {Number} [opt.threshold=0.1] 輸入比對端pixelmatch色差門檻(同上)，預設0.1
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.openPage、opt.prepare、opt.beforeRun、opt.semantic、opt.verify、opt.afterCase、opt.labelOf、opt.gate、opt.allowEmpty、opt.compareAll、opt.onKnownDefect、opt.writeFile、opt.log、opt.env無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳物件{status,shots,written,kept,skipped}，status為'regen'、'compare'、'compareOnly'或'knownDefect'；部分已知缺陷時另帶defectStages(缺陷步圖鍵陣列)，shots為前段圖鍵
  * @example
  *
@@ -125,6 +129,10 @@ function runCase(opt) {
     catch (err) {
         throw new Error(`runBaselineCase: ${err.message}`)
     }
+    //證據目錄與 pathOf 所回之相對路徑, 一律以呼叫當時之工作目錄解析: 比對與寫檔晚於案例之執行, 其間切換工作目錄不影響讀寫位置
+    //  交給 writeFile 者為絕對路徑; 交給 compareBuf 與自訂 match 者仍為 pathOf 之原字串(紀錄之 baselinePath 供 acceptPendingShots 以 root 解析)
+    let cwd0 = cwdAtCall()
+    let at = (p) => pathAtCall(p, cwd0)
     let mode = rd.read('mode')
     let lang = rd.read('lang')
     let name = rd.read('name')
@@ -161,7 +169,7 @@ function runCase(opt) {
             matchOpt[k] = v
         }
     }
-    let match = rd.read('match') || (Object.keys(matchOpt).length > 0 ? (b, p, l) => assertBaselineMatch(b, p, l, matchOpt) : assertBaselineMatch)
+    let match = rd.read('match') || ((b, p, l) => matchBaselineAt(cwd0, b, p, l, matchOpt))
     if (mode !== 'regen' && mode !== 'compare') {
         throw new Error('runBaselineCase: invalid opt.mode: must be one of regen, compare')
     }
@@ -249,7 +257,7 @@ function runCase(opt) {
                         reason = 'changed→keepSame'
                     }
                     else {
-                        let d = gate.decideWrite(s.buf, base)
+                        let d = gate.decideWrite(s.buf, at(base))
                         if (!d.write) {
                             out.kept.push(s.key)
                             log(`  [keep] ${lang}-${s.key} (${d.reason})`)
@@ -258,19 +266,19 @@ function runCase(opt) {
                         reason = d.reason
                     }
                 }
-                let target = gate ? gate.outPath(base) : base
+                let target = at(gate ? gate.outPath(base) : base)
                 if (!keep.keepSame) {
                     writeFile(target, s.buf)
                     finish(s, reason, { written: true, reason: '' })
                     continue
                 }
                 //保留上限已於開案時定案(keep): 由 maxDiffPixels 交下(可為小數, keepMaxDiff 只收整數), env 給空物件使其不再依環境變數改變
-                let pm = writeBaselineIfChanged(s.buf, base, {
+                let pm = writeBaselineIfChanged(s.buf, at(base), {
                     outPath: target,
                     keepSame: true,
                     env: {},
                     transient: isTransient(s.key),
-                    toCompare: compareBuf ? (b, p) => compareBuf(b, p, ctx) : null,
+                    toCompare: compareBuf ? (b) => compareBuf(b, base, ctx) : null,
                     maxDiffPixels: keep.keepMaxDiff,
                     threshold,
                     writeFile,
@@ -294,7 +302,7 @@ function runCase(opt) {
             let label = null
             try {
                 let p = pathOf(lang, s.key)
-                let b = compareBuf && fs.existsSync(p) ? await compareBuf(s.buf, p, ctx) : s.buf
+                let b = compareBuf && fs.existsSync(at(p)) ? await compareBuf(s.buf, p, ctx) : s.buf
                 label = labelOf(lang, s.key)
                 if (col) {
                     //以單張標記判定此張是否已自行記錄(等待期間他處之紀錄不混淆)

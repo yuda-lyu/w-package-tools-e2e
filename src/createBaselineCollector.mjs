@@ -6,6 +6,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isstr from 'wsemi/src/isstr.mjs'
+import pathAtCall, { cwdAtCall } from './pathAtCall.mjs'
 
 
 //目前作用中之案例範圍(以非同步脈絡界定; 同一行程內並行之案例互不混入)
@@ -131,9 +132,11 @@ function detailText(r) {
  * @param {String} [opt.caseKey=''] 輸入案例鍵字串(彙整訊息與清單檔名用)，非字串視為未給，預設''
  * @param {Boolean} [opt.enabled] 輸入是否啟用布林值，非布林(含未給、null)時依環境變數E2E_COLLECT==='1'
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，非物件或為陣列視為未給，預設process.env
- * @param {String} [opt.pendingDir='./testPending'] 輸入案例清單之預設目錄字串(寫入目標，嚴格)，給了而非非空字串或含NUL即拋錯；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設'./testPending'
+ * @param {String} [opt.pendingDir='./testPending'] 輸入案例清單之預設目錄字串(寫入目標，嚴格)，相對路徑以建立當時之工作目錄解析，給了而非非空字串或含NUL即拋錯；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設'./testPending'
  * @param {Boolean} [opt.manifest=true] 輸入有不符時是否寫案例清單布林值，非布林視為未給，預設true
  * @param {Function} [opt.log=console.log] 輸入輸出函數，未給取console.log，給了而非函數則不輸出，預設console.log
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.caseKey、opt.env、opt.enabled、opt.manifest無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳收集器物件{caseKey,enabled,open,runId,records,add(rec),mismatches(),summary(),flush(),attach(err),deferIfMismatch(),run(fn)}
  * @example
  *
@@ -160,6 +163,7 @@ function createBaselineCollector(opt = {}) {
     catch (err) {
         throw new Error(`createBaselineCollector: ${err.message}`)
     }
+    let cwd0 = cwdAtCall() //pendingDir 於建立當時定案: 清單於案例末才寫, 其間切換工作目錄不影響落點
     let caseKey = rd('caseKey', '', isstr, 'a string', '\'\'')
     let env = rd('env', process.env, (v) => v !== null && typeof v === 'object' && !Array.isArray(v), 'an object', 'process.env')
     let enabled = rd('enabled', undefined, isbol, 'a boolean')
@@ -201,24 +205,30 @@ function createBaselineCollector(opt = {}) {
         if (!manifest || mm.length === 0) {
             return []
         }
-        let dirs = [...new Set(mm.filter((r) => r.stem).map((r) => path.dirname(r.stem)))]
-        if (dirs.length === 0) {
-            dirs = [pendingDir]
+        //dirs: 顯示用之原字串與實際位置(證據之相對路徑以其紀錄之 cwd 解析, 未記者以建立當時之工作目錄)
+        let dirs = new Map()
+        let addDir = (dir, cwd) => {
+            let abs = pathAtCall(dir, isstr(cwd) ? cwd : cwd0)
+            dirs.set(`${dir}\n${abs}`, { dir, abs })
+        }
+        mm.filter((r) => r.stem).forEach((r) => addDir(path.dirname(r.stem), r.cwd))
+        if (dirs.size === 0) {
+            addDir(pendingDir, cwd0)
         }
         let firstErr = records.find((r) => r.status === 'error')
-        let data = { caseKey, outcome, error: err ? getErrorMessage(err) : (firstErr ? String(firstErr.message || '') : null), cwd: process.cwd(), records }
+        let data = { caseKey, outcome, error: err ? getErrorMessage(err) : (firstErr ? String(firstErr.message || '') : null), cwd: cwd0, records }
         let text = JSON.stringify(data, null, 2)
         let ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 23)
         let out = []
         let fails = []
-        for (let dir of dirs) {
+        for (let { dir, abs } of dirs.values()) {
             try {
-                fs.mkdirSync(dir, { recursive: true })
+                fs.mkdirSync(abs, { recursive: true })
                 for (let n = 0; ; n++) {
-                    let fp = path.join(dir, `${safeName(caseKey || 'case')}__${ts}${n > 0 ? `-${n}` : ''}__collect.json`)
+                    let fn = `${safeName(caseKey || 'case')}__${ts}${n > 0 ? `-${n}` : ''}__collect.json`
                     try {
-                        fs.writeFileSync(fp, text, { flag: 'wx' })
-                        out.push(fp)
+                        fs.writeFileSync(path.join(abs, fn), text, { flag: 'wx' })
+                        out.push(path.join(dir, fn))
                         break
                     }
                     catch (e) {

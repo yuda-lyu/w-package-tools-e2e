@@ -24,6 +24,8 @@ import { killIfSame, listProcessTable } from './reapShardProcesses.mjs'
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串(非空字串)，決定查詢監聽者之指令與給了opt.exec時之下殺指令，預設process.platform；預設之下殺(未給opt.exec)依實際之process.platform，不受此值影響；非非空字串視為未給
  * @param {Number} [opt.timeout=10000] 輸入每個子指令之逾時毫秒數(大於0且不超過2147483647之數字或十進位數字字串)，查詢與下殺皆用，於exit/signal處理器內呼叫時宜給較短值，非預期之輸入視為未給，預設10000
  * @param {Array} [opt.exclude=[process.pid]] 輸入不殺之PID(整數或其十進位數字字串)陣列，預設[process.pid]；給了而非陣列或含非PID之元素者於下殺前拋錯(保護清單不得靜默改用預設)
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{pids,killed}，pids為查得之監聽PID字串陣列(監聽者或行程表查詢失敗時為null，呼叫端不得當成無人)，killed為已下殺成功之PID字串陣列
  * @example
  *

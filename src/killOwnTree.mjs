@@ -18,6 +18,8 @@ import isChildAlive from './isChildAlive.mjs'
  * @param {Function} [opt.exec] 輸入同步執行指令函數(測試替身)，格式為(cmd, { stdio, timeout, windowsHide })=>any，僅platform為'win32'時使用，未給(或非函數)時以wsemi之execProcessKillPid(useSync: true)下殺
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串，預設process.platform
  * @param {Function} [opt.killGroup] 輸入殺行程群組函數，預設process.kill(-pid,'SIGKILL')
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Boolean} 回傳是否有下殺
  * @example
  *

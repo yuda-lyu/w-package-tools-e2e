@@ -30,6 +30,8 @@ function stepError(step, instRoot, msg) {
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給，其餘非一般物件如陣列、函數、類別實例視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {Number} [opt.depth=Infinity] 輸入遞迴深度(不小於1之整數或Infinity)，1為只列第一層，非預期視為未給，預設Infinity
  * @param {Boolean} [opt.meta=true] 輸入檔案是否記錄大小與修改時間布林值，非布林視為未給，預設true
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{dir,exists,entries}，entries之鍵為相對路徑，值為'd'(目錄)、'l'(連結)或檔案之`大小:修改時間`(meta為false時為'f')
  */
 export function snapshotLinkTarget(dir, opt = {}) {
@@ -202,6 +204,8 @@ function moveFilesNoOverwrite(from, to) {
  * @param {Array} [opt.targets=[]] 輸入連結目標陣列(保護清單，嚴格；靜默改為[]會略過連結目標之回驗)，元素為{path,depth,meta,allowAdded,expect,optional}，depth、meta同snapshotLinkTarget，allowAdded為true時多出之項不算不完好，expect為先前之快照(snapshotLinkTarget之回傳；undefined、null為未給，以拆連結前當下之快照為準；其他不是快照形狀者即拋錯)，未給expect而path不存在、或expect之exists為false者即拋錯，optional恰為true時允許之；給了而非陣列即拋錯
  * @param {Function} [opt.rmDir] 輸入遞迴刪除函數(dir)，預設為wsemi之fsDeleteFolderSafe(占用類錯誤重試33次、總等待約28秒，失敗以chkFsResult拋錯)，僅供測試注入，非函數視為未給
  * @param {Function} [opt.log=console.log] 輸入輸出函數，非函數視為未給，預設console.log
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.log無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{instRoot,links,moved}，links為已拆除之連結相對路徑陣列，moved為已搬回之檔案路徑陣列
  * @example
  *

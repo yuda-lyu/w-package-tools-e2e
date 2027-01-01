@@ -4,6 +4,7 @@ import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
 import sep from 'wsemi/src/sep.mjs'
 import findOrphanBaselines from './findOrphanBaselines.mjs'
+import pathAtCall from './pathAtCall.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
@@ -51,7 +52,7 @@ function readFlag(argv, flag) {
  * 與mocha REGEN型專案一致(2026-09-28前直跑型專案之產製端從不執行只比對案例)。
  * 孤兒檢查：給pathOf(或由runBaselineCase經usePathOf告知)時，finalize()以findOrphanBaselines靜態比對宣告圖鍵與標準圖目錄，有孤兒即拋錯並列出。
  * --write-mode：all(預設，全寫)、missing(只寫標準圖不存在者，追加案例用)、changed(只寫與現行標準圖差異超過容差或尺寸不同者，避免重寫已審過之圖)。
- * E2E_BASELINE_OUT_DIR：有值時寫檔改導至該目錄(等價驗證用)，比對端讀取之標準圖路徑不受影響；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)。
+ * E2E_BASELINE_OUT_DIR：有值時寫檔改導至該目錄(等價驗證用)，比對端讀取之標準圖路徑不受影響；相對路徑以建立當時之工作目錄解析，outPath()據以回傳絕對路徑(outDir仍為原字串)；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)。
  * 已知缺陷：runBaselineCase於已知缺陷分支自動呼叫noteKnownDefect(lang,caseName,{keys,message,ref})，記下因缺陷未產之圖鍵(keys省略或null代表整案未產)；
  * finalize()不再把這類--names項目當成未命中(整案缺陷：該案被選中之全部項目；部分缺陷：命中keys所列缺陷步圖鍵之項目)，改於有紀錄時先以log印出「已知缺陷未產」摘要並回傳{knownDefects}；
  * 前段圖鍵由noteProduced判已產，不因缺陷步而放過；案例根本未執行(沒有紀錄)者仍視為未命中。自寫包裝若不經runBaselineCase須自行呼叫noteKnownDefect
@@ -67,6 +68,8 @@ function readFlag(argv, flag) {
  * @param {Number} [opt.maxDiffPixels=100] 輸入write-mode為changed時容許之真不同像素數(不小於0之有限數字)，非預期(含Infinity)視為未給，預設100
  * @param {Function} [opt.pathOf] 輸入標準圖路徑函數(lang,key)=>路徑字串，供孤兒檢查；非函數視為未給；省略時由runBaselineCase首次產製時經usePathOf告知，皆無則不檢查孤兒
  * @param {Function} [opt.log=console.log] 輸入輸出函數，finalize()有已知缺陷紀錄時用以印摘要，未給取console.log，給null(或非函數)代表不印
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.argv、opt.env、opt.idPattern、opt.outDirEnv、opt.pathOf無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳篩選器物件{filtered,langs,writeMode,outDir,casesFor(lang),shouldWrite(lang,caseName,stageKey),noteProduced(lang,caseName,stageKey),noteKnownDefect(lang,caseName,opt),decideWrite(buf,baselinePath),outPath(baselinePath),usePathOf(fn),orphans(),finalize(),describe()}；finalize()通過時回傳{knownDefects:[{lang,name,keys,message,ref}]}
  * @example
  *
@@ -153,6 +156,7 @@ function createBaselineGate(opt = {}) {
             throw new Error(msg)
         }
     }
+    let outDirAbs = pathAtCall(outDir) //輸出目錄於建立當時定案: 寫檔晚於案例之執行, 其間切換工作目錄不影響落點; 對外之 outDir 仍為原字串
 
     //--names
     let tokens = readFlag(argv, '--names')
@@ -393,7 +397,7 @@ function createBaselineGate(opt = {}) {
     }
 
     function outPath(baselinePath) {
-        return outDir ? path.join(outDir, path.basename(baselinePath)) : baselinePath
+        return outDirAbs ? path.join(outDirAbs, path.basename(baselinePath)) : baselinePath
     }
 
     //由 runBaselineCase 告知標準圖路徑函數(建立篩選器時未給 pathOf 者)

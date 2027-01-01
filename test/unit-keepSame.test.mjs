@@ -240,10 +240,16 @@ describe('有變更才改寫(keepSame)', function() {
 
         it('[K13] compareBuf 兩端共用: 產製端以之判定保留, 比對端以覆蓋後影像交 match(標準圖不存在時不呼叫)', async function() {
             seed('flow-eng-E2E-001-1-clock')
-            let overlay = async (b, p) => fs.readFileSync(p)
+            let shot = png(300, 200, 150)
+            let genCalls = []
+            let overlay = async (b, p, ctx) => {
+                genCalls.push([b === shot, path.basename(p), ctx.mode])
+                return fs.readFileSync(p)
+            }
             let logs = []
-            let r = await runBaselineCase(caseOpt(logs, { 'E2E-001-1-clock': png(300, 200, 150) }, { env: { E2E_BASELINE_KEEP_SAME: '1' }, compareBuf: overlay }))
+            let r = await runBaselineCase(caseOpt(logs, { 'E2E-001-1-clock': shot }, { env: { E2E_BASELINE_KEEP_SAME: '1' }, compareBuf: overlay }))
             assert.strict.deepStrictEqual(r.kept, ['E2E-001-1-clock'])
+            assert.strict.deepStrictEqual(genCalls, [[true, 'flow-eng-E2E-001-1-clock.png', 'regen']])
             let seen = []
             let cmpCalls = []
             await runBaselineCase(caseOpt([], { 'E2E-001-1-clock': png(300, 200, 150), 'E2E-001-9-none': BASE }, {

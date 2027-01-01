@@ -51,6 +51,8 @@ function newestFile(root, rel, ignore) {
  * @param {String} [opt.distDir='dist'] 輸入建置輸出目錄字串(相對projRoot或絕對)，預設'dist'
  * @param {Array} [opt.ignore=[]] 輸入不計入之路徑樣式RegExp陣列，以「目錄參數原字串/相對路徑」(正斜線，例如'src/assets/x.png')比對；帶g或y旗標者以去除該兩旗標之複本比對(兩者會使比對自上次命中處續找而漏判)，不改動傳入之物件(含lastIndex)，預設[]
  * @param {Function} [opt.log=console.warn] 輸入告警輸出函數，預設console.warn；傳null不印
+ * @param {Boolean} [opt.debug=false] 輸入是否輸出警告布林值，須恰為true才生效；本函數各鍵無效時逕用預設，目前無會輸出警告之鍵，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{stale,reason,srcNewest,distNewest}，stale為true(過期或dist不存在)、false(未過期)或null(無從判定)；reason為'stale'、'ok'、'no-dist'、'no-src'、'error'；srcNewest／distNewest為{file,mtimeMs}或null
  * @example
  *

@@ -18,6 +18,8 @@ export let resolvedBasePorts = new Set()
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env
  * @param {String} [opt.offsetEnv='E2E_PORT_OFFSET'] 輸入位移之環境變數名稱字串，預設'E2E_PORT_OFFSET'
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Number} 回傳實際埠
  * @example
  *

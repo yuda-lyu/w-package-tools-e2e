@@ -31,6 +31,8 @@ export let PORT_QUERY_TIMEOUT_MS = 60000
  * @param {Number} [opt.timeout=10000] 輸入每個子指令之逾時毫秒數，預設10000
  * @param {Boolean} [opt.useBoth=false] 輸入Windows下netstat有查到時是否仍以Get-NetTCPConnection再查並取聯集，為true時Get-NetTCPConnection失敗即回傳null，預設false
  * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，傳入凍結之事件物件{ type, ... }，type為'run'、'result'、'settle'，失敗之訊息為settle事件之msg，預設null
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Array|null} 回傳PID字串陣列(去重、由小到大)，無人回傳[]，查詢失敗回傳null
  * @example
  *

@@ -154,6 +154,8 @@ export function killIfSame(target, kill, ctx = {}) {
  * @param {Function} [opt.exec] 輸入同步執行子指令函數，格式為(prog, args, { src, timeout, maxBuffer })=>{ status, stdout, error }(與child_process.spawnSync同形，stdout為wsemi execProcessList所定之行程表輸出)，src為'powershell'(win32)或'ps'(其他)，預設為wsemi內建執行函數(不經shell、隱藏視窗、帶逾時)
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串，預設process.platform
  * @param {Number} [opt.timeout=60000] 輸入該子指令之逾時毫秒數(1至2147483647之整數)，預設60000
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Array|null} 回傳行程陣列，元素為{pid,ppid,startMs,image}；查詢失敗或查無任何行程回傳null(呼叫端不得把null當成無行程)
  * @example
  *
@@ -417,6 +419,8 @@ export function fmtKillRecord(rec) {
  * @param {Number} [opt.selfPid=process.pid] 輸入本行程PID，預設process.pid
  * @param {Number} [opt.parentPid=process.ppid] 輸入本行程之父PID，預設process.ppid
  * @param {Function} [opt.log] 輸入輸出函數，預設不輸出
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{tableOk,kills,skipped}，kills元素為{pid,image,startMs,start,basis,phase,result}，skipped元素為{pid,image,startMs,start,reason,phase,port}，reason為'protected'、'no-evidence'
  * @example
  *

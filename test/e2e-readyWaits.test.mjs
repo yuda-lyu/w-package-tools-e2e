@@ -9,6 +9,7 @@ import captureStable from '../src/captureStable.mjs'
 import captureStableWithBox from '../src/captureStableWithBox.mjs'
 import waitStyleSheets from '../src/waitStyleSheets.mjs'
 import waitScrollIdle from '../src/waitScrollIdle.mjs'
+import { leakForms } from './tools/leakForms.mjs'
 
 
 //截圖就緒條件(真 Chromium):
@@ -202,11 +203,11 @@ describe('截圖就緒: 樣式表載入(使用端之回饋)', function() {
         assert.strict.deepStrictEqual([r2.pending.length, r2.failed.map((h) => h.replace(/^.*\//, ''))], [0, ['404.css', 'reset.css']])
     })
 
-    it('[RS-12] 訊息中之網址經遮罩(查詢秘密值不外露); 注入函數非函數時視為未給(K3, 不拋 TypeError)', async function() {
+    it('[RS-12] 訊息中之網址只留來源與路徑(查詢值不外露); 注入函數非函數時視為未給(K3, 不拋 TypeError)', async function() {
         await addLink('/held.css?token=SECRET123&v=1')
         await assert.rejects(captureStable(page, { initialWaitMs: 0, strict: true, styleTimeoutMs: 300 }), (err) => {
-            assert.strict.ok(!err.message.includes('SECRET123'), err.message)
-            assert.strict.match(err.message, /held\.css\?token=\*\*\*&v=1/)
+            assert.strict.match(err.message, /仍載入中 1 個: http:\/\/127\.0\.0\.1:\d+\/held\.css; 載入失敗/)
+            assert.strict.deepStrictEqual(leakForms(err, ['SECRET123', 'v=1']), [])
             return true
         })
         //waitStylesFn 非函數 → 用預設(仍等樣式表並依 strict 拋錯, 而非 TypeError)

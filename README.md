@@ -28,78 +28,78 @@ Playwright之e2e測試與標準圖比對共用工具
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
 | WPackageToolsE2e.chromiumLaunchArgs |  | 確定性渲染之Chromium啟動旗標(六旗標＋語系旗標＋關閉平滑捲動旗標，共八項)，供像素比對之截圖使用 |
-| WPackageToolsE2e.launchBrowser | [opt], [opt.headless], [opt.args], [opt.lang], [opt.autoInstall], [opt.installDeps], [opt.installTimeout] | 以確定性渲染旗標啟動無頭Chromium，為e2e測試端、標準圖產製端與探測腳本之唯一啟動出口 |
-| WPackageToolsE2e.captureStable | page, [opt], [opt.maxRetries], [opt.intervalMs], [opt.initialWaitMs], [opt.strict], [opt.strictDefault], [opt.settle], [opt.beforeShots], [opt.freezeSvg], [opt.waitStyles], [opt.styleTimeoutMs], [opt.waitStylesFn], [opt.waitFonts], [opt.maskImgSmil], [opt.imgSmilFill], [opt.smilRectBasis], [opt.shotOpts], [opt.maskFn] | 標準圖截圖之唯一入口：先排除「還沒穩定」與「穩定到錯的狀態」兩類成因，再連拍至相鄰兩張完全相同才回傳 |
+| WPackageToolsE2e.launchBrowser | [opt], [opt.headless], [opt.args], [opt.lang], [opt.autoInstall], [opt.installDeps], [opt.installTimeout], [opt.debug], [opt.funLog] | 以確定性渲染旗標啟動無頭Chromium，為e2e測試端、標準圖產製端與探測腳本之唯一啟動出口 |
+| WPackageToolsE2e.captureStable | page, [opt], [opt.maxRetries], [opt.intervalMs], [opt.initialWaitMs], [opt.strict], [opt.strictDefault], [opt.settle], [opt.beforeShots], [opt.freezeSvg], [opt.waitStyles], [opt.styleTimeoutMs], [opt.waitStylesFn], [opt.waitFonts], [opt.maskImgSmil], [opt.imgSmilFill], [opt.smilRectBasis], [opt.shotOpts], [opt.maskFn], [opt.debug], [opt.funLog] | 標準圖截圖之唯一入口：先排除「還沒穩定」與「穩定到錯的狀態」兩類成因，再連拍至相鄰兩張完全相同才回傳 |
 | WPackageToolsE2e.captureStableWithBox | page, target, [opt], [opt.mask], [opt.clampTo], [opt.guardSmall], [opt.allowNoBox], [opt.coverCheck], [opt.boxOpts], [opt.scrollTimeoutMs], [opt.scrollTall], [opt.waitScrollIdle], [opt.scrollIdleTimeoutMs], [opt.waitScrollIdleFn], [opt.preWaitMs], [opt.capture], [opt.shotOpts], [opt.styleTimeoutMs] | 全頁穩定截圖並以紅框標注本張之觀看或操作區(截圖後以sharp合成，不注入DOM)，可另遮黑非決定性區域 |
-| WPackageToolsE2e.itemsUnionBox | itemSel, [opt], [opt.within], [opt.scroll], [opt.fit], [opt.inkPad], [opt.graphics], [opt.graphicAreas] | 紅框「可見項目之聯集」之量測型目標：清單、樹、選單、訊息時間軸、工具列上之項目、一行訊息文字等，框實際有內容之項目而非整欄/整區 |
-| WPackageToolsE2e.waitAlertGone | page, [opt], [opt.sel], [opt.timeout] | 等提示浮窗(wsemi domAlert，即 w-component-vue WAlert／vo.$alert；元素 id 以 alt- 開頭)全部消失 |
-| WPackageToolsE2e.withAlertHeld | page, opt, opt.text, [opt.count], [opt.selector], [opt.timeout], run | 停住會自行關閉之提示(wsemi domAlert，即w-component-vue WAlert／vo.$alert)後執行截圖，截圖後還原 |
+| WPackageToolsE2e.itemsUnionBox | itemSel, [opt], [opt.within], [opt.scroll], [opt.fit], [opt.inkPad], [opt.graphics], [opt.graphicAreas], [opt.debug], [opt.funLog] | 紅框「可見項目之聯集」之量測型目標：清單、樹、選單、訊息時間軸、工具列上之項目、一行訊息文字等，框實際有內容之項目而非整欄/整區 |
+| WPackageToolsE2e.waitAlertGone | page, [opt], [opt.sel], [opt.timeout], [opt.debug], [opt.funLog] | 等提示浮窗(wsemi domAlert，即 w-component-vue WAlert／vo.$alert；元素 id 以 alt- 開頭)全部消失 |
+| WPackageToolsE2e.withAlertHeld | page, opt, opt.text, [opt.count], [opt.selector], [opt.timeout], [opt.debug], [opt.funLog], run | 停住會自行關閉之提示(wsemi domAlert，即w-component-vue WAlert／vo.$alert)後執行截圖，截圖後還原 |
 | WPackageToolsE2e.canvasInkRects | page, rects, [opt], [opt.canvas], [opt.alpha], [opt.bg], [opt.trimY], [opt.debug], [opt.funLog] | 畫布(canvas)目標之實際墨跡範圍：逐矩形讀其所在 canvas 之像素，回傳矩形內實際有墨跡之最小外接矩形(視窗座標) |
-| WPackageToolsE2e.stepShots | page, opt, opt.capture, opt.before, opt.act, [opt.ready], opt.after, [opt.beforeOpt], [opt.afterOpt] | 「每步兩張」之單步：操作前框住將被操作之元素整顆 → 執行操作 → 等反應就緒 → 框住有反應之內容 |
+| WPackageToolsE2e.stepShots | page, opt, opt.capture, opt.before, opt.act, [opt.ready], opt.after, [opt.beforeOpt], [opt.afterOpt], [opt.debug], [opt.funLog] | 「每步兩張」之單步：操作前框住將被操作之元素整顆 → 執行操作 → 等反應就緒 → 框住有反應之內容 |
 | WPackageToolsE2e.maskRegions | buf, rects, [color] | 對截圖buffer之指定矩形填色(截圖後以sharp合成，不改動被測頁DOM) |
 | WPackageToolsE2e.overlayRegions | buf, rects, refBuf | 以參考圖refBuf同座標之內容覆蓋截圖buffer之指定矩形(貼圖覆蓋，取代填黑) |
 | WPackageToolsE2e.overlayImageAt | buf, overlayBuf, left, top | 把一張已裁切成區域尺寸之小圖overlayBuf貼到截圖buffer之(left,top)，超出buffer邊界之部分自動裁切(left或top為負者，小圖之左緣或上緣被裁掉，其餘部分位置不變) |
 | WPackageToolsE2e.cropRegion | buf, rect | 自截圖buffer裁切指定矩形落在圖內之部分，供把動態區域存成參考小圖 |
 | WPackageToolsE2e.pixelmatchOpt |  | 比對端pixelmatch之判定選項(凍結物件)，為本套件所有以pixelmatch計差異像素之處之唯一預設來源 |
-| WPackageToolsE2e.assertBaselineMatch | buf, baselinePath, [label], [opt], [opt.maxDiffPixels], [opt.threshold], [opt.pendingDir], [opt.headroomRatio], [opt.warn], [opt.collect] | 截圖與標準圖比對(反鋸齒感知之像素比對加容差)，不一致時保留三聯組證據後拋錯 |
+| WPackageToolsE2e.assertBaselineMatch | buf, baselinePath, [label], [opt], [opt.maxDiffPixels], [opt.threshold], [opt.pendingDir], [opt.headroomRatio], [opt.warn], [opt.collect], [opt.debug], [opt.funLog] | 截圖與標準圖比對(反鋸齒感知之像素比對加容差)，不一致時保留三聯組證據後拋錯 |
 | WPackageToolsE2e.typeIntoInput | page, locator, value | 以真人鍵盤輸入文字至輸入框(Pattern D)，供Vue v-model等受控輸入框 |
 | WPackageToolsE2e.typeIntoNthInput | page, idx, value | 以真人鍵盤輸入文字至頁面第idx個input(Pattern D，與typeIntoInput同機制)，供無穩定選擇器之表單 |
-| WPackageToolsE2e.waitUntilExist | page, label, fn, [opt], [opt.timeout], [opt.arg], [opt.polling] | 偵測驅動之等待：每步驟先偵測對象存在或就緒再進下一步，逾時即拋錯(代表真實異常，而非固定等待不夠) |
-| WPackageToolsE2e.pollUntil | label, fn, [opt], [opt.timeout], [opt.interval], [opt.attemptTimeout] | 測試行程端之偵測驅動等待：反覆執行判斷函數直到回傳truthy，逾時即拋錯(代表真實異常，而非固定等待不夠) |
+| WPackageToolsE2e.waitUntilExist | page, label, fn, [opt], [opt.timeout], [opt.arg], [opt.polling], [opt.debug], [opt.funLog] | 偵測驅動之等待：每步驟先偵測對象存在或就緒再進下一步，逾時即拋錯(代表真實異常，而非固定等待不夠) |
+| WPackageToolsE2e.pollUntil | label, fn, [opt], [opt.timeout], [opt.interval], [opt.attemptTimeout], [opt.debug], [opt.funLog] | 測試行程端之偵測驅動等待：反覆執行判斷函數直到回傳truthy，逾時即拋錯(代表真實異常，而非固定等待不夠) |
 | WPackageToolsE2e.waitStyleSheets | page, [opt], [opt.timeout], [opt.debug], [opt.funLog] | 截圖就緒條件之一：等頁面上之樣式表(&lt;link rel=stylesheet>)載入完成，並回報仍未載入與載入失敗者(本函數不拋錯，由呼叫端決定) |
 | WPackageToolsE2e.waitScrollIdle | page, [opt], [opt.timeout], [opt.quietFrames], [opt.debug], [opt.funLog] | 等頁面上進行中之捲動(平滑捲動動畫、JS逐格捲動)結束：連續quietFrames個動畫影格內任何元素(含文件本身)皆無scroll事件即視為靜止；本函數不拋錯 |
-| WPackageToolsE2e.collectDomText | page, [opt], [opt.sep], [opt.maxLen] | 收集頁面DOM之文字節點內容(略過SCRIPT、STYLE、NOSCRIPT)，以分隔字串串接，供語意斷言失敗時印出頁面內容 |
+| WPackageToolsE2e.collectDomText | page, [opt], [opt.sep], [opt.maxLen], [opt.debug], [opt.funLog] | 收集頁面DOM之文字節點內容(略過SCRIPT、STYLE、NOSCRIPT)，以分隔字串串接，供語意斷言失敗時印出頁面內容 |
 | WPackageToolsE2e.pageHasText | page, text | 判斷頁面DOM是否有某個文字節點含指定字串(略過SCRIPT、STYLE、NOSCRIPT) |
-| WPackageToolsE2e.assertTextSpec | page, spec, [opt], [opt.label] | 以spec衍生之期望文字斷言頁面：mode為'text'時頁面須含value，'absentText'時頁面不得含value；不符即拋出斷言錯誤並附頁面文字供診斷 |
+| WPackageToolsE2e.assertTextSpec | page, spec, [opt], [opt.label], [opt.debug], [opt.funLog] | 以spec衍生之期望文字斷言頁面：mode為'text'時頁面須含value，'absentText'時頁面不得含value；不符即拋出斷言錯誤並附頁面文字供診斷 |
 | WPackageToolsE2e.waitColResizeOverlay | page, [opt], [opt.timeout], [opt.debug], [opt.funLog] | 【w-component-vue】等WDrawer拖曳分隔條(cursor:col-resize)之覆蓋層opacity變為1 |
 | WPackageToolsE2e.waitDrawerReady | page, [opt], [opt.timeout], [opt.selector], [opt.debug], [opt.funLog] | 【w-component-vue】等WDrawer抽屜到達穩定態(opened或hidden)才放行 |
-| WPackageToolsE2e.probeStuckTooltip | page, [opt], [opt.rootSel], [opt.createError] | 【w-component-vue】截圖前偵測提示框殘留(captureStable之beforeShots掛鉤)：captureStable已將游標移至(0,0)並初始等待後，仍顯示之hover型提示框(w-component-vue WTooltip mode='tooltip')必為殘留， |
-| WPackageToolsE2e.resetAgGridScroll | page, [opt], [opt.settleMs] | 【ag-grid】把表格水平捲動歸零並稍候，使欄位重排(例如切換編輯模式)後之視圖確定 |
-| WPackageToolsE2e.rowBoxSel | rowIndex, [opt], [opt.scope], [opt.order] | 【ag-grid】框「整列」用之選擇器陣列：一列跨pinned-left與center兩容器(勾選框欄在pinned-left)， |
-| WPackageToolsE2e.gridContentBox | gridSel, [opt], [opt.noRowsSel], [opt.noRowsPad] | 【ag-grid】紅框「表格內容」之量測型目標：標頭(含浮動篩選列) ∪ 可見資料列，夾在表格框內；無資料列時改取標頭 ∪「無資料」訊息(外擴 INK_PAD) |
-| WPackageToolsE2e.waitGridIdle | page, [opt], [opt.stableMs], [opt.intervalMs], [opt.timeout], [opt.scope], [opt.requireSelector], [opt.rowIndex], [opt.minCells], [opt.requireScrollLeftZero] | 【ag-grid】等表格靜止：以「內容簽章＋版面幾何」每intervalMs取樣一次，連續stableMs毫秒完全相同才放行 |
-| WPackageToolsE2e.getE2eMode | [opt], [opt.argv], [opt.env], [opt.guard] | 判定e2e執行模式：是否為標準圖產製(regen)、是否處於診斷環境、截圖是否採strict |
-| WPackageToolsE2e.createBaselineGate | opt, opt.langs, opt.cases, [opt.argv], [opt.env], [opt.idPattern], [opt.outDirEnv], [opt.threshold], [opt.maxDiffPixels], [opt.pathOf], [opt.log] | 建立標準圖產製之篩選器：解析--names、--langs、--write-mode與E2E_BASELINE_OUT_DIR，於「截圖之前」決定要跑哪些案例、寫哪些階段圖 |
-| WPackageToolsE2e.findOrphanBaselines | opt, opt.cases, opt.langs, opt.pathOf, [opt.idPattern] | 依案例宣告找出標準圖目錄中之孤兒圖(靜態比對宣告，與實際執行了哪些案例無關) |
-| WPackageToolsE2e.runBaselineCase | opt, opt.mode, opt.lang, opt.name, opt.launch, opt.run, opt.pathOf, [opt.openPage], [opt.prepare], [opt.beforeRun], [opt.semantic], [opt.verify], [opt.afterCase], [opt.labelOf], [opt.gate], [opt.stages], [opt.defectStages], [opt.compareOnly], [opt.allowEmpty], [opt.compareAll], [opt.onKnownDefect], [opt.match], [opt.writeFile], [opt.log], [opt.collect], [opt.pendingDir], [opt.keepSame], [opt.keepMaxDiff], [opt.transient], [opt.compareBuf], [opt.maxDiffPixels], [opt.threshold], [opt.env] | 單一案例之標準圖管線：產製端(regen)與比對端(compare)呼叫同一函數，使兩端之瀏覽器取得、每案fresh、前置、執行、語意斷言與順序逐項對稱 |
+| WPackageToolsE2e.probeStuckTooltip | page, [opt], [opt.rootSel], [opt.createError], [opt.debug], [opt.funLog] | 【w-component-vue】截圖前偵測提示框殘留(captureStable之beforeShots掛鉤)：captureStable已將游標移至(0,0)並初始等待後，仍顯示之hover型提示框(w-component-vue WTooltip mode='tooltip')必為殘留， |
+| WPackageToolsE2e.resetAgGridScroll | page, [opt], [opt.settleMs], [opt.debug], [opt.funLog] | 【ag-grid】把表格水平捲動歸零並稍候，使欄位重排(例如切換編輯模式)後之視圖確定 |
+| WPackageToolsE2e.rowBoxSel | rowIndex, [opt], [opt.scope], [opt.order], [opt.debug], [opt.funLog] | 【ag-grid】框「整列」用之選擇器陣列：一列跨pinned-left與center兩容器(勾選框欄在pinned-left)， |
+| WPackageToolsE2e.gridContentBox | gridSel, [opt], [opt.noRowsSel], [opt.noRowsPad], [opt.debug], [opt.funLog] | 【ag-grid】紅框「表格內容」之量測型目標：標頭(含浮動篩選列) ∪ 可見資料列，夾在表格框內；無資料列時改取標頭 ∪「無資料」訊息(外擴 INK_PAD) |
+| WPackageToolsE2e.waitGridIdle | page, [opt], [opt.stableMs], [opt.intervalMs], [opt.timeout], [opt.scope], [opt.requireSelector], [opt.rowIndex], [opt.minCells], [opt.requireScrollLeftZero], [opt.debug], [opt.funLog] | 【ag-grid】等表格靜止：以「內容簽章＋版面幾何」每intervalMs取樣一次，連續stableMs毫秒完全相同才放行 |
+| WPackageToolsE2e.getE2eMode | [opt], [opt.argv], [opt.env], [opt.guard], [opt.debug], [opt.funLog] | 判定e2e執行模式：是否為標準圖產製(regen)、是否處於診斷環境、截圖是否採strict |
+| WPackageToolsE2e.createBaselineGate | opt, opt.langs, opt.cases, [opt.argv], [opt.env], [opt.idPattern], [opt.outDirEnv], [opt.threshold], [opt.maxDiffPixels], [opt.pathOf], [opt.log], [opt.debug], [opt.funLog] | 建立標準圖產製之篩選器：解析--names、--langs、--write-mode與E2E_BASELINE_OUT_DIR，於「截圖之前」決定要跑哪些案例、寫哪些階段圖 |
+| WPackageToolsE2e.findOrphanBaselines | opt, opt.cases, opt.langs, opt.pathOf, [opt.idPattern], [opt.debug], [opt.funLog] | 依案例宣告找出標準圖目錄中之孤兒圖(靜態比對宣告，與實際執行了哪些案例無關) |
+| WPackageToolsE2e.runBaselineCase | opt, opt.mode, opt.lang, opt.name, opt.launch, opt.run, opt.pathOf, [opt.openPage], [opt.prepare], [opt.beforeRun], [opt.semantic], [opt.verify], [opt.afterCase], [opt.labelOf], [opt.gate], [opt.stages], [opt.defectStages], [opt.compareOnly], [opt.allowEmpty], [opt.compareAll], [opt.onKnownDefect], [opt.match], [opt.writeFile], [opt.log], [opt.collect], [opt.pendingDir], [opt.keepSame], [opt.keepMaxDiff], [opt.transient], [opt.compareBuf], [opt.maxDiffPixels], [opt.threshold], [opt.env], [opt.debug], [opt.funLog] | 單一案例之標準圖管線：產製端(regen)與比對端(compare)呼叫同一函數，使兩端之瀏覽器取得、每案fresh、前置、執行、語意斷言與順序逐項對稱 |
 | WPackageToolsE2e.normalizeShots | result, name | 把案例執行函數之各種回傳形狀正規化為截圖陣列[{key,buf}] |
-| WPackageToolsE2e.openCasePage | browser, [opt], [opt.contextOptions], [opt.onDialog] | 為單一案例開新的瀏覽器context與頁面，並掛上對話框(alert/confirm/prompt)處理器 |
-| WPackageToolsE2e.createKnownDefect | message, [opt], [opt.ref], [opt.shots] | 建立「已知缺陷」錯誤：案例走到已登錄於spec〈已知落差〉之產品缺陷徵狀時拋出， |
-| WPackageToolsE2e.createBaselineCollector | [opt], [opt.caseKey], [opt.enabled], [opt.env], [opt.pendingDir], [opt.manifest], [opt.log] | 建立以案例為單位之標準圖比對收集器(收集模式)：比對不符時記錄並續拍，案例末才拋一個固定格式之彙整錯誤 |
+| WPackageToolsE2e.openCasePage | browser, [opt], [opt.contextOptions], [opt.onDialog], [opt.debug], [opt.funLog] | 為單一案例開新的瀏覽器context與頁面，並掛上對話框(alert/confirm/prompt)處理器 |
+| WPackageToolsE2e.createKnownDefect | message, [opt], [opt.ref], [opt.shots], [opt.debug], [opt.funLog] | 建立「已知缺陷」錯誤：案例走到已登錄於spec〈已知落差〉之產品缺陷徵狀時拋出， |
+| WPackageToolsE2e.createBaselineCollector | [opt], [opt.caseKey], [opt.enabled], [opt.env], [opt.pendingDir], [opt.manifest], [opt.log], [opt.debug], [opt.funLog] | 建立以案例為單位之標準圖比對收集器(收集模式)：比對不符時記錄並續拍，案例末才拋一個固定格式之彙整錯誤 |
 | WPackageToolsE2e.writeBaselineIfChanged | buf, baselinePath, [opt], [opt.outPath], [opt.keepSame], [opt.keepMaxDiff], [opt.transient], [opt.toCompare], [opt.maxDiffPixels], [opt.threshold], [opt.env], [opt.writeFile], [opt.debug], [opt.funLog] | 標準圖寫檔入口：「有變更才改寫」啟用時，與現行標準圖相同者保留原檔(不寫、mtime不變)，有變更才寫出當次截圖 |
 | WPackageToolsE2e.createServiceManager | opt, opt.services, [opt.host], [opt.env], [opt.probe], [opt.pollMs], [opt.failureMode], [opt.killForeignOnRestart], [opt.portReleaseTimeoutMs], [opt.portReleasePollMs], [opt.killTree], [opt.killListeners], [opt.sleep], [opt.reservation], [opt.exec], [opt.ownerRetryMs], [opt.verifyOwner], [opt.onTrace], [opt.onCleanup], [opt.log], [opt.debug], [opt.funLog] | 建立e2e服務生命週期管理器(沿用政策reuse)：port已有服務即沿用(不spawn也不負責關)，沒有才spawn並等就緒；只殺自己spawn的 |
-| WPackageToolsE2e.resolveE2ePort | basePort, [opt], [opt.env], [opt.offsetEnv] | 依環境變數E2E_PORT_OFFSET把基準埠位移為本實例之實際埠(多開臨時實例與自動換埠共用；自動換埠由reserveE2ePorts寫入位移) |
-| WPackageToolsE2e.reserveE2ePorts | basePorts, [opt], [opt.portStep], [opt.maxTries], [opt.avoid], [opt.baseOnly], [opt.waitTimeoutMs], [opt.waitPollMs], [opt.applyEnv], [opt.root], [opt.regDir], [opt.env], [opt.probe], [opt.exec], [opt.exists], [opt.sleepFn], [opt.log], [opt.tableAsync], [opt.noteTries], [opt.noteRetryMs], [opt.noteTimeoutMs], [opt.onTrace] | 依基準埠自動選定本實例之一組埠：沒有占用時即基準埠(行為同未導入)；被占用時整組一起移位，把位移寫入環境變數E2E_PORT_OFFSET，其後resolveE2ePort、createServiceManager與子行程一律取得同一組實際埠 |
-| WPackageToolsE2e.assertE2eBasePort | [flow], [opt], [opt.env] | 確認目前跑在基準埠：畫面含埠之流程於開頭呼叫，位移非0即拋錯(比對端未覆蓋時，位移後之標準圖差異可能低於容差而假綠) |
+| WPackageToolsE2e.resolveE2ePort | basePort, [opt], [opt.env], [opt.offsetEnv], [opt.debug], [opt.funLog] | 依環境變數E2E_PORT_OFFSET把基準埠位移為本實例之實際埠(多開臨時實例與自動換埠共用；自動換埠由reserveE2ePorts寫入位移) |
+| WPackageToolsE2e.reserveE2ePorts | basePorts, [opt], [opt.portStep], [opt.maxTries], [opt.avoid], [opt.baseOnly], [opt.waitTimeoutMs], [opt.waitPollMs], [opt.applyEnv], [opt.root], [opt.regDir], [opt.env], [opt.probe], [opt.exec], [opt.exists], [opt.sleepFn], [opt.log], [opt.tableAsync], [opt.noteTries], [opt.noteRetryMs], [opt.noteTimeoutMs], [opt.onTrace], [opt.debug], [opt.funLog] | 依基準埠自動選定本實例之一組埠：沒有占用時即基準埠(行為同未導入)；被占用時整組一起移位，把位移寫入環境變數E2E_PORT_OFFSET，其後resolveE2ePort、createServiceManager與子行程一律取得同一組實際埠 |
+| WPackageToolsE2e.assertE2eBasePort | [flow], [opt], [opt.env], [opt.debug], [opt.funLog] | 確認目前跑在基準埠：畫面含埠之流程於開頭呼叫，位移非0即拋錯(比對端未覆蓋時，位移後之標準圖差異可能低於容差而假綠) |
 | WPackageToolsE2e.checkPortFree | port | 以實際綁定檢查埠是否可用：逐一試127.0.0.1、0.0.0.0、::(雙棧)、::1、::(ipv6Only)，綁定後立即釋放 |
-| WPackageToolsE2e.reapShardProcesses | opt, [opt.known], [opt.since], [opt.extra], [opt.only], [opt.phase], [opt.exec], [opt.platform], [opt.selfPid], [opt.parentPid], [opt.log] | 清理一次執行留下之行程：只殺身分已正面確認者，每筆留紀錄 |
-| WPackageToolsE2e.registerCleanupHooks | cleanup, [opt], [opt.afterTimeoutMs], [opt.teardown], [opt.signals], [opt.proc], [opt.globals] | 註冊e2e收尾之兩條觸發來源與中斷備援：mocha root after(框架環境)、process之exit與中斷訊號 |
-| WPackageToolsE2e.probeHttp | url, [opt], [opt.timeoutMs], [opt.accept], [opt.identify], [opt.fetchFn] | 探測HTTP服務是否有回應(用於「port已有服務則沿用、否則啟動」之判斷) |
-| WPackageToolsE2e.createTempSettings | opt, opt.basePath, opt.tmpDir, [opt.forbiddenKeys], [opt.prefix] | 建立臨時設定檔之產生器：以基底設定(JSON5)淺合併overrides後寫出純JSON，供e2e以不同設定重啟後端 |
-| WPackageToolsE2e.warnDistStale | [opt], [opt.projRoot], [opt.srcDirs], [opt.distDir], [opt.ignore], [opt.log] | e2e 啟動輔助：dist/ 舊於 src/ 時印清楚之告警(不擋、不拋錯；回傳判定供呼叫端使用) |
-| WPackageToolsE2e.createDistGuard | [opt], [opt.projRoot], [opt.distDir], [opt.snapDir], [opt.log], [opt.onStep] | dist/ 之暫時覆蓋與原位元組還原：測前備份 dist/(逐檔原位元組＋sha256)，測試期間可由建置或 useBuild 覆蓋， |
-| WPackageToolsE2e.runIsolatedE2e | opt, opt.projRoot, opt.testDir, [opt.pattern], [opt.targets], [opt.allowEmpty], [opt.fileTimeoutMs], [opt.beforeEachFile], [opt.afterAll], [opt.mochaArgs], [opt.mochaBin], [opt.spawnFn], [opt.platform], [opt.log] | 逐檔隔離執行e2e：每個e2e檔以獨立之mocha行程執行，檔與檔之間由beforeEachFile換新後端等狀態 |
+| WPackageToolsE2e.reapShardProcesses | opt, [opt.known], [opt.since], [opt.extra], [opt.only], [opt.phase], [opt.exec], [opt.platform], [opt.selfPid], [opt.parentPid], [opt.log], [opt.debug], [opt.funLog] | 清理一次執行留下之行程：只殺身分已正面確認者，每筆留紀錄 |
+| WPackageToolsE2e.registerCleanupHooks | cleanup, [opt], [opt.afterTimeoutMs], [opt.teardown], [opt.signals], [opt.proc], [opt.globals], [opt.debug], [opt.funLog] | 註冊e2e收尾之兩條觸發來源與中斷備援：mocha root after(框架環境)、process之exit與中斷訊號 |
+| WPackageToolsE2e.probeHttp | url, [opt], [opt.timeoutMs], [opt.accept], [opt.identify], [opt.fetchFn], [opt.debug], [opt.funLog] | 探測HTTP服務是否有回應(用於「port已有服務則沿用、否則啟動」之判斷) |
+| WPackageToolsE2e.createTempSettings | opt, opt.basePath, opt.tmpDir, [opt.forbiddenKeys], [opt.prefix], [opt.debug], [opt.funLog] | 建立臨時設定檔之產生器：以基底設定(JSON5)淺合併overrides後寫出純JSON，供e2e以不同設定重啟後端 |
+| WPackageToolsE2e.warnDistStale | [opt], [opt.projRoot], [opt.srcDirs], [opt.distDir], [opt.ignore], [opt.log], [opt.debug], [opt.funLog] | e2e 啟動輔助：dist/ 舊於 src/ 時印清楚之告警(不擋、不拋錯；回傳判定供呼叫端使用) |
+| WPackageToolsE2e.createDistGuard | [opt], [opt.projRoot], [opt.distDir], [opt.snapDir], [opt.log], [opt.onStep], [opt.debug], [opt.funLog] | dist/ 之暫時覆蓋與原位元組還原：測前備份 dist/(逐檔原位元組＋sha256)，測試期間可由建置或 useBuild 覆蓋， |
+| WPackageToolsE2e.runIsolatedE2e | opt, opt.projRoot, opt.testDir, [opt.pattern], [opt.targets], [opt.allowEmpty], [opt.fileTimeoutMs], [opt.beforeEachFile], [opt.afterAll], [opt.mochaArgs], [opt.mochaBin], [opt.spawnFn], [opt.platform], [opt.log], [opt.debug], [opt.funLog] | 逐檔隔離執行e2e：每個e2e檔以獨立之mocha行程執行，檔與檔之間由beforeEachFile換新後端等狀態 |
 | WPackageToolsE2e.runShardedE2e | opt, opt.root, [opt.configPath], [opt.ports], [opt.instances], [opt.officialOnly], [opt.together], [opt.durations], [opt.exclude], [opt.portStep], [opt.portTries], [opt.portWaitMs], [opt.portRegDir], [opt.memPerInstanceGb], [opt.availMemGb], [opt.testDir], [opt.workDir], [opt.outDir], [opt.mochaArgs], [opt.groupTimeoutMs], [opt.progressMs], [opt.treeSampleMs], [opt.exec], [opt.plan], [opt.updateDurations], [opt.debug], [opt.funLog], [opt.log], [opt.proc] | 把一個專案之e2e檔分組，各組放進以埠位移之臨時實例同時跑，彙整結果後移除實例(只跑比對，不寫標準圖) |
-| WPackageToolsE2e.planE2eShards | opt, opt.files, [opt.instances], [opt.officialOnly], [opt.together], [opt.durations], [opt.availMemGb], [opt.memPerInstanceGb] | 依耗時把e2e檔分組(純函數，不碰檔案與行程)：記憶體守門決定實例數後，由大到小放入目前最輕之組 |
-| WPackageToolsE2e.listDirLinks | root, [opt], [opt.skip] | 以不跟進連結之方式遞迴列出目錄內之全部連結(符號連結、Windows目錄連結junction、掛載點型目錄連結) |
-| WPackageToolsE2e.removeE2eInstance | opt, opt.instRoot, opt.workDir, [opt.pendingMoves], [opt.targets], [opt.rmDir], [opt.log] | 移除一個臨時實例：先搬回失敗證據、以不跟進連結之方式列出並逐一拆除連結、回驗清單為空且連結目標完好，才遞迴刪除並確認已不存在 |
-| WPackageToolsE2e.killOwnTree | child, [opt], [opt.exec], [opt.platform], [opt.killGroup] | 同步殺自建子行程之整棵行程樹；已結束或無PID者不下殺(其PID可能已被系統回收給無關行程) |
+| WPackageToolsE2e.planE2eShards | opt, opt.files, [opt.instances], [opt.officialOnly], [opt.together], [opt.durations], [opt.availMemGb], [opt.memPerInstanceGb], [opt.debug], [opt.funLog] | 依耗時把e2e檔分組(純函數，不碰檔案與行程)：記憶體守門決定實例數後，由大到小放入目前最輕之組 |
+| WPackageToolsE2e.listDirLinks | root, [opt], [opt.skip], [opt.debug], [opt.funLog] | 以不跟進連結之方式遞迴列出目錄內之全部連結(符號連結、Windows目錄連結junction、掛載點型目錄連結) |
+| WPackageToolsE2e.removeE2eInstance | opt, opt.instRoot, opt.workDir, [opt.pendingMoves], [opt.targets], [opt.rmDir], [opt.log], [opt.debug], [opt.funLog] | 移除一個臨時實例：先搬回失敗證據、以不跟進連結之方式列出並逐一拆除連結、回驗清單為空且連結目標完好，才遞迴刪除並確認已不存在 |
+| WPackageToolsE2e.killOwnTree | child, [opt], [opt.exec], [opt.platform], [opt.killGroup], [opt.debug], [opt.funLog] | 同步殺自建子行程之整棵行程樹；已結束或無PID者不下殺(其PID可能已被系統回收給無關行程) |
 | WPackageToolsE2e.isChildAlive | child | 判斷子行程是否仍存活('exit'事件尚未發生) |
 | WPackageToolsE2e.waitChildExit | child, timeoutMs | 等子行程真正結束('exit'事件)，逾時回傳false；以事件判定，不受PID回收影響，逾時亦不留監聽器 |
-| WPackageToolsE2e.pidExists | pid, [opt], [opt.kill] | 同步判斷PID是否存在(exit/signal處理器內使用：事件迴圈不再推進，isChildAlive不會更新) |
+| WPackageToolsE2e.pidExists | pid, [opt], [opt.kill], [opt.debug], [opt.funLog] | 同步判斷PID是否存在(exit/signal處理器內使用：事件迴圈不再推進，isChildAlive不會更新) |
 | WPackageToolsE2e.sleepSync | ms | 同步睡眠(exit/signal處理器內回驗用；該處不能使用setTimeout) |
-| WPackageToolsE2e.killPortListeners | port, [opt], [opt.exec], [opt.platform], [opt.timeout], [opt.exclude] | 殺監聽指定port之全部行程(含其行程樹；同步) |
-| WPackageToolsE2e.listenerPids | port, [opt], [opt.exec], [opt.platform], [opt.timeout], [opt.useBoth], [opt.onTrace] | 查詢監聽指定port之PID(同步) |
+| WPackageToolsE2e.killPortListeners | port, [opt], [opt.exec], [opt.platform], [opt.timeout], [opt.exclude], [opt.debug], [opt.funLog] | 殺監聽指定port之全部行程(含其行程樹；同步) |
+| WPackageToolsE2e.listenerPids | port, [opt], [opt.exec], [opt.platform], [opt.timeout], [opt.useBoth], [opt.onTrace], [opt.debug], [opt.funLog] | 查詢監聽指定port之PID(同步) |
 | WPackageToolsE2e.createCdnLocal | opt, opt.manifest, [opt.cacheDir], [opt.offline], [opt.budgetMs], [opt.fileTimeoutMs], [opt.staleMs], [opt.waitMs], [opt.pollMs], [opt.concurrency], [opt.maxAttempts], [opt.retryDelayMs], [opt.fetch], [opt.allowLoopback], [opt.loopbackPorts], [opt.sources], [opt.stubs], [opt.allow], [opt.onTrace], [opt.debug], [opt.funLog] | 建立測試用之CDN本地副本：依清單取得外部函式庫一次(校驗、內容定址快取、跨行程只下載一次)，並把測試開啟之頁面與Node端fetch之外部網址導到本地副本，清單以外之外部請求一律拋錯 |
 | WPackageToolsE2e.genCdnManifest | opt, opt.roots, [opt.fetch], [opt.maxAttempts], [opt.retryDelayMs], [opt.concurrency], [opt.esm], [opt.note], [opt.debug], [opt.funLog] | 依根網址清單產生CDN本地副本清單(manifest)：下載根網址，求「相對匯入之閉包」，逐檔算sha256與大小 |
 | WPackageToolsE2e.diffCdnManifest | a, b | 比對兩份CDN本地副本清單之差異(供重新產生後審視、或--check判定清單是否仍與線上內容一致) |
 | WPackageToolsE2e.loadCdnManifest | input | 讀取並檢核CDN本地副本清單(manifest)，回傳已正規化之新物件(不與輸入共用參照) |
 | WPackageToolsE2e.createDirLock | opt, opt.lockDir, [opt.staleMs], [opt.isAlive], [opt.now], [opt.debug], [opt.funLog] | 跨行程之資料夾鎖：以mkdir之原子性互斥，持有者以owner.json(pid、token)與心跳(owner.json之修改時間)表明存活 |
-| WPackageToolsE2e.snapshotBaselines | dir, [opt], [opt.pattern], [opt.recursive] | 盤點標準圖目錄之快照：每個圖檔之相對路徑、sha256、位元組數與mtime |
+| WPackageToolsE2e.snapshotBaselines | dir, [opt], [opt.pattern], [opt.recursive], [opt.debug], [opt.funLog] | 盤點標準圖目錄之快照：每個圖檔之相對路徑、sha256、位元組數與mtime |
 | WPackageToolsE2e.diffBaselineSnapshots | before, after | 比對兩次snapshotBaselines之結果，列出新增、刪除、內容改變、內容相同但被重寫(mtime改變)之檔案 |
 | WPackageToolsE2e.compareImageDirs | dirA, dirB, [opt], [opt.pattern], [opt.threshold], [opt.maxDiffPixels], [opt.drift], [opt.sideBySideDir], [opt.debug], [opt.funLog] | 逐檔比對兩個目錄內同名之PNG：位元組是否相同、解碼後RGBA是否相同、反鋸齒感知之像素差異數 |
-| WPackageToolsE2e.reviewPendingShots | [opt], [opt.pendingDir], [opt.labels], [opt.maxDiffPixels], [opt.threshold], [opt.cropDir], [opt.margin], [opt.since] | 讀取比對失敗證據目錄(./testPending)：各標籤取最新一組證據，分類並(收集模式之案例清單在時)帶出案例鍵、案例結果與正式標準圖路徑 |
-| WPackageToolsE2e.acceptPendingShots | opt, opt.labels, [opt.pendingDir], [opt.root], [opt.pathOf], [opt.legacy], [opt.dryRun], [opt.since], [opt.log] | 採用比對失敗證據：把指定標籤之最新當次截圖(capture)複製為正式標準圖(收集模式之單趟執行後，審過差異才採用) |
+| WPackageToolsE2e.reviewPendingShots | [opt], [opt.pendingDir], [opt.labels], [opt.maxDiffPixels], [opt.threshold], [opt.cropDir], [opt.margin], [opt.since], [opt.debug], [opt.funLog] | 讀取比對失敗證據目錄(./testPending)：各標籤取最新一組證據，分類並(收集模式之案例清單在時)帶出案例鍵、案例結果與正式標準圖路徑 |
+| WPackageToolsE2e.acceptPendingShots | opt, opt.labels, [opt.pendingDir], [opt.root], [opt.pathOf], [opt.legacy], [opt.dryRun], [opt.since], [opt.log], [opt.debug], [opt.funLog] | 採用比對失敗證據：把指定標籤之最新當次截圖(capture)複製為正式標準圖(收集模式之單趟執行後，審過差異才採用) |
 | waitPortsFree | ports, timeoutMs | 等多個埠皆可綁定，回傳逾時後仍不可綁定者 |
 | readMaxDiffPixels | rd | 讀取比對容差maxDiffPixels(容許之真不同像素數)：不小於0之有限數字或其十進位數字字串，轉為數字回傳；未給或無效(負數、NaN、Infinity、非數字字串、布林、陣列等)為預設100 |
 | hasMaxDiffPixels | rd | 是否確有給定可用之maxDiffPixels：判準同readMaxDiffPixels(未給與給了而無效者皆為否，兩者之容差皆為預設) |
@@ -116,7 +116,7 @@ Playwright之e2e測試與標準圖比對共用工具
 | removeOwnLockFile | fp, text | 釋放鎖檔：內容仍為自己所寫者才刪除，其餘(已由他行程接手、讀不到、已不存在)不刪；刪不掉(被他程式開啟而不允許刪除、無權限)者留在原處，待持有者結束後依殘留判定接手。皆不拋錯 |
 | describePortOwners | port, [ctx], [ctx.exec] | 列出埠之占用者字串：PID與映像名稱，不取命令列(命令列可能含憑證) |
 | killIfSame | target, kill, [ctx] | 依PID下殺之共用出口：當場重取行程表，PID仍在且起始時間與先前取得者完全相同才下殺；不符、已不在或無從確認(行程表查詢失敗、起始時間不明)皆不下殺 |
-| listProcessTable | [opt], [opt.exec], [opt.platform], [opt.timeout] | 取行程表：PID、父PID、起始時間與映像名，不取命令列(命令列可能含憑證) |
+| listProcessTable | [opt], [opt.exec], [opt.platform], [opt.timeout], [opt.debug], [opt.funLog] | 取行程表：PID、父PID、起始時間與映像名，不取命令列(命令列可能含憑證) |
 | judgePortOwner | port, [rootPid], [ctx], [ctx.exec], [ctx.platform] | 判定埠之監聽者是否全為指定行程或其存活子孫，只查詢、不下殺 |
 | findProcessDescendants | table, roots, [opt], [opt.protect] | 由行程表找出身分已確認且仍存活之根行程，及沿存活父子鏈走到之全部子孫 |
 | sampleShardKnown | table, known | 取樣：依行程表更新已確認身分之行程清單 |
@@ -126,10 +126,12 @@ Playwright之e2e測試與標準圖比對共用工具
 | hasArea | c | clipRect之結果是否確有交集：寬與高皆大於0才是(NaN與任何數比較皆為false，故以「大於0」判定；以「不大於0即沒有」判定時NaN會被當成有) |
 | shotFrame | [shotOpts] | 由page.screenshot之參數取得截圖之座標系：全頁截圖以頁面左上角為原點、視窗截圖以視窗左上角為原點，給clip者再以clip左上角為原點 |
 | releaseHandle | h | 釋放Playwright之ElementHandle(或JSHandle)：未釋放者其遠端物件留在頁面內直到導頁，同一頁連續呼叫即累積 |
-| snapshotLinkTarget | dir, [opt], [opt.depth], [opt.meta] | 取連結目標之快照(不跟進連結)，供拆除前後比對目標是否完好 |
+| snapshotLinkTarget | dir, [opt], [opt.depth], [opt.meta], [opt.debug], [opt.funLog] | 取連結目標之快照(不跟進連結)，供拆除前後比對目標是否完好 |
 | diffLinkTarget | before, after | 比對連結目標之兩份快照 |
-| createE2ePortClaimer | [opt], [opt.root], [opt.regDir], [opt.env], [opt.token], [opt.ownTokens], [opt.probe], [opt.exec], [opt.exists], [opt.log] | 建立跨行程之埠預約器(reserveE2ePorts與runShardedE2e共用)：tryOffset把一組基準埠於某位移下預約並以實際綁定驗證，全部通過才算取得 |
+| createE2ePortClaimer | [opt], [opt.root], [opt.regDir], [opt.env], [opt.token], [opt.ownTokens], [opt.probe], [opt.exec], [opt.exists], [opt.log], [opt.debug], [opt.funLog] | 建立跨行程之埠預約器(reserveE2ePorts與runShardedE2e共用)：tryOffset把一組基準埠於某位移下預約並以實際綁定驗證，全部通過才算取得 |
 | getActiveE2ePortReservation |  | 取得本行程寫入環境變數之保留，沒有回傳null(createServiceManager據以判斷是否已導入) |
+| maskUrl | url | 網址只留來源與路徑(查詢、片段與帳密段一律移除)；ws、wss 比照 http、https；沒有查詢、片段與帳密段者只經 maskDiagText， |
+| maskUrlText | text, [url] | 與某網址有關之訊息(多為底層函數所拋)：其內之網址只留來源與路徑，單獨出現之該網址之查詢值與密碼(只有帳號者為其帳號)遮蔽；主機與路徑仍可辨認 |
 | waitInPage | page, fn, arg, opt | 於頁面等待判斷函數成立，timeout為0時只檢查一次 |
 | resolveKeepSame | [opt], [opt.keepSame], [opt.keepMaxDiff], [opt.maxDiffPixels], [opt.env], [opt.debug], [opt.funLog] | 解析「有變更才改寫」之設定：keepSame未給時依環境變數E2E_BASELINE_KEEP_SAME==='1'；keepMaxDiff未給時依E2E_BASELINE_KEEP_MAXDIFF(非負整數字串)，皆未給為maxDiffPixels |
 | writeBaselineFile | p, buf | 原子寫出標準圖：先寫入同資料夾之暫存檔再改名取代目標檔(寫到一半被中止時目標檔仍為原內容或完整新內容，不留半份圖)，上層資料夾不存在時建立 |
@@ -219,7 +221,7 @@ test()
 
 - 每檔一個 default export，繁中 JSDoc 附 `@example`；以深層引用使用（`w-package-tools-e2e/src/<名稱>.mjs`；本套件無 `main`／`exports`）。另有具名匯出：`composeBox.mjs` 之 `BOX_PAD`／`BOX_STROKE`、`inkRect.mjs` 之 `INK_PAD`、`launchBrowser.mjs` 之 `INSTALL_BUDGET_MS`／`LAUNCH_HOOK_TIMEOUT_MS`（自 w-playwright 轉出之安裝預算與 `before` 時限常數）、`createCdnLocal.mjs` 之 `CDN_BUDGET_MS`／`CDN_FILE_TOTAL_MS`／`CDN_LOCK_STALE_MS`／`CDN_WAIT_MS`／`CDN_HOOK_TIMEOUT_MS`（時限常數）與 `cdnMimeOf`、`cdnNativeFetch`、`genCdnManifest.mjs` 之 `diffCdnManifest`。
 - 共用入口 `src/WPackageToolsE2e.mjs`：匯入 `src/` 內其他全部模組，default export 為含全部模組與常數（框幾何 `BOX_PAD`／`BOX_STROKE`／`INK_PAD`、啟動時限 `INSTALL_BUDGET_MS`／`LAUNCH_HOOK_TIMEOUT_MS`、CDN 時限五個）之物件（依 §1 之分組排列）；引用它會一併載入全部模組與其依賴（w-playwright、sharp 等），只用少數函數者宜深層引用。`tools/` 之 CLI 為可執行腳本，不經入口匯入。
-- 依賴只用本套件已列者：w-playwright（經 `launchBrowser`；2026-11-13 起取代直接依賴 playwright，見〈Installation〉之〈瀏覽器之取得與啟動〉）、pixelmatch、pngjs、sharp、json5，以及 wsemi（2026-10-30 起，`listenerPids`／`killPortListeners` 深層引用其 `wsemi/src/execProcessPortPids.mjs` 查埠之監聽者〔2026-12-21 第三輪起以 `useSync: true` 同步模式呼叫；同步之下殺、行程表查詢、檔案雜湊與睡眠亦同，改用 `execProcessKillPid`、`execProcessList`、`fsGetFileHash`、`delay` 之 `useSync` 模式，不再引用舊 `*Sync` 同名函數〕；2026-11-24 起 `captureStable` 深層引用 `wsemi/src/maskDiagText.mjs` 遮罩訊息中之網址；2026-11-25 起 `createCdnLocal` 深層引用 `wsemi/src/fsDownloadFileVerify.mjs`、`getTrace.mjs`、`maskDiagText.mjs`；2026-12-04 起 `runShardedE2e` 深層引用 `wsemi/src/nowms2strp.mjs` 產生預設輸出夾名之本機時間字串；皆不經 wsemi 主入口）；不引入 lodash。
+- 依賴只用本套件已列者：w-playwright（經 `launchBrowser`；2026-11-13 起取代直接依賴 playwright，見〈Installation〉之〈瀏覽器之取得與啟動〉）、pixelmatch、pngjs、sharp、json5，以及 wsemi（2026-10-30 起，`listenerPids`／`killPortListeners` 深層引用其 `wsemi/src/execProcessPortPids.mjs` 查埠之監聽者〔2026-12-21 第三輪起以 `useSync: true` 同步模式呼叫；同步之下殺、行程表查詢、檔案雜湊與睡眠亦同，改用 `execProcessKillPid`、`execProcessList`、`fsGetFileHash`、`delay` 之 `useSync` 模式，不再引用舊 `*Sync` 同名函數〕；2026-11-24 起 `captureStable` 深層引用 `wsemi/src/maskDiagText.mjs` 遮罩訊息中之網址；2026-11-25 起 `createCdnLocal` 深層引用 `wsemi/src/fsDownloadFileVerify.mjs`、`getTrace.mjs`、`maskDiagText.mjs`、`maskDiagHttpUrl.mjs`、`getDiagSecrets.mjs`；2026-12-04 起 `runShardedE2e` 深層引用 `wsemi/src/nowms2strp.mjs` 產生預設輸出夾名之本機時間字串；皆不經 wsemi 主入口）；不引入 lodash。
 - 外部副作用（exec、spawn、fetch、process、globalThis、寫檔函數或落點）皆可由 opt 注入，供單元測試。
 - 各函數之預設值即 w-web-sso 現行組態所用者；其他專案之差異以選項重現。
 
@@ -418,6 +420,8 @@ prepare(ctx) → launch() → openPage(browser) → beforeRun(ctx) → run(page,
 ### 2.5 路徑與暫存
 
 標準圖、`./testPending/` 以 cwd（專案根）相對；臨時設定與測試中介資料落 `test/_tmp/`（`createTempSettings` 之 tmpDir 必填，由專案給定），測完即刪；`./tmp/` 為 AI 暫存區，測試禁用。
+
+相對路徑以呼叫當時（回傳物件之函數為建立當時）之工作目錄解析，其後 `process.chdir` 不影響讀寫位置。回傳值、屬性與訊息維持所給之原字串；交給使用端函數者（`runBaselineCase` 與 `writeBaselineIfChanged` 之 `writeFile`、`toCompare`，`runIsolatedE2e` 之 `spawnFn` 之 `cwd`，已設 `E2E_BASELINE_OUT_DIR` 時 `createBaselineGate` 之 `outPath()`）為解析後之絕對路徑。例外：`runBaselineCase` 之 `compareBuf` 與自訂 `match` 收到 `pathOf` 所回之原字串。
 
 ### 2.6 環境變數與命令列旗標
 
@@ -889,7 +893,7 @@ node node_modules/w-package-tools-e2e/tools/genCdnManifest.mjs --roots test/tool
 
 `cdn.roots.json` 為 `{ "dagre": "https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js", … }`（或網址陣列；亦可用 `.mjs` 之 `default`／具名匯出 `roots`，讓產品之 CDN 網址表成為單一事實來源）。產生器對 `.mjs` 之根網址求相對匯入之閉包（chunk 式 ESM 常有上百檔）、對 `.css` 求 `@import` 與 `url()` 之相對引用；**絕對網址與協定相對網址（`//host/x`）之匯入不自動納入**（未列入 roots 即拋 `E_CDN_GEN`，請把它列入 roots）；經典（UMD）`.js` 內動態載入之資源不解析，測試時由違規紀錄揭露後補列 roots；副檔名無法判定內容類型之網址（如 `…/css2?family=…`）另記伺服器回應之 content-type 於 `type` 欄。sha256 為首次取得時之釘選值，其後之下載一律以其校驗；網址或版本改變後須重新產生並審視差異（`--check` 不寫檔）。建議使用端另寫一案核對「產品之 CDN 網址表 ＝ 清單之 roots」，使產品改版而清單未更新時測試轉紅。
 
-**選項**（K3：非預期之輸入視為未給、改用預設；**`manifest`、`cacheDir`、`allow`、`sources`、`stubs`、`loopbackPorts` 為安全相關（影響信任範圍、檔案落點或檔案來源），給了而無效即拋錯**：清單不合法 `E_CDN_MANIFEST`，其餘無效或未給 `manifest` 為 `E_CDN_ARG`）：`manifest`（必給，物件或路徑）、`cacheDir`、`sources`、`stubs`、`loopbackPorts`、`offline`（未給時看環境變數 `W_CDN_OFFLINE`＝`1`／`true`；離線缺檔不連網，直接拋 `E_CDN_OFFLINE_MISSING`，`err.missing` 為 `[{ url, sha256, size, cachePath }]`，訊息只含檔名）、`budgetMs`、`fileTimeoutMs`、`staleMs`、`waitMs`、`pollMs`、`concurrency`、`maxAttempts`、`retryDelayMs`、`fetch`（下載用，供測試以夾具伺服器驗取得流程）、`allowLoopback`、`allow`、`onTrace`（凍結之事件物件 `{ type, … }`：`lock-acquired`、`lock-wait`、`lock-poll`、`lock-stale-judged`〔判定殘留、尚未回收；同步呼叫之回調可於此重現交錯〕、`lock-stale-reclaimed`、`swept`、`downloaded`、`sourced`〔自本機來源補入一個內容，`kind` 為 `file` 或 `empty`〕、`ready`、`served`、`violation`、`route-launch-failed`〔`routeLaunch` 與 `install` 之鉤子掛路由失敗，含 `code`〕，規格同 wsemi `getTrace`）。`stats()` 另含 `sourced`（自本機來源補入之內容數）、`stubs`（空腳本網址數）、`routed`（`{ calls, attached, repeated, failed }`）與 `installed`（見〈安裝輔助〉）。網址於訊息與違規紀錄中經 wsemi `maskDiagText` 遮蔽憑證與查詢秘密值。
+**選項**（K3：非預期之輸入視為未給、改用預設；**`manifest`、`cacheDir`、`allow`、`sources`、`stubs`、`loopbackPorts` 為安全相關（影響信任範圍、檔案落點或檔案來源），給了而無效即拋錯**：清單不合法 `E_CDN_MANIFEST`，其餘無效或未給 `manifest` 為 `E_CDN_ARG`）：`manifest`（必給，物件或路徑）、`cacheDir`、`sources`、`stubs`、`loopbackPorts`、`offline`（未給時看環境變數 `W_CDN_OFFLINE`＝`1`／`true`；離線缺檔不連網，直接拋 `E_CDN_OFFLINE_MISSING`，`err.missing` 為 `[{ url, sha256, size, cachePath }]`，訊息只含檔名）、`budgetMs`、`fileTimeoutMs`、`staleMs`、`waitMs`、`pollMs`、`concurrency`、`maxAttempts`、`retryDelayMs`、`fetch`（下載用，供測試以夾具伺服器驗取得流程）、`allowLoopback`、`allow`、`onTrace`（凍結之事件物件 `{ type, … }`：`lock-acquired`、`lock-wait`、`lock-poll`、`lock-stale-judged`〔判定殘留、尚未回收；同步呼叫之回調可於此重現交錯〕、`lock-stale-reclaimed`、`swept`、`downloaded`、`sourced`〔自本機來源補入一個內容，`kind` 為 `file` 或 `empty`〕、`ready`、`served`、`violation`、`route-launch-failed`〔`routeLaunch` 與 `install` 之鉤子掛路由失敗，含 `code`〕，規格同 wsemi `getTrace`）。`stats()` 另含 `sourced`（自本機來源補入之內容數）、`stubs`（空腳本網址數）、`routed`（`{ calls, attached, repeated, failed }`）與 `installed`（見〈安裝輔助〉）。錯誤（訊息、`cdnUrl`、`missing[].url`）、違規紀錄、事件與快取資料夾內之下載紀錄檔所載之網址只留來源與路徑，不含查詢、片段與帳密；只差查詢之兩個網址在此看起來相同，要比對清單者以來源與路徑比。
 
 **限制**（攔不到或只能記錄者；標有測試編號者為本庫之真瀏覽器測試，其餘為獨立審查者以真瀏覽器與本機伺服器之實測或讀碼）：
 ①取得（`ensure`）於實例內只做一次，失敗亦記住（不讓每個請求重跑整個預算）。
@@ -1064,6 +1068,15 @@ let captureStableWithBox = (page, target, opts = {}) => pkgCaptureStableWithBox(
 6. 結束後 `diffBaselineSnapshots` 須 unchanged（added / removed / changed / touched 皆空）且 `git status --porcelain -- test/pics` 為空。
 
 ## 5. 改版須知：哪些變更會動到使用端之標準圖
+
+### Breaking changes (after 1.0.107, relative paths are resolved when a function is called, so a hook that is given a path gets an absolute one; `captureStable` and the functions for local CDN copies report a URL without its query, fragment, user name and password)
+
+No name, option, default or signature changes. For code that never changes the working directory, every file is read from and written to the same place as before.
+
+- **Relative paths** are resolved against the working directory at the time of the call, or at the time of creation for a function that returns an object. A later `process.chdir` no longer moves a read or a write. This covers `runBaselineCase` (`pendingDir` and what `pathOf` returns), `writeBaselineIfChanged`, `createBaselineGate` (`E2E_BASELINE_OUT_DIR`), `createBaselineCollector`, `reviewPendingShots`, `acceptPendingShots`, `createTempSettings`, `createDirLock`, the `buildDir` of `createDistGuard().useBuild` (resolved against the project root as it was at creation) and the `projRoot` of `runIsolatedE2e`. Returned paths, properties and messages keep the string that was given.
+- **What a hook is given** is therefore an absolute path when the path was relative: `writeFile` of `runBaselineCase` and `writeBaselineIfChanged`, `toCompare` of `writeBaselineIfChanged`, `cwd` in the options of `spawnFn` of `runIsolatedE2e`, and the return value of `outPath()` of `createBaselineGate` when `E2E_BASELINE_OUT_DIR` is set. An absolute path is handed over as it was given. A hook that only opens the file needs no change; one that compares the path with a relative string has to resolve that string first. `compareBuf` and `match` of `runBaselineCase` still get the string that `pathOf` returned.
+- **URLs in what `createCdnLocal`, `genCdnManifest` and `loadCdnManifest` report** keep the origin and the path only. This covers error messages, `err.url`, `err.urls`, `err.cdnUrl`, `err.missing[].url`, `getViolations()`, the events of `onTrace` and the download log in the cache folder. The message of a failed download no longer repeats a query value, a user name or a password of its URL. Only the values of parameters with a known name used to be replaced. Two URLs that differ in their query only look the same in a report, and a reported URL is not always a key of the manifest: compare the origin and the path. The manifest itself, `lookup(url)` and the requests are not affected.
+- **`captureStable`** names a style sheet that is not ready by its origin and path only, both in the error it throws and in the `[style-not-ready]` warning. The return value of `waitStyleSheets` still has the full `href`.
 
 ### Breaking changes (after 1.0.106, `captureStableWithBox` rejects a target that is outside the screenshot even when the margin of its box reaches into it; `restart` of `createServiceManager` waits for its own stopped process to let go of the port; a process that could not be stopped stays on record)
 
@@ -1342,7 +1355,7 @@ Whether one path is inside another is now decided segment by segment (wsemi `isP
   - `pollUntil`：每次判斷與距整體逾時之剩餘時間競賽（夾在 2^31-1 毫秒內），新增 `opt.attemptTimeout`；`fn` 收到 `ctx = { signal, attempt }`（被放棄者 abort）。**期限內完成之判斷，回傳值、錯誤訊息、最後一次錯誤之覆寫規則與改版前相同**；不同處只有：最後一次判斷跨過整體逾時者不再等（改版前會等其完成、其成立仍回傳成功），以及 `fn` 多收一個參數（使用端盤點：全部呼叫皆為無參數之行內箭頭函數，不受影響；把「會用第一參數之既有函數」直接當 `fn` 傳入者須包一層）。
   - `runIsolatedE2e`：兩條啟動路徑皆帶 `windowsHide: true`；前景（有主控台）呼叫時子行程沿用該主控台，輸出不變。本庫 `src/`、`tools/`、`toolg/`、`test/` 之全部 child_process 呼叫皆已帶之（`test/unit-childProcHide.test.mjs` 守門）。
   - 新增 `warnDistStale`、`createDistGuard`（§1.3），不改既有行為；使用端改用與否由各自決定。
-  - 新增之選項之非預期輸入（型別不符、非正數、非函數）視為未給、改用預設，不拋錯；`createDistGuard` 之路徑類選項與 `useBuild` 之 `buildDir`／`mode` 例外（遞迴刪除之對象，給了而無效即拋錯）。`[style-not-ready]` 之告警與拋錯訊息中之網址經 wsemi `maskDiagText`（只遮憑證與查詢秘密值）。
+  - 新增之選項之非預期輸入（型別不符、非正數、非函數）視為未給、改用預設，不拋錯；`createDistGuard` 之路徑類選項與 `useBuild` 之 `buildDir`／`mode` 例外（遞迴刪除之對象，給了而無效即拋錯）。`[style-not-ready]` 之告警與拋錯訊息中之網址只留來源與路徑（晚於 1.0.107；此前只遮憑證樣式之查詢值）。
 - **對標準圖之影響**：**正常頁面不變**——樣式表已載入者不等待（多一次 `page.evaluate`）；無捲動進行者只多等約 3 個影格，量框與截圖不變（`e2e-readyWaits` `[SI-03]`：開與關之量框相同；`e2e-captureEquivalence` 之凍結複本對照照常全綠）。會改變截圖時點者只有兩種「原本截到未就緒畫面」之情形：截圖時樣式表仍載入中（改版前截到素頁）、平滑捲動進行中（改版前截在動畫中途）——兩者原本即屬時序造成之不穩定，既有標準圖若恰為該等畫面則與正常產製者不同。另：Chromium 159 之 headless（w-playwright 1.0.3 所帶）預設不播放程式觸發之平滑捲動動畫（實測 `behavior:'smooth'` 即時完成，加 `--enable-smooth-scrolling` 才有動畫），故現行預設環境下第②種情形不會發生。升版後以全量比對確認（全域技能 role-coder-for-test-e2e §7.11 之單趟收集），差異逐張依 §7.9 判。
 - **行為改變（非像素）**：strict（產製端、`E2E_STRICT_CAPTURE=1`）下，頁面有逾時仍載入中或同源載入失敗之樣式表即拋錯——頁面本就引用不存在之同源樣式表者須修正頁面或傳 `waitStyles:false`；`pollUntil` 之判斷耗時接近 `timeout` 者，最後一次判斷跨過逾時即失敗（改版前可能「遲到而成功」）。
 - **新增依賴**：無。

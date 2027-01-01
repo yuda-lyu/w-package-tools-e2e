@@ -1,10 +1,10 @@
 import crypto from 'crypto'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
-import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import pmMap from 'wsemi/src/pmMap.mjs'
 import pmRetry from 'wsemi/src/pmRetry.mjs'
 import loadCdnManifest from './loadCdnManifest.mjs'
 import { cdnNativeFetch, cdnMimeOf } from './createCdnLocal.mjs'
+import { maskUrl, maskUrlText } from './urlMaskKit.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isstr from 'wsemi/src/isstr.mjs'
 
@@ -59,6 +59,7 @@ function cssSpecs(text) {
  * (閉包求不到者不得靜默略過：漏列之外部請求會在測試時被判為違規)；裸指定詞(如'lodash')屬套件解析，不處理。經典(UMD)之.js檔不解析(其內動態載入之資源，由測試時之違規紀錄揭露後補列roots)。
  * 副檔名無法判定內容類型之網址(無副檔名、僅有查詢者，如字型樣式表之css2?family=…)，另記伺服器回應之content-type於清單之type欄，供測試時以同一類型供應。
  * 下載失敗(含HTTP非2xx)重試至多共maxAttempts次嘗試(含首次，重試前等待retryDelayMs * 第幾次，最後一次失敗後不等待)，仍失敗即拋錯；產生之清單再經loadCdnManifest檢核。
+ * 錯誤(E_CDN_GEN)之訊息、url(下載失敗者)與urls(未列入roots之絕對網址)內之網址只留來源與路徑(不含查詢、片段與帳密段)，底層錯誤之訊息另遮該網址之查詢值與密碼(只有帳號者為其帳號)。
  * sha256為首次取得時之釘選值：之後之下載一律以其校驗(不符即拒收)；內容隨CDN改版而變者，須重新產生並審視差異(diffCdnManifest)。
  * 需連網，不屬npm test之一部分(使用端之測試只讀清單)。命令列版見tools/genCdnManifest.mjs(含--check重新下載並比對)。
  *
@@ -132,7 +133,7 @@ async function genCdnManifest(opt) {
             }, { maxAttempts, delayMs: (n) => Math.min(retryDelayMs * n, TIMER_MAX) }) //乘上次數後可能超過計時器上限, 夾在上限內
         }
         catch (last) {
-            throw mkErr(`genCdnManifest: 下載失敗 ${maskDiagText(url)}: ${last && last.message}`, { url: maskDiagText(url) })
+            throw mkErr(`genCdnManifest: 下載失敗 ${maskUrl(url)}: ${maskUrlText(last && last.message, url)}`, { url: maskUrl(url) })
         }
     }
 
@@ -181,7 +182,7 @@ async function genCdnManifest(opt) {
     let have = new Set(Object.keys(files).map((u) => new URL(u).href))
     let lost = [...absolutes].filter((u) => !have.has(u))
     if (lost.length) {
-        throw mkErr(`genCdnManifest: 有未列入 roots 之絕對網址匯入(請把它列入 roots): ${lost.slice(0, 5).map((u) => maskDiagText(u)).join(', ')}`, { urls: lost.map((u) => maskDiagText(u)) })
+        throw mkErr(`genCdnManifest: 有未列入 roots 之絕對網址匯入(請把它列入 roots): ${lost.slice(0, 5).map((u) => maskUrl(u)).join(', ')}`, { urls: lost.map((u) => maskUrl(u)) })
     }
     let sorted = {}
     for (let u of Object.keys(files).sort()) {

@@ -1,6 +1,6 @@
 import sharp from 'sharp'
 import maskRegions from './maskRegions.mjs'
-import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import { maskUrl } from './urlMaskKit.mjs'
 import waitStyleSheets from './waitStyleSheets.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
@@ -56,6 +56,8 @@ function stripSmil(svg) {
  * @param {String} [opt.smilRectBasis='auto'] 輸入<img>動畫區之座標基準字串，'auto'(全頁截圖用'page'、視窗截圖用'viewport')、'page'(視窗座標加捲動量)或'viewport'，其餘視為未給，預設'auto'；有shotOpts.clip時一律再減去clip原點
  * @param {Object} [opt.shotOpts={fullPage:true,animations:'disabled'}] 輸入page.screenshot之參數物件，與預設值淺合併(例如{fullPage:false}或{clip})，非物件或為陣列視為未給
  * @param {Function} [opt.maskFn=maskRegions] 輸入遮罩函數，非函數視為未給，預設maskRegions
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵(opt.strict除外，無效時不警告)無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳PNG之Buffer
  * @example
  *
@@ -122,8 +124,9 @@ async function captureStable(page, opt = {}) {
         let pending = (st && Array.isArray(st.pending)) ? st.pending : []
         let failed = (st && Array.isArray(st.failed)) ? st.failed : []
         if (pending.length > 0 || failed.length > 0) {
-            //網址為頁面之外來值: 經 wsemi maskDiagText 遮憑證與查詢秘密值(診斷輸出與遮罩規格 D3; 一般網址不變)
-            let msg = maskDiagText(`captureStable: 樣式表未就緒(逾時 ${styleTimeoutMs}ms 仍載入中 ${pending.length} 個${pending.length > 0 ? `: ${pending.join(', ')}` : ''}; 載入失敗 ${failed.length} 個${failed.length > 0 ? `: ${failed.join(', ')}` : ''})`)
+            //網址為頁面之外來值, 只留來源與路徑(見 urlMaskKit)
+            let list = (us) => (us.length > 0 ? `: ${us.map((u) => maskUrl(u)).join(', ')}` : '')
+            let msg = `captureStable: 樣式表未就緒(逾時 ${styleTimeoutMs}ms 仍載入中 ${pending.length} 個${list(pending)}; 載入失敗 ${failed.length} 個${list(failed)})`
             if (isStrict) {
                 throw new Error(`${msg} (regen 拒絕寫入樣式表未載入之畫面)`)
             }

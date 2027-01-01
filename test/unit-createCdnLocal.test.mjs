@@ -1079,10 +1079,10 @@ describe('unit-createCdnLocal', function() {
             }
             assert.deepStrictEqual(cdn.getViolations().map((v) => v.url), [
                 'https://example.invalid/a.js',
-                'https://cdn.fixture.invalid/pkg-0@1.0.0/dist/f0.js?v=2',
+                'https://cdn.fixture.invalid/pkg-0@1.0.0/dist/f0.js',
                 'https://api.example.test.evil.invalid/x',
                 'http://127.0.0.1.evil.invalid/',
-            ])
+            ], '違規紀錄之網址只留來源與路徑(R-CL-URL)')
         })
 
         it('[CL30] 本地副本不可用(尚未取得且取得失敗、快取檔被刪)時中止(failed)並記錄為違規, 不放行外網', async function() {

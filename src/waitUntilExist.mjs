@@ -19,6 +19,8 @@ import waitInPage from './waitInPage.mjs'
  * @param {Number} [opt.timeout=10000] 輸入逾時毫秒數(0至2147483647，0為只檢查一次，不成立即reject)，非預期視為未給，預設10000
  * @param {*} [opt.arg=null] 輸入傳給fn之參數，原樣傳遞不檢測，預設null
  * @param {Number} [opt.polling=100] 輸入async函數之輪詢間隔毫秒數(0至2147483647)，原值交給wsemi之delay：非數字或超過2147483647者delay改睡10ms，預設100(未給時)
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.timeout無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve代表就緒，逾時reject
  * @example
  *

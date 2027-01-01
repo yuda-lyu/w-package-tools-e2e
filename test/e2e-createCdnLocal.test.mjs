@@ -174,7 +174,8 @@ describe('e2e-createCdnLocal', function() {
         await assert.rejects(() => bro.close(), (err) => {
             assert.strictEqual(err.code, 'E_CDN_EXTERNAL')
             let urls = err.violations.map((v) => v.url)
-            assert.ok(urls.includes('https://example.invalid/a.js') && urls.includes(other) && urls.includes(other2), '違規清單應含三筆: ' + urls)
+            //違規紀錄之網址只留來源與路徑(R-CL-URL)
+            assert.ok(urls.includes('https://example.invalid/a.js') && urls.includes(other.split('?')[0]) && urls.includes(other2), '違規清單應含三筆: ' + urls)
             return true
         })
     })

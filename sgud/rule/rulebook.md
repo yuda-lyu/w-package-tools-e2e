@@ -12,12 +12,40 @@
 
 | 檔 | 內容 | 條號或節 |
 |---|---|---|
-| `rulebook.md`(本檔) | 已知缺陷分流、gate 之已知缺陷紀錄、單一擁有者、已知限制、對標、破壞性變更、測試與指令;其餘類型之分冊見上列〈分檔索引〉 | §1.1 軸、§1.2 缺陷分流表、§1.3 規則、§2.1 token 覆蓋表、§2.2 規則、§3 單一擁有者、§4 已知限制、§4b 對標、§5 破壞性變更紀錄、§6 對應測試與指令 |
+| `rulebook.md`(本檔) | 相對路徑於呼叫當時定案、已知缺陷分流、gate 之已知缺陷紀錄、單一擁有者、已知限制、對標、破壞性變更、測試與指令;其餘類型之分冊見上列〈分檔索引〉 | §1.1 軸、§1.2 缺陷分流表、§1.3 規則、§2.1 token 覆蓋表、§2.2 規則、§3 單一擁有者、§4 已知限制、§4b 對標、§5 破壞性變更紀錄、§6 對應測試與指令、R-PATH-AT-CALL |
 | `rulebook_itemsunionbox.md` | itemsUnionBox 之圖形內容(§7 全節) | §7 itemsUnionBox 圖形內容、§7.1 軸與縮減、§7.2 表 C、§7.3 規則、§7.4 已知限制、§7.5 變更紀錄 |
 | `rulebook_input_wsemi.md` | 輸入參數之檢測第二輪(改用 wsemi 並收斂)與第三輪(`useSync`、`getOptReader`) | `rulebook_input.md` 原 §5、§6(R-OR-1～R-OR-16) |
 | `rulebook_port_reserve.md` | 自動換埠 `reserveE2ePorts` 之模組與單一擁有者、規則與測試對照:預約、位移重選、就緒核對、行程表取法、試綁定五種、殺殘留後偵測失敗、`noteOwn`、測試端占用者之回驗 | `rulebook_port.md` 原 §6、§6.1、§6.2,R-01～R-37 |
 | `rulebook_port_reserve_space.md` | 自動換埠之輸入空間表、已知限制、改動範圍 → e2e 檔與 R-37 站點全表 | `rulebook_port.md` 原 §6.3、§6.4、§6.5 |
 | `rulebook_cdn_wire.md` | 測試不連 CDN 之接線:清單內網址被使用端 route 放走之偵測、本機檔來源與空腳本、`routeLaunch`／`useMocha`、只放行指定回送埠、啟動後鉤子與 `before` 時限、安裝輔助 `install`／`suspendInstall`、並行掛接、`lookup` 之副本 | R-CL-12～R-CL-19 |
+| `rulebook_cdn.md` | 測試不連 CDN 之清單、取得、路由、違規與清單產生;對外網址只留來源與路徑 | R-CL-1～R-CL-11、R-CL-URL |
+
+## R-PATH-AT-CALL 相對路徑於呼叫當時定案
+
+- 收路徑之公開函數,相對路徑於檢測之後、任何等待之前轉為絕對路徑,其後之讀寫、方法、計時器、子行程之 `cwd` 與交給使用端函數者只用該值;回傳物件之函數以建立當時為準.唯一實作 `src/pathAtCall.mjs`(`cwdAtCall` 取一次工作目錄,`pathAtCall(p, cwd)` 轉換);全程同步或建立時即以 `path.resolve` 存下者不必改用.
+- 先檢測再轉:`path.resolve('')` 即工作目錄,會使空字串變成有效輸入;故 `pathAtCall` 對非字串與空字串原樣交回.已為完整之絕對路徑者原字串交回,交給使用端函數時分隔字元不變.
+- 回傳值、對外屬性、訊息與紀錄維持所給之原字串.紀錄另記解析所用之工作目錄(`cwd`),審查與採用據以還原位置.
+- 交給使用端函數者為絕對路徑:`writeFile`(`runBaselineCase`、`writeBaselineIfChanged`)、`toCompare`、`spawnFn` 之 `cwd`、`gate.outPath()`(有輸出目錄時).`runBaselineCase` 之 `compareBuf` 與自訂 `match` 例外,收 `pathOf` 之原字串:自訂 `match` 所寫之紀錄須可由 `acceptPendingShots` 之 `root` 重新解析.
+- 測試:`unit-pathAtCall` `[PC-01]`～`[PC-17]`,以子行程(`test/tools/pathAtCallChild.mjs`)於甲夾呼叫後立即切到放同名項目之乙夾,斷言結果在甲夾而乙夾不變.
+
+| 站點 | 路徑 | 定案時點 | 等待之來源 |
+|---|---|---|---|
+| `writeBaselineIfChanged` | `baselinePath`、`outPath` | 呼叫 | `toCompare`、`writeFile` |
+| `runBaselineCase` | `pendingDir`、`pathOf` 所回者 | 呼叫 | 案例全程 |
+| `assertBaselineMatch` | `baselinePath`、`pendingDir` | 呼叫 | 無(同步);本體 `matchBaselineAt` 收 `runBaselineCase` 呼叫當時之工作目錄 |
+| `createBaselineGate` | `E2E_BASELINE_OUT_DIR` | 建立 | 建立至寫檔 |
+| `createBaselineCollector` | `pendingDir` | 建立 | 建立至案例末 |
+| `reviewPendingShots` | `pendingDir`、`cropDir` | 呼叫 | 並排圖之合成 |
+| `acceptPendingShots` | `root`、`pendingDir` | 呼叫 | 審查 |
+| `createTempSettings` | `basePath`、`tmpDir` | 建立 | 各方法 |
+| `createDirLock` | `lockDir` | 建立 | 各方法、心跳 |
+| `createDistGuard` | `root`、`useBuild` 之 `buildDir`(以專案根解析) | 建立 | 各方法 |
+| `runIsolatedE2e` | `projRoot`(子行程之 `cwd`) | 呼叫 | `beforeEachFile`、各檔 |
+| `createCdnLocal` | `cacheDir`、`manifest`、`sources` | 建立 | 取得、路由 |
+| `runShardedE2e`、`reserveE2ePorts`、`createE2ePortClaimer`、`removeE2eInstance` | 各路徑 | 呼叫 | 全程 |
+| `compareImageDirs`、`snapshotBaselines`、`findOrphanBaselines`、`diffBaselineSnapshots`、`warnDistStale`、`listDirLinks`、`loadCdnManifest`、`writeBaselineFile` | 各路徑 | 呼叫 | 首次等待前已讀畢,或只收內容 |
+
+其餘公開函數不收路徑.新增收路徑之函數時補本表;`createBaselineGate().finalize()` 之孤兒檢查以 `finalize` 呼叫當時讀 `pathOf`,屬該次呼叫之同步讀取.
 
 ## 1. 已知缺陷分流(`src/runBaselineCase.mjs`、`src/createKnownDefect.mjs`)
 

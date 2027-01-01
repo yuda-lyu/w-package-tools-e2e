@@ -20,6 +20,8 @@ let isRef = (v) => v !== null && (typeof v === 'object' || typeof v === 'functio
  * @param {Object} [opt.signals={SIGINT:130,SIGTERM:143}] 輸入要處理之訊號與結束碼物件，非物件或為陣列視為未給，預設{SIGINT:130,SIGTERM:143}
  * @param {Object} [opt.proc=process] 輸入process物件(供測試注入)，非物件視為未給，預設process
  * @param {Object} [opt.globals=globalThis] 輸入全域物件(供測試注入)，非物件視為未給，預設globalThis
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{mochaAfter}，mochaAfter代表是否已註冊root after
  * @example
  *

@@ -5,6 +5,7 @@ import { PNG } from 'pngjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import { activeBaselineCollector } from './createBaselineCollector.mjs'
+import pathAtCall, { cwdAtCall } from './pathAtCall.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 
@@ -34,6 +35,8 @@ import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
  * @param {Number} [opt.headroomRatio=0.5] 輸入餘裕告警比例(不小於0之有限數字)，通過但真不同像素數大於maxDiffPixels乘此比例時告警，非預期視為未給，預設0.5；設為1以上即不告警
  * @param {Function} [opt.warn=console.warn] 輸入告警輸出函數，非函數視為未給，預設console.warn
  * @param {Boolean|Object} [opt.collect] 輸入收集模式設定，未給代表依作用中收集器是否啟用、true代表用作用中收集器、false代表不收集、收集器物件代表用之，預設未給
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.warn、opt.headroomRatio無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {undefined|Object} 非收集時：通過無回傳、不一致拋出錯誤；收集時回傳該次紀錄物件{label,status,numDiff,...}(status為'pass'、'diff'、'size'或'missing')
  * @example
  *
@@ -43,6 +46,13 @@ import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
  *
  */
 function assertBaselineMatch(buf, baselinePath, label = '', opt = {}) {
+    return matchBaselineAt(cwdAtCall(), buf, baselinePath, label, opt)
+}
+
+
+//matchBaselineAt, 比對之本體(內部): cwd 為解析 baselinePath 與 opt.pendingDir 之相對路徑之工作目錄; runBaselineCase 之預設比對晚於其呼叫(執行案例之後)才發生, 故交入其呼叫當時者
+//  訊息與紀錄(baselinePath、stem)仍用原字串, 紀錄之 cwd 即解析所用者(審查與採用據以還原位置)
+export function matchBaselineAt(cwd, buf, baselinePath, label = '', opt = {}) {
     let rd = getOptReader('w-package-tools-e2e assertBaselineMatch', opt)
     if (rd.read('regen') !== undefined) {
         throw new Error('assertBaselineMatch: invalid opt.regen: removed, use runBaselineCase')
@@ -76,22 +86,23 @@ function assertBaselineMatch(buf, baselinePath, label = '', opt = {}) {
     let safe = (label || path.basename(baselinePath, '.png')).replace(/[^\w.-]/g, '_')
 
     //證據存至pendingDir(不覆蓋, 帶毫秒時間戳), 回傳檔名主幹; capture 以排他建立保留檔名主幹(跨行程同毫秒同標籤時不共用同一組)
+    let at = (p) => pathAtCall(p, cwd)
     let save = (files) => {
-        if (!fs.existsSync(pendingDir)) {
-            fs.mkdirSync(pendingDir, { recursive: true })
+        if (!fs.existsSync(at(pendingDir))) {
+            fs.mkdirSync(at(pendingDir), { recursive: true })
         }
         let ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 23)
         let n = 0
         let stemOf = () => (n === 0 ? `${pendingDir}/${safe}__${ts}` : `${pendingDir}/${safe}__${ts}-${n}`)
         for (;;) {
             let stem = stemOf()
-            if (fs.existsSync(`${stem}__capture.png`) || fs.existsSync(`${stem}__baseline.png`)) {
+            if (fs.existsSync(at(`${stem}__capture.png`)) || fs.existsSync(at(`${stem}__baseline.png`))) {
                 n += 1
                 continue
             }
             let [[suffix0, getBuf0], ...rest] = files
             try {
-                fs.writeFileSync(`${stem}__${suffix0}.png`, getBuf0(), { flag: 'wx' })
+                fs.writeFileSync(at(`${stem}__${suffix0}.png`), getBuf0(), { flag: 'wx' })
             }
             catch (err) {
                 if (err.code === 'EEXIST') {
@@ -101,22 +112,23 @@ function assertBaselineMatch(buf, baselinePath, label = '', opt = {}) {
                 throw err
             }
             for (let [suffix, getBuf] of rest) {
-                fs.writeFileSync(`${stem}__${suffix}.png`, getBuf())
+                fs.writeFileSync(at(`${stem}__${suffix}.png`), getBuf())
             }
             return stem
         }
     }
 
-    if (!fs.existsSync(baselinePath)) {
+    let baselineAbs = at(baselinePath)
+    if (!fs.existsSync(baselineAbs)) {
         if (!col) {
             throw new Error(`標準圖不存在: ${baselinePath} (請先執行對應 e2e --baseline 產製)`)
         }
         //收集: 當次截圖即候選標準圖(須可解碼, 否則照常拋出解碼錯誤, 不存成候選)
         PNG.sync.read(buf)
         let stem = save([['capture', () => buf]])
-        return col.add({ label: safe, status: 'missing', numDiff: null, maxDiffPixels, baselinePath, cwd: process.cwd(), stem })
+        return col.add({ label: safe, status: 'missing', numDiff: null, maxDiffPixels, baselinePath, cwd, stem })
     }
-    let baselineBuf = fs.readFileSync(baselinePath)
+    let baselineBuf = fs.readFileSync(baselineAbs)
 
     //解碼PNG為RGBA(pngjs同步, 保持本函數同步)
     let capPng = PNG.sync.read(buf)
@@ -132,7 +144,7 @@ function assertBaselineMatch(buf, baselinePath, label = '', opt = {}) {
         }
         let stem = save(files)
         if (col) {
-            return col.add({ label: safe, maxDiffPixels, capSize, baseSize, baselinePath, cwd: process.cwd(), stem, ...rec })
+            return col.add({ label: safe, maxDiffPixels, capSize, baseSize, baselinePath, cwd, stem, ...rec })
         }
         throw new Error(`截圖與標準圖不一致 (${reason}): ${safe} — capture/baseline${diffPng ? '/diff' : ''} 已存 ${stem}__*.png 供 diff`)
     }
@@ -151,7 +163,7 @@ function assertBaselineMatch(buf, baselinePath, label = '', opt = {}) {
             warn(`[baseline-headroom] ${label || path.basename(baselinePath, '.png')}: 通過但 diff=${numDiff}px 已超過 maxDiffPixels=${maxDiffPixels} 之 ${Math.round(headroomRatio * 100)}%，餘裕不足(再多 ${maxDiffPixels - numDiff + 1}px 即失敗)，應查因或重產`)
         }
         if (col) {
-            return col.add({ label: safe, status: 'pass', numDiff, maxDiffPixels, capSize, baseSize, baselinePath, cwd: process.cwd(), stem: null })
+            return col.add({ label: safe, status: 'pass', numDiff, maxDiffPixels, capSize, baseSize, baselinePath, cwd, stem: null })
         }
         return
     }

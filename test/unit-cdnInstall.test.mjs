@@ -419,7 +419,7 @@ describe('unit-cdnInstall', function() {
             let cdn = mkCdn({ onTrace: (e) => events.push(e) })
             let w = mkWpw()
             track(cdn.install({ wpw: w }))
-            let secret = 'https://x.invalid/a.js?token=SECRETVALUE123'
+            let secret = 'https://x.invalid/a.js?token=SECRETVALUE123&pq=PLAINVALUE456'
             let boom = Object.assign(new Error('route failed ' + secret), { code: 'E_BOOM' })
             let mkBad = async () => {
                 let b = mkBrowser()
@@ -438,7 +438,7 @@ describe('unit-cdnInstall', function() {
                 assert.deepStrictEqual(events.filter((e) => e.type === 'route-launch-failed').map((e) => e.code), ['E_BOOM'])
                 assert.strictEqual(h.lines.length, 1)
                 assert.ok(/^createCdnLocal\.install: 掛路由失敗\(code E_BOOM\)/.test(h.lines[0]), h.lines[0])
-                assert.ok(!h.lines[0].includes('SECRETVALUE123'), '經 maskDiagText 遮蔽: ' + h.lines[0])
+                assert.ok(h.lines[0].endsWith(': route failed https://x.invalid/a.js'), '網址只留來源與路徑: ' + h.lines[0])
 
                 //同一處置之另一呼叫端 routeLaunch: 前綴為 routeLaunch、且另關閉瀏覽器
                 let b2 = await mkBad()

@@ -9,6 +9,7 @@ import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isChildAlive from './isChildAlive.mjs'
+import pathAtCall from './pathAtCall.mjs'
 import waitChildExit from './waitChildExit.mjs'
 
 
@@ -112,7 +113,7 @@ let waitFile = (child, timeoutMs) => {
  * 起子行程一律帶windowsHide:true(2026-11-24起)：由無主控台之背景行程(detached、排程)呼叫時，未帶者Windows會為每個mocha行程開一個新視窗；由前景主控台呼叫時子行程沿用該主控台，輸出不變。
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，必給之projRoot與testDir因此缺漏而拋錯)，只讀其自有屬性；選配之鍵給了而無效(型別不符)取預設、不拋錯，targets、allowEmpty給了而無效，與mochaBin給了而非字串或檔案不存在者即拋錯
- * @param {String} opt.projRoot 輸入專案根目錄字串(mocha之工作目錄)
+ * @param {String} opt.projRoot 輸入專案根目錄字串(mocha之工作目錄)，相對路徑以呼叫當時之工作目錄解析，spawnFn收到之cwd為絕對路徑
  * @param {String} opt.testDir 輸入測試檔目錄字串
  * @param {RegExp} [opt.pattern=/^e2e-.*\.test\.mjs$/] 輸入測試檔名樣式，預設/^e2e-.*\.test\.mjs$/，有給targets時不使用；只列舉檔案(連結跟進判定)，名稱符合之資料夾不列入(2026-12-24起；mocha會以一個行程跑完資料夾內全部檔案，不再是逐檔隔離)；帶g或y旗標者以去除該兩旗標之複本比對(兩者會使比對自上次命中處續找而略過檔案)，不改動傳入之物件(含lastIndex)
  * @param {Array} [opt.targets] 輸入指定執行之目標陣列，元素為非空檔名字串或{file,grep}物件(grep可省略)，依陣列順序執行；有grep者附加['--grep',grep]。未給(undefined、null)時依pattern列舉；給了而非陣列(字串、Set、物件等)、元素不合上述、檔案不存在或不是檔案(例如資料夾)即拋錯，不改跑全部
@@ -125,6 +126,8 @@ let waitFile = (child, timeoutMs) => {
  * @param {Function} [opt.spawnFn=spawn] 輸入起子行程之函數(供測試注入)，簽章與回傳同child_process之spawn(回傳之子行程須有pid、exitCode、signalCode並發出exit事件)，預設spawn
  * @param {String} [opt.platform=process.platform] 輸入作業系統字串(供測試注入)，預設process.platform
  * @param {Function} [opt.log=console.log] 輸入輸出函數，預設console.log
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.pattern、opt.beforeEachFile、opt.afterAll、opt.mochaArgs、opt.spawnFn、opt.platform、opt.log、opt.fileTimeoutMs無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳物件{results,failed}，results為[{file,code}](有grep者另含grep，逾時者另含timedOut:true)，code為mocha之離開碼(逾時、被訊號終止或起不來者為null)，failed為失敗檔數(code不為0者)
  * @example
  *
@@ -182,6 +185,7 @@ async function runIsolatedE2e(opt = {}) {
     let log = rd('log', console.log, isfun, 'a function', 'console.log')
     let isWin = platform === 'win32'
     let rel = path.relative(projRoot, testDir)
+    let cwdOfChild = pathAtCall(projRoot) //子行程之工作目錄於呼叫當時定案: 各檔起於 beforeEachFile 等之等待之後, 其間切換工作目錄不影響
 
     //執行清單: targets 依給定順序; 否則依 pattern 列舉並排序
     //  兩者皆須為檔案: 資料夾(如 '.'、名稱符合樣式之輔助夾)會使 mocha 一次跑其內全部檔案, 不再是逐檔隔離
@@ -231,8 +235,8 @@ async function runIsolatedE2e(opt = {}) {
         let r
         try {
             let child = useNode
-                ? spawnFn(process.execPath, [bin, ...args], { cwd: projRoot, stdio: 'inherit', shell: false, windowsHide: true })
-                : spawnFn('npx', ['mocha', ...args], { cwd: projRoot, stdio: 'inherit', shell: isWin, windowsHide: true })
+                ? spawnFn(process.execPath, [bin, ...args], { cwd: cwdOfChild, stdio: 'inherit', shell: false, windowsHide: true })
+                : spawnFn('npx', ['mocha', ...args], { cwd: cwdOfChild, stdio: 'inherit', shell: isWin, windowsHide: true })
             r = await waitFile(child, fileTimeoutMs)
         }
         catch (err) {

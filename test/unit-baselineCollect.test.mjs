@@ -648,6 +648,35 @@ describe('收集模式(collect)', function() {
             fs.rmSync(fdP2, { recursive: true, force: true })
         })
 
+        it('[C37] 案例清單之位置: 各筆證據以其紀錄之工作目錄解析(未記者以建立收集器當時者), 相同位置之不同寫法各寫一份; 未給 caseKey 者檔名以 case 起首, 比對錯誤無訊息者 error 為空字串', function() {
+            let fdA = path.join(fdTmp, 'cwdA')
+            let rel = 'test/_tmp/baselineCollect/ev'
+            let rel0 = 'test/_tmp/baselineCollect/ev0'
+            let col = createBaselineCollector({ enabled: true, pendingDir: fdPending, log: () => {} })
+            col.add({ label: 'a', status: 'diff', numDiff: 1, stem: `${rel}/a`, cwd: fdA })
+            col.add({ label: 'b', status: 'diff', numDiff: 1, stem: `./${rel}/b`, cwd: fdA })
+            col.add({ label: 'c', status: 'diff', numDiff: 1, stem: `${rel0}/c` })
+            col.add({ label: 'd', status: 'error', numDiff: null, stem: null })
+            assert.throws(() => col.flush(), /×4\/4/)
+            let fsA = fs.readdirSync(path.join(fdA, rel))
+            assert.strict.deepStrictEqual([fsA.length, fsA.filter((f) => /^case__.+__collect\.json$/.test(f)).length], [2, 2])
+            assert.strict.deepStrictEqual(fsA.map((f) => JSON.parse(fs.readFileSync(path.join(fdA, rel, f), 'utf8')).error), ['', ''])
+            assert.strict.deepStrictEqual([fs.existsSync(path.resolve(rel)), fs.readdirSync(path.resolve(rel0)).length, listPending()], [false, 1, []])
+            fs.rmSync(fdA, { recursive: true, force: true })
+            fs.rmSync(path.resolve(rel0), { recursive: true, force: true })
+        })
+
+        it('[C38] 預設比對之證據檔名以 labelOf 之標籤起首; 其回傳 undefined 者以標準圖檔名為標籤', async function() {
+            for (let [label, head] of [['lb', 'lb__'], [undefined, 'flow-eng-E2E-009-2-b__']]) {
+                let o = caseOpt([], { collect: true, pendingDir: fdPending, labelOf: () => label, run: async () => ({ 'E2E-009-2-b': png(300, 200, 150) }) })
+                delete o.match
+                await assert.rejects(runBaselineCase(o), /×1\/1/)
+                let fsP = listPending().filter((f) => f.endsWith('.png'))
+                assert.strict.deepStrictEqual([fsP.length, fsP.filter((f) => f.startsWith(head)).length], [3, 3])
+                clearPending()
+            }
+        })
+
         it('[C26] runBaselineCase 之 pendingDir 傳給預設比對(外審 F19): 證據與清單落於指定目錄', async function() {
             let fdP3 = path.join(fdTmp, 'pending3')
             let o = caseOpt([], { collect: true, pendingDir: fdP3, run: async () => ({ 'E2E-009-2-b': png(300, 200, 150) }) })

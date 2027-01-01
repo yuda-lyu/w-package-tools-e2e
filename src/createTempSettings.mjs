@@ -23,10 +23,12 @@ let seq = 0
  * genTempSettings(overrides)之overrides須為一般物件(未給為{})，其他(null、字串、陣列、類別實例等)拋錯；只看其自有屬性。基底設定檔之內容亦須為物件，否則拋錯。皆先於任何寫入
  *
  * @param {Object} opt 輸入設定物件，須為一般物件(只讀其自有屬性)；非一般物件(含陣列、函數、類別實例、已撤銷之Proxy)因含嚴格鍵而拋錯`createTempSettings: invalid opt: must be a readable object`，先於任何寫入或刪除
- * @param {String} opt.basePath 輸入基底設定檔路徑字串(JSON5)，於每次產生時讀取；相對路徑以當下工作目錄解析；必給，缺或非非空字串即拋錯
- * @param {String} opt.tmpDir 輸入臨時設定檔目錄字串，為寫入與刪除目標，必給；缺即拋錯，給了而非非空字串或含NUL即拋錯(嚴格)
+ * @param {String} opt.basePath 輸入基底設定檔路徑字串(JSON5)，於每次產生時讀取；相對路徑以建立當時之工作目錄解析；必給，缺或非非空字串即拋錯
+ * @param {String} opt.tmpDir 輸入臨時設定檔目錄字串，為寫入與刪除目標，相對路徑以建立當時之工作目錄解析(回傳之檔案路徑仍為所給目錄之原字串形式)，必給；缺即拋錯，給了而非非空字串或含NUL即拋錯(嚴格)
  * @param {Array} [opt.forbiddenKeys=[]] 輸入不可覆寫之鍵陣列(保護清單)，給了而非陣列即拋錯(嚴格，不得靜默退為不保護)，預設[]
  * @param {String} [opt.prefix='settings-e2e'] 輸入檔名前綴字串，須為單一檔名片段(不含路徑分隔字元等，同wsemi之chkPath之segment)，給了而無效即拋錯(嚴格，決定寫入與刪除之檔案)，預設'settings-e2e'
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Object} 回傳物件{genTempSettings(overrides),cleanupTempSettings(),files()}
  * @example
  *
@@ -61,7 +63,10 @@ function createTempSettings(opt = {}) {
     if (!isestr(tmpDir)) {
         throw new Error('createTempSettings: invalid opt.tmpDir: must be a non-empty string')
     }
-    let files = []
+    //兩個路徑於建立當時定案: 其後切換工作目錄再產生或清除者, 仍讀寫原處; 回傳之路徑仍為所給目錄之原字串形式
+    let baseAbs = path.resolve(basePath)
+    let tmpAbs = path.resolve(tmpDir)
+    let files = [] //檔名(位於 tmpDir)
 
     function genTempSettings(overrides = {}) {
         if (!isPlainObj(overrides)) {
@@ -71,19 +76,19 @@ function createTempSettings(opt = {}) {
         if (forbiddenKeys.some((k) => hasOwn(ov, k))) {
             throw new Error('genTempSettings: invalid overrides: must be an object without the forbidden keys')
         }
-        let base = JSON5.parse(fs.readFileSync(basePath, 'utf8'))
+        let base = JSON5.parse(fs.readFileSync(baseAbs, 'utf8'))
         if (!isPlainObj(base)) {
             throw new Error('genTempSettings: invalid opt.basePath: must be a JSON5 file containing an object')
         }
         let merged = { ...base, ...ov }
-        if (!fs.existsSync(tmpDir)) {
-            fs.mkdirSync(tmpDir, { recursive: true })
+        if (!fs.existsSync(tmpAbs)) {
+            fs.mkdirSync(tmpAbs, { recursive: true })
         }
         let text = JSON.stringify(merged, null, 2)
         for (;;) {
-            let p = path.join(tmpDir, `${prefix}-${process.pid}-${seq++}.json`)
+            let fn = `${prefix}-${process.pid}-${seq++}.json`
             try {
-                fs.writeFileSync(p, text, { flag: 'wx' })
+                fs.writeFileSync(path.join(tmpAbs, fn), text, { flag: 'wx' })
             }
             catch (err) {
                 //同名檔已存在(前一個同 PID 之行程所留, 或本套件之另一份副本所寫): 不覆寫, 取下一號
@@ -92,22 +97,22 @@ function createTempSettings(opt = {}) {
                 }
                 throw err
             }
-            files.push(p)
-            return p
+            files.push(fn)
+            return path.join(tmpDir, fn)
         }
     }
 
     function cleanupTempSettings() {
-        for (let p of files) {
+        for (let fn of files) {
             try {
-                fs.rmSync(p, { force: true })
+                fs.rmSync(path.join(tmpAbs, fn), { force: true })
             }
             catch (err) {}
         }
         files = []
         try {
-            if (fs.existsSync(tmpDir) && fs.readdirSync(tmpDir).length === 0) {
-                fs.rmdirSync(tmpDir)
+            if (fs.existsSync(tmpAbs) && fs.readdirSync(tmpAbs).length === 0) {
+                fs.rmdirSync(tmpAbs)
             }
         }
         catch (err) {}
@@ -116,7 +121,7 @@ function createTempSettings(opt = {}) {
     return {
         genTempSettings,
         cleanupTempSettings,
-        files: () => files.slice(),
+        files: () => files.map((fn) => path.join(tmpDir, fn)),
     }
 }
 

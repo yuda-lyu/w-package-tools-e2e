@@ -56,6 +56,8 @@ export function isLinkPath(p) {
  * @param {String} root 輸入根目錄字串，相對路徑以當下工作目錄解析
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，skip視為未給，不拋錯)，只讀其自有屬性，預設{}
  * @param {Function} [opt.skip=null] 輸入略過判斷函數(rel, abs)=>Boolean，rel為相對root之路徑(以/分隔)，回傳true者不記錄也不往下走(供略過不複製之路徑)，預設null
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt之鍵無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Array} 回傳連結陣列，依rel排序，元素為{path,rel,target}，path為絕對路徑，target為連結內容字串(讀取失敗為null，掛載點型目錄連結即讀不出)
  * @example
  *

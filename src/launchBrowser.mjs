@@ -60,6 +60,8 @@ function isLangSwitch(a) {
  * @param {Boolean} [opt.autoInstall=true] 輸入受管瀏覽器缺檔時是否安裝一次再啟動布林值，非布林值時用預設，預設true
  * @param {Boolean} [opt.installDeps=true] 輸入Linux缺系統相依時是否安裝相依布林值(安裝子行程不接主控台輸入，須互動輸入密碼之sudo會失敗)，非布林值時用預設，預設true
  * @param {Number|String} [opt.installTimeout] 輸入autoInstall之整體安裝上限毫秒(有效數字0~2147483647，數字字串轉值後使用；0表不限，須明確給0才不限)，原樣交給wpw.launchChromium，預設未給(由w-playwright採INSTALL_BUDGET_MS)，無效值時w-playwright改用其預設
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.args、opt.autoInstall、opt.installDeps無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入診斷輸出函數，接收本函數之警告(msg, { fn, reason, key })，並原樣交給wpw.launchChromium而接收其安裝輸出與啟動失敗之原錯誤；未給則本函數之警告用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳Browser，reject回傳帶code之錯誤
  * @example
  *

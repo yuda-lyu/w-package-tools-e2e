@@ -7,6 +7,7 @@ import isestr from 'wsemi/src/isestr.mjs'
 import sharp from 'sharp'
 import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
+import pathAtCall, { cwdAtCall } from './pathAtCall.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
 import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
 
@@ -45,6 +46,7 @@ function sinceStamp(since) {
  * 給cropDir時，CHANGED者另寫並排裁圖`<cropDir>/<標籤>__side.png`(左標準圖、右當次截圖，取差異外框外擴margin；排他建立，已存在即加-N，永不覆蓋)。
  * 證據目錄永不自動清除，前幾趟之證據會留著：給since(本趟開始時間)只看其後之證據，免把本趟已通過之標籤之舊證據當成待審(更免被採用)。
  * 本函數只讀證據(cropDir除外)，不改寫任何標準圖；採用見acceptPendingShots
+ * pendingDir與cropDir之相對路徑以呼叫當時之工作目錄解析，其後切換工作目錄不影響讀寫位置；回傳之各路徑仍為所給目錄之原字串形式
  *
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給)，只讀其自有屬性；非一般物件(陣列、函數、類別實例、已撤銷之Proxy等)因含嚴格鍵cropDir而拋錯`reviewPendingShots: invalid opt: must be a readable object`(以reject交回)，預設{}
  * @param {String} [opt.pendingDir='./testPending'] 輸入證據目錄字串(只讀)，非非空字串視為未給，預設'./testPending'
@@ -54,6 +56,8 @@ function sinceStamp(since) {
  * @param {String} [opt.cropDir=null] 輸入並排裁圖輸出目錄字串(寫入目標，嚴格)，給了而非非空字串或含NUL即拋錯；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)，預設null代表不產
  * @param {Number} [opt.margin=40] 輸入並排裁圖之外擴像素(不小於0之有限數字)，非預期視為未給，預設40
  * @param {Date|Number|String} [opt.since=null] 輸入只看此時刻(含)之後之證據，Date、毫秒數或可被Date解析之字串，給了而無法解析即拋錯，預設null代表全部
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.pendingDir、opt.labels、opt.margin無效而改用預設時輸出警告布林值，須恰為true才生效(警告不含傳入之值，同一鍵同一原因於同一行程只警告一次)，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve回傳陣列(依標籤排序)，元素為{label,cls,numDiff,box,stem,ts,capturePath,baselineCopyPath,diffPath,caseKey,outcome,baselinePath,cwd,conflict,acceptable,sidePath}
  * @example
  *
@@ -83,10 +87,13 @@ async function reviewPendingShots(opt = {}) {
     let margin = rd.num('margin', 40, { min: 0 }, 'a non-negative number')
     let since = rd.read('since') ?? null //給了而無效者由sinceStamp拋原訊息(維持既有行為)
     let sinceTs = sinceStamp(since)
-    if (!fs.existsSync(pendingDir)) {
+    //pendingDir、cropDir 於呼叫當時定案(先於並排裁圖之等待): 讀寫一律經 at 轉為絕對路徑, 回傳之各路徑仍為所給目錄之原字串形式
+    let cwd0 = cwdAtCall()
+    let at = (p) => pathAtCall(p, cwd0)
+    if (!fs.existsSync(at(pendingDir))) {
         return []
     }
-    let files = fs.readdirSync(pendingDir)
+    let files = fs.readdirSync(at(pendingDir))
 
     //各標籤最新一組證據
     let latest = new Map()
@@ -113,7 +120,7 @@ async function reviewPendingShots(opt = {}) {
     //對應證據時優先取「紀錄之證據目錄(以其 cwd 解析)即本證據目錄」者(跨目錄同名不混淆); 都不符(證據目錄被搬動)才用全部候選;
     //所取候選之(案例、結局、標準圖路徑、cwd)不一致即標 conflict(跨行程撞名等), 不可採用
     let win = process.platform === 'win32'
-    let normDir = (d) => (win ? path.resolve(d).toLowerCase() : path.resolve(d))
+    let normDir = (d) => (win ? path.resolve(at(d)).toLowerCase() : path.resolve(at(d)))
     let byStem = new Map()
     for (let f of files) {
         if (!reManifest.test(f)) {
@@ -121,7 +128,7 @@ async function reviewPendingShots(opt = {}) {
         }
         let data = null
         try {
-            data = chkFsResult(fsReadJson(path.join(pendingDir, f)), 'failed to read pending json')
+            data = chkFsResult(fsReadJson(at(path.join(pendingDir, f))), 'failed to read pending json')
         }
         catch (err) {
             continue
@@ -130,7 +137,7 @@ async function reviewPendingShots(opt = {}) {
             if (r && r.stem) {
                 let k = path.basename(r.stem)
                 let cwd = r.cwd || data.cwd || null
-                let dir = normDir(path.dirname(path.resolve(cwd || process.cwd(), r.stem)))
+                let dir = normDir(path.dirname(cwd ? path.resolve(cwd, r.stem) : at(r.stem)))
                 let list = byStem.get(k) || []
                 list.push({ caseKey: data.caseKey, outcome: data.outcome, baselinePath: r.baselinePath || null, cwd, dir })
                 byStem.set(k, list)
@@ -155,8 +162,8 @@ async function reviewPendingShots(opt = {}) {
     let res = []
     for (let [label, { ts, stem }] of latest) {
         let capturePath = `${stem}__capture.png`
-        let baselineCopyPath = fs.existsSync(`${stem}__baseline.png`) ? `${stem}__baseline.png` : null
-        let diffPath = fs.existsSync(`${stem}__diff.png`) ? `${stem}__diff.png` : null
+        let baselineCopyPath = fs.existsSync(at(`${stem}__baseline.png`)) ? `${stem}__baseline.png` : null
+        let diffPath = fs.existsSync(at(`${stem}__diff.png`)) ? `${stem}__diff.png` : null
         let mf = manifestOf(stem)
         let r = {
             label,
@@ -182,8 +189,8 @@ async function reviewPendingShots(opt = {}) {
             res.push(r)
             continue
         }
-        let capBuf = fs.readFileSync(capturePath)
-        let baseBuf = fs.readFileSync(baselineCopyPath)
+        let capBuf = fs.readFileSync(at(capturePath))
+        let baseBuf = fs.readFileSync(at(baselineCopyPath))
         let a = PNG.sync.read(capBuf)
         let b = PNG.sync.read(baseBuf)
         if (a.width !== b.width || a.height !== b.height) {
@@ -236,12 +243,12 @@ async function reviewPendingShots(opt = {}) {
                 .composite([{ input: await crop(baseBuf), left: 0, top: 0 }, { input: await crop(capBuf), left: w + gap, top: 0 }])
                 .png()
                 .toBuffer()
-            fs.mkdirSync(cropDir, { recursive: true })
+            fs.mkdirSync(at(cropDir), { recursive: true })
             //排他建立, 已存在即加 -N: 永不覆蓋任何既有檔(cropDir 誤指標準圖目錄時亦不改寫標準圖)
             for (let n = 0; ; n++) {
                 let fp = path.join(cropDir, `${label}__side${n > 0 ? `-${n}` : ''}.png`)
                 try {
-                    fs.writeFileSync(fp, side, { flag: 'wx' })
+                    fs.writeFileSync(at(fp), side, { flag: 'wx' })
                     r.sidePath = fp
                     break
                 }

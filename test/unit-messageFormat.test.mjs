@@ -183,11 +183,11 @@ describe('unit-messageFormat: 輸入無效之失敗訊息(V19; 逐字釘住)', f
         }
     })
 
-    it('[MF10] loadCdnManifest: files 內有無效項時訊息為固定詞彙(不含網址); 診斷用之 err.url 為遮蔽後之網址(查詢值與帳密不外露), 此即訊息不回顯而仍可定位之途', function() {
+    it('[MF10] loadCdnManifest: files 內有無效項時訊息為固定詞彙(不含網址); 診斷用之 err.url 為只留來源與路徑之網址(查詢與帳密不外露), 此即訊息不回顯而仍可定位之途', function() {
         let M = 'loadCdnManifest: invalid input.files: must be an object of http(s) url to { sha256 of 64 hex digits, size of a non-negative integer, optional type of 1 to 200 printable ASCII characters }'
         for (let [u, masked] of [
-            [`https://cdn.x.invalid/a.js?token=${VAL}`, 'https://cdn.x.invalid/a.js?token=***'],
-            ['https://user:pass@cdn.x.invalid/b.js', 'https://***@cdn.x.invalid/b.js'],
+            [`https://cdn.x.invalid/a.js?token=${VAL}`, 'https://cdn.x.invalid/a.js'],
+            ['https://user:pass@cdn.x.invalid/b.js', 'https://cdn.x.invalid/b.js'],
         ]) {
             assert.throws(() => loadCdnManifest({ schema: 1, files: { [u]: { sha256: 'bad', size: 1 } } }), (err) => {
                 assert.strictEqual(err.message, M)
