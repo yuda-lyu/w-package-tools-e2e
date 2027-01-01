@@ -152,6 +152,17 @@ describe('warnDistStale(使用端之回饋)', function() {
         assert.strict.equal(warnDistStale({ projRoot: proj, ignore: [/\.PNG$/g], log: null }).srcNewest.file, 'src/b.png')
     })
 
+    it('[DS-08] 執行時改寫於 dist 之檔(index.html)較 src 新: 未列入 ignore 者不告警, 列入者照常告警; 只重寫 index.html 之建置, 預設仍計入該檔而不誤報', function() {
+        write(path.join(proj, 'dist', 'app.js'), 'a', T)
+        write(path.join(proj, 'src', 'a.mjs'), 'a', T + 10)
+        write(path.join(proj, 'dist', 'index.html'), 'h', T + 20)
+        let logs = []
+        let log = (s) => logs.push(s)
+        assert.strict.deepStrictEqual([warnDistStale({ projRoot: proj, log }).reason, logs.length], ['ok', 0])
+        let r = warnDistStale({ projRoot: proj, ignore: [/^dist\/index\.html$/], log })
+        assert.strict.deepStrictEqual([r.stale, r.reason, r.srcNewest.file, r.distNewest.file, logs.length], [true, 'stale', 'src/a.mjs', 'dist/app.js', 1])
+    })
+
     it('[DS-06] opt 之非預期輸入視為未給、改用預設(K3, 不拋錯); 讀取失敗不拋錯(reason:error 並告警)', function() {
         write(path.join(proj, 'src', 'a.mjs'), 'a', T + 9)
         write(path.join(proj, 'src', 'b.png'), 'b', T + 1)

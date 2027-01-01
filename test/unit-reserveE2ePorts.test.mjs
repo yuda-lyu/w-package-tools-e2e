@@ -474,6 +474,80 @@ describe('reserveE2ePorts', function() {
             }
         })
 
+        it('[PR17c] 逾時之回收守衛於判定後、清除前已由他行程清掉並重建: 不刪他人之新守衛, 視為他行程回收中而換埠; 未被重建者照舊清除並取得', function() {
+            for (let isSwap of [true, false]) {
+                let fx = mk([], { exists: () => false }) //持有者已不存在: 進入回收
+                let fpGuard = `${fileOf(fx, 8080)}.takeover`
+                writeHolder(fx, 8080, {})
+                fs.writeFileSync(fpGuard, '999001')
+                let old = new Date(Date.now() - 120000)
+                fs.utimesSync(fpGuard, old, old)
+                let statSync = fs.statSync
+                let seen = 0
+                fs.statSync = (p, ...args) => {
+                    let st = statSync(p, ...args)
+                    if (path.resolve(String(p)) === path.resolve(fpGuard) && seen === 0) {
+                        seen++
+                        if (isSwap) {
+                            fs.unlinkSync(fpGuard)
+                            fs.writeFileSync(fpGuard, '999002')
+                        }
+                    }
+                    return st
+                }
+                let h = null
+                try {
+                    h = reserve(fx, [8080])
+                }
+                finally {
+                    fs.statSync = statSync
+                }
+                assert.strict.equal(seen, 1, '前提: 確有取守衛之狀態')
+                assert.strict.equal(h.offset, isSwap ? 100 : 0)
+                assert.strict.deepEqual(regFiles(fx), isSwap ? ['p8080.json', 'p8080.json.takeover', 'p8180.json'] : ['p8080.json'])
+                if (isSwap) {
+                    assert.strict.equal(fs.readFileSync(fpGuard, 'utf8'), '999002')
+                }
+                h.release()
+            }
+        })
+
+        it('[PR17d] 逾時之回收守衛正由他行程清除而移不走、刪不掉(EPERM、EBUSY、EACCES): 視為他行程回收中而換埠, 不拋錯; 其他系統錯誤照樣拋出', function() {
+            for (let [fn, code, isBusy] of [['renameSync', 'EPERM', true], ['renameSync', 'EBUSY', true], ['rmSync', 'EACCES', true], ['renameSync', 'EIO', false]]) {
+                let fx = mk([], { exists: () => false }) //持有者已不存在: 進入回收
+                let fpGuard = `${fileOf(fx, 8080)}.takeover`
+                writeHolder(fx, 8080, {})
+                fs.writeFileSync(fpGuard, '999001')
+                let old = new Date(Date.now() - 120000)
+                fs.utimesSync(fpGuard, old, old)
+                let raw = fs[fn]
+                let seen = 0
+                fs[fn] = (p, ...args) => {
+                    if (path.resolve(String(p)).startsWith(path.resolve(fpGuard))) {
+                        seen++
+                        throw Object.assign(new Error(`${code}: stand-in`), { code })
+                    }
+                    return raw(p, ...args)
+                }
+                let h = null
+                let err = null
+                try {
+                    h = reserve(fx, [8080])
+                }
+                catch (e) {
+                    err = e
+                }
+                finally {
+                    fs[fn] = raw
+                }
+                assert.strict.equal(seen > 0, true, `前提: 確有清除守衛 ${fn} ${code}`)
+                assert.strict.deepEqual([h && h.offset, err && err.code], isBusy ? [100, null] : [null, code], `${fn} ${code}`)
+                if (h) {
+                    h.release()
+                }
+            }
+        })
+
         it('[PR18] 釋放: 只刪自己之預約、還原環境變數、可重複呼叫; 釋放後他人可取得', function() {
             let fx = mk([8080])
             fx.env.KEEP = '1'

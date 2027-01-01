@@ -1,4 +1,5 @@
 import delay from 'wsemi/src/delay.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
@@ -430,7 +431,7 @@ function createServiceManager(opt = {}) {
                     }
                     catch (err) {
                         checkGen(svc, g)
-                        let msg = err && err.message ? String(err.message) : String(err)
+                        let msg = getErrorMessage(err) || 'unknown error' //拋出值可為任何值(含轉不成字串者)
                         let e = new Error(`服務 ${svc.name} 先前之啟動已失敗, failureMode 為 'once' 不重試, 其後之呼叫亦拋錯(首次錯誤: ${msg})`)
                         e.code = 'E2E_START_FAILED'
                         e.service = svc.name

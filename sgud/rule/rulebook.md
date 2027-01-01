@@ -14,7 +14,7 @@
 |---|---|---|
 | `rulebook.md`(本檔) | 相對路徑於呼叫當時定案、已知缺陷分流、gate 之已知缺陷紀錄、單一擁有者、已知限制、對標、破壞性變更、測試與指令;其餘類型之分冊見上列〈分檔索引〉 | §1.1 軸、§1.2 缺陷分流表、§1.3 規則、§2.1 token 覆蓋表、§2.2 規則、§3 單一擁有者、§4 已知限制、§4b 對標、§5 破壞性變更紀錄、§6 對應測試與指令、R-PATH-AT-CALL |
 | `rulebook_itemsunionbox.md` | itemsUnionBox 之圖形內容(§7 全節) | §7 itemsUnionBox 圖形內容、§7.1 軸與縮減、§7.2 表 C、§7.3 規則、§7.4 已知限制、§7.5 變更紀錄 |
-| `rulebook_input_wsemi.md` | 輸入參數之檢測第二輪(改用 wsemi 並收斂)與第三輪(`useSync`、`getOptReader`) | `rulebook_input.md` 原 §5、§6(R-OR-1～R-OR-16) |
+| `rulebook_input_wsemi.md` | 輸入參數之檢測第二輪(改用 wsemi 並收斂)與第三輪(`useSync`、`getOptReader`) | `rulebook_input.md` 原 §5、§6(R-OR-1～R-OR-16);R-OR-17～R-OR-20 |
 | `rulebook_port_reserve.md` | 自動換埠 `reserveE2ePorts` 之模組與單一擁有者、規則與測試對照:預約、位移重選、就緒核對、行程表取法、試綁定五種、殺殘留後偵測失敗、`noteOwn`、測試端占用者之回驗 | `rulebook_port.md` 原 §6、§6.1、§6.2,R-01～R-37 |
 | `rulebook_port_reserve_space.md` | 自動換埠之輸入空間表、已知限制、改動範圍 → e2e 檔與 R-37 站點全表 | `rulebook_port.md` 原 §6.3、§6.4、§6.5 |
 | `rulebook_cdn_wire.md` | 測試不連 CDN 之接線:清單內網址被使用端 route 放走之偵測、本機檔來源與空腳本、`routeLaunch`／`useMocha`、只放行指定回送埠、啟動後鉤子與 `before` 時限、安裝輔助 `install`／`suspendInstall`、並行掛接、`lookup` 之副本 | R-CL-12～R-CL-19 |

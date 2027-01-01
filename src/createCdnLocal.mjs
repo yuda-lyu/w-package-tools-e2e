@@ -5,15 +5,17 @@ import { Transform, Writable } from 'stream'
 import { pipeline } from 'stream/promises'
 import fsDownloadFileVerify from 'wsemi/src/fsDownloadFileVerify.mjs'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import fsAppendLine from 'wsemi/src/fsAppendLine.mjs'
 import fsDeleteFolderSafe from 'wsemi/src/fsDeleteFolderSafe.mjs'
 import fsGetFileBasicHash from 'wsemi/src/fsGetFileBasicHash.mjs'
 import pmMap from 'wsemi/src/pmMap.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import delay from 'wsemi/src/delay.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
 import genPm from 'wsemi/src/genPm.mjs'
+import genTmpFilePath from 'wsemi/src/genTmpFilePath.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
-import chkValues from 'wsemi/src/chkValues.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import createDirLock from './createDirLock.mjs'
@@ -21,6 +23,7 @@ import loadCdnManifest from './loadCdnManifest.mjs'
 import { maskUrl, maskUrlText } from './urlMaskKit.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 
 
@@ -56,13 +59,6 @@ let seqInst = 0
 
 //目前已經 install 安裝(啟動後鉤子與選配之 fetch 補丁)之實例編號(模組層狀態，同一行程內只容許一個實例安裝；restore 與 suspendInstall 期間釋出)，無者為 null
 let installedId = null
-
-
-function mkErr(code, msg, extra = {}) {
-    let err = new Error(msg)
-    err.code = code
-    return Object.assign(err, extra)
-}
 
 
 //網路請求(http、https、ws、wss)；data:、blob:、about:、file: 等非網路請求不屬外部請求
@@ -276,7 +272,7 @@ let canonOf = (u) => {
  * 網址須在清單內且不得同時列入opt.stubs，同網址正規化後不得重複；預設未給；給了而無效即拋錯
  * @param {Array} [opt.stubs] 輸入空腳本陣列(元素為http(s)網址字串，或{ url, type }，type為content-type，供副檔名無法判定類型之網址使用)，這些網址以0位元組之空內容供應並併入有效清單，
  * 供未釘版、測試不需其內容之外部腳本使用；網址已在清單內者須同為空檔；預設未給；給了而無效即拋錯
- * @param {Array} [opt.allow=[]]輸入額外放行之外部請求，元素為RegExp(比對完整網址，須自行錨定)或函數(url)=>Boolean(須恰回傳true才放行；async函數回傳Promise視為不放行，拋錯亦視為不放行)，預設[]；元素型別不符即拋錯
+ * @param {Array} [opt.allow=[]]輸入額外放行之外部請求，元素為RegExp(比對完整網址，須自行錨定)或函數(url)=>Boolean(須恰回傳true才放行；async函數回傳Promise視為不放行，拋錯亦視為不放行)，預設[]；元素型別不符或有空位即拋錯
  * @param {Function} [opt.onTrace=null] 輸入觀察回調函數，格式為(e)=>{}，e為凍結之事件物件{ type, ... }，預設null；非函數視為未給
  * @param {Boolean} [opt.debug=false] 輸入是否於非安全相關之opt無效時輸出警告布林值，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
@@ -332,18 +328,19 @@ function createCdnLocal(opt) {
     let rd = getOptReader('w-package-tools-e2e createCdnLocal', opt, {
         keys: ['manifest', 'stubs', 'sources', 'cacheDir', 'allow', 'allowLoopback', 'loopbackPorts', 'offline', 'budgetMs', 'fileTimeoutMs', 'staleMs', 'waitMs', 'pollMs', 'concurrency', 'maxAttempts', 'retryDelayMs', 'fetch', 'onTrace'],
     })
-    let argErr = (msg) => mkErr('E_CDN_ARG', `createCdnLocal: ${msg}`)
+    let argErr = (msg) => genErr('E_CDN_ARG', `createCdnLocal: ${msg}`)
 
     //K3 例外鍵之嚴格讀取: 未給取 def; 給了而無效(未通過 check 或存取器讀取拋錯)拋 E_CDN_ARG, 訊息為 'createCdnLocal: invalid opt.<鍵>: must be <種類>';
     //  opt 給了而非一般物件(V4)者一律已由必給之 manifest 先拒(其後才呼叫本函數, 'invalid opt: must be a readable object' 不會出現)
-    let strict = (key, def, check, desc) => {
+    let orArgErr = (read) => {
         try {
-            return rd.strict(key, def, check, desc)
+            return read()
         }
         catch (err) {
             throw argErr(err.message)
         }
     }
+    let strict = (...args) => orArgErr(() => rd.strict(...args))
 
     //清單(信任範圍)：必給(未給含 opt 非一般物件與存取器讀取拋錯)，無效即拋錯
     let manifestIn = rd.read('manifest')
@@ -358,7 +355,7 @@ function createCdnLocal(opt) {
         let k = canonOf(u)
         let prev = files.get(k)
         if (prev && (prev.sha256 !== e.sha256 || prev.size !== e.size || prev.type !== e.type)) {
-            throw mkErr('E_CDN_MANIFEST', 'createCdnLocal: invalid opt.manifest: must be a manifest without urls that are equal once normalized but differ in content')
+            throw genErr('E_CDN_MANIFEST', 'createCdnLocal: invalid opt.manifest: must be a manifest without urls that are equal once normalized but differ in content')
         }
         files.set(k, e)
     }
@@ -445,59 +442,21 @@ function createCdnLocal(opt) {
         }
     }
 
-    //快取資料夾(檔案落點)：未給取預設，給了須為非空字串
-    let cacheDir = path.resolve('test', '_cache', 'cdn')
-    let cacheDirIn = strict('cacheDir', null, (v) => chkPath(v, 'opt.cacheDir') === '', 'a non-empty string without NUL') //非空字串且不含 NUL
-    if (cacheDirIn !== null) {
-        //內容留給使用者自行清理: 於 Windows 另拒收其他程式無法開啟或刪除之名稱(同 runShardedE2e 之 outDir)
-        let msg = chkPath(cacheDirIn, 'opt.cacheDir', { winName: true })
-        if (msg !== '') {
-            throw argErr(msg)
-        }
-        cacheDir = path.resolve(cacheDirIn)
-    }
+    //快取資料夾(檔案落點)：未給取預設，給了須為非空字串且不含 NUL；內容留給使用者自行清理, 於 Windows 另拒收其他程式無法開啟或刪除之名稱(同 runShardedE2e 之 outDir)
+    let cacheDir = path.resolve(orArgErr(() => rd.strictPath('cacheDir', null, { winName: true })) ?? path.join('test', '_cache', 'cdn'))
 
-    //額外放行(擴大信任範圍)：給了須為 RegExp 或函數之陣列(取檢測當下之副本)；RegExp 另建去除 g 旗標之複本，不改動傳入之物件(含 lastIndex)；y(自開頭比對)縮小放行範圍，保留
-    let allow = []
-    strict('allow', null, (v) => {
-        if (!Array.isArray(v)) {
-            return false
-        }
-        let c = v.slice()
-        if (c.some((a) => !(a instanceof RegExp) && !isfun(a))) {
-            return false
-        }
-        try {
-            c = c.map((a) => (a instanceof RegExp ? new RegExp(a.source, a.flags.replace(/g/g, '')) : a))
-        }
-        catch (err) {
-            return false
-        }
-        allow = c
-        return true
-    }, 'an array of RegExps or functions')
+    //額外放行(擴大信任範圍)：給了須為 RegExp 或函數之陣列(取檢測當下之副本，空位不收)；RegExp 另建去除 g 旗標之複本，不改動傳入之物件(含 lastIndex)；y(自開頭比對)縮小放行範圍，保留
+    let withoutG = (a) => (a instanceof RegExp ? new RegExp(a.source, a.flags.replace(/g/g, '')) : a)
+    let allow = orArgErr(() => rd.strictArr('allow', [], { check: (a) => isfun(a) || withoutG(a) instanceof RegExp }, 'an array of RegExps or functions')).map(withoutG)
     let allowLoopback = rd('allowLoopback', true, isbol, 'a boolean', 'true')
 
     //只放行指定回送埠(opt.loopbackPorts)：給了者以它為準(只有埠在其內之回送位址請求放行，其餘回送位址視為外部)，不再看 allowLoopback 之「全放行」；
     //  明確給 allowLoopback:false 又給非空之 loopbackPorts 為互相矛盾，依「衝突收嚴＋提示」拋錯，不靜默擇一；給了而無效即拋錯(擴大信任範圍，fail-closed)
     let loopbackPorts = null
-    let portList = null
-    strict('loopbackPorts', null, (v) => {
-        //Array.from 取一份副本(稀疏陣列之空洞成為 undefined 而視為無效元素；存取器元素於複製時讀取一次); 取副本之拋錯(陣列 Proxy 等)亦視為無效
-        let list = Array.isArray(v) ? Array.from(v) : null
-        if (list === null) {
-            return false
-        }
-        //元素須為 1 至 65535 之整數或其十進位數字字串(檢測之值即使用之值: 轉為數字後才入集合, 與請求網址之埠以數字比對, K4)
-        let r = chkValues(list, 'N2', 'opt.loopbackPorts', { int: true, use: 'port' })
-        if (!r.ok) {
-            return false
-        }
-        portList = r.vs
-        return true
-    }, 'an array of integers from 1 to 65535')
+    //取檢測當下之副本(空位不收); 元素須為 1 至 65535 之整數或其十進位數字字串, 轉為數字後才入集合, 與請求網址之埠以數字比對(K4)
+    let portList = orArgErr(() => rd.strictArr('loopbackPorts', null, { check: (p) => iseint(p, { use: 'port' }) }, 'an array of integers from 1 to 65535'))
     if (portList !== null) {
-        loopbackPorts = new Set(portList)
+        loopbackPorts = new Set(portList.map(Number))
         if (allowLoopback === false && loopbackPorts.size > 0) {
             throw argErr('invalid opt.allowLoopback: must be true or omitted when opt.loopbackPorts is non-empty')
         }
@@ -558,7 +517,7 @@ function createCdnLocal(opt) {
     let fileOf = (url) => {
         let e = entryOf(url)
         if (!e) {
-            throw mkErr('E_CDN_EXTERNAL', `createCdnLocal: 未列入 CDN 本地對照表: ${maskUrl(url)}`)
+            throw genErr('E_CDN_EXTERNAL', `createCdnLocal: 未列入 CDN 本地對照表: ${maskUrl(url)}`)
         }
         return path.join(cacheDir, e.sha256)
     }
@@ -673,34 +632,35 @@ function createCdnLocal(opt) {
 
     async function downloadAll(missing, holdDeadline) {
         if (!fetchFn) {
-            throw mkErr('E_CDN_DOWNLOAD', 'createCdnLocal: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)')
+            throw genErr('E_CDN_DOWNLOAD', 'createCdnLocal: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)')
         }
 
         //同內容(sha256相同)之多個網址只取一次
         let seen = new Set()
         let queue = missing.filter(([, e]) => !seen.has(e.sha256) && seen.add(e.sha256))
         let failure = null
-        let worker = async () => {
-            while (queue.length && !failure) {
-                if (Date.now() > holdDeadline) {
-                    failure = mkErr('E_CDN_ACQUIRE_TIMEOUT', `createCdnLocal: 本地副本之下載逾預算(${budgetMs} ms)`)
-                    break
-                }
-                let [url, e] = queue.shift()
-                try {
-                    let fp = path.join(cacheDir, e.sha256)
-                    await fsDownloadFileVerify(url, fp, { sha256: e.sha256, size: e.size }, { fetch: fetchFn, maxAttempts, retryDelayMs, stallMs: Math.min(30000, fileTimeoutMs), totalMs: fileTimeoutMs })
-                    fs.appendFileSync(journalFp, JSON.stringify({ t: new Date().toISOString(), pid: process.pid, url: maskUrl(url), sha256: e.sha256, size: e.size }) + '\n')
-                    verified.add(e.sha256)
-                    nDownloaded++
-                    emit('downloaded', { url: maskUrl(url) })
-                }
-                catch (err) {
-                    failure = failure || mkErr(err && typeof err.code === 'string' ? err.code : 'E_CDN_DOWNLOAD', `createCdnLocal: 本地副本取得失敗: ${maskUrl(url)} → ${maskUrlText(getErrorMessage(err), url)}`, { cdnUrl: maskUrl(url) })
-                }
+        //回呼自行收錯而不拋: 首個失敗後不再開始新檔, 但等進行中者全部結束才拋出(其後隨即釋放鎖)
+        await pmMap(queue, async ([url, e]) => {
+            if (failure) {
+                return
             }
-        }
-        await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker))
+            if (Date.now() > holdDeadline) {
+                failure = genErr('E_CDN_ACQUIRE_TIMEOUT', `createCdnLocal: 本地副本之下載逾預算(${budgetMs} ms)`)
+                return
+            }
+            try {
+                let fp = path.join(cacheDir, e.sha256)
+                await fsDownloadFileVerify(url, fp, { sha256: e.sha256, size: e.size }, { fetch: fetchFn, maxAttempts, retryDelayMs, stallMs: Math.min(30000, fileTimeoutMs), totalMs: fileTimeoutMs })
+                //檔尾缺換行(前次寫入中斷)者先補換行再附寫
+                chkFsResult(fsAppendLine(journalFp, JSON.stringify({ t: new Date().toISOString(), pid: process.pid, url: maskUrl(url), sha256: e.sha256, size: e.size })), 'failed to append the download journal')
+                verified.add(e.sha256)
+                nDownloaded++
+                emit('downloaded', { url: maskUrl(url) })
+            }
+            catch (err) {
+                failure = failure || genErr(err && typeof err.code === 'string' && err.code !== '' ? err.code : 'E_CDN_DOWNLOAD', `createCdnLocal: 本地副本取得失敗: ${maskUrl(url)} → ${maskUrlText(getErrorMessage(err), url)}`, { cdnUrl: maskUrl(url) })
+            }
+        }, concurrency)
         if (failure) {
             throw failure
         }
@@ -708,7 +668,7 @@ function createCdnLocal(opt) {
 
     //本機來源之失敗：訊息只帶網址(經遮蔽)與原因代碼，不回顯本機路徑與 sha256
     //  reason：missing(缺檔)、not-file(非一般檔案)、unreadable(無法讀取：權限、占用等)、size-mismatch／sha256-mismatch(與清單不符)、cache-write(寫入快取失敗：快取資料夾無權限、空間不足、目標被占用等，不是來源檔之問題；原錯誤置於 err.cause)
-    let sourceErr = (reason, url, cause) => mkErr('E_CDN_SOURCE', `createCdnLocal: 本機來源無法供應(原因 ${reason}): ${maskUrl(url)}`, cause === undefined ? { reason, cdnUrl: maskUrl(url) } : { reason, cdnUrl: maskUrl(url), cause })
+    let sourceErr = (reason, url, cause) => genErr('E_CDN_SOURCE', `createCdnLocal: 本機來源無法供應(原因 ${reason}): ${maskUrl(url)}`, cause === undefined ? { reason, cdnUrl: maskUrl(url) } : { reason, cdnUrl: maskUrl(url), cause })
 
     //讀一次本機來源檔、邊讀邊算 sha256 與大小並寫入 openSink() 所開之串流(省略則只驗不寫，丟棄內容；於檢查來源檔可讀之後才開，免失敗時遺留未關之檔)，
     //  與清單不符即拋 E_CDN_SOURCE(檢查之值即使用之值，不先驗後複製)
@@ -777,7 +737,7 @@ function createCdnLocal(opt) {
             let srcs = localOf.get(e.sha256)
             let src = srcs[0]
             let fp = path.join(cacheDir, e.sha256)
-            let part = `${fp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.part`
+            let part = genTmpFilePath('part', { fd: cacheDir, prefix: `${e.sha256}.` })
             try {
                 for (let extra of srcs.slice(1)) {
                     if (extra.kind === 'file') {
@@ -816,7 +776,7 @@ function createCdnLocal(opt) {
                 return '(url)'
             }
         })
-        return mkErr('E_CDN_OFFLINE_MISSING', `createCdnLocal: 本地副本缺 ${missing.length} 檔且為離線(opt.offline 或 W_CDN_OFFLINE): ${names.join(', ')}`, {
+        return genErr('E_CDN_OFFLINE_MISSING', `createCdnLocal: 本地副本缺 ${missing.length} 檔且為離線(opt.offline 或 W_CDN_OFFLINE): ${names.join(', ')}`, {
             missing: missing.map(([url, e]) => ({ url: maskUrl(url), sha256: e.sha256, size: e.size, cachePath: path.join(cacheDir, e.sha256) })),
         })
     }
@@ -856,7 +816,7 @@ function createCdnLocal(opt) {
                     }
                     let again = await missingList(true)
                     if (again.length) {
-                        throw mkErr('E_CDN_VERIFY', `createCdnLocal: 本地副本回驗仍缺 ${again.length} 檔`)
+                        throw genErr('E_CDN_VERIFY', `createCdnLocal: 本地副本回驗仍缺 ${again.length} 檔`)
                     }
                     return
                 }
@@ -865,7 +825,7 @@ function createCdnLocal(opt) {
                 }
             }
             if (Date.now() > waitDeadline) {
-                throw mkErr('E_CDN_ACQUIRE_TIMEOUT', `createCdnLocal: 等候他行程取得本地副本逾時(${waitMs} ms)`)
+                throw genErr('E_CDN_ACQUIRE_TIMEOUT', `createCdnLocal: 等候他行程取得本地副本逾時(${waitMs} ms)`)
             }
             let judged = lock.judge()
             if (judged) {
@@ -1110,7 +1070,7 @@ function createCdnLocal(opt) {
             }
             let vs = [...buckets].flatMap((b) => b.splice(0))
             if (vs.length) {
-                throw mkErr('E_CDN_EXTERNAL', `createCdnLocal: 瀏覽器載入了 ${vs.length} 筆未列入 CDN 本地對照表之外部請求: ${vs.slice(0, 5).map((v) => `${v.url}(${v.reason})`).join(', ')}`, { violations: vs })
+                throw genErr('E_CDN_EXTERNAL', `createCdnLocal: 瀏覽器載入了 ${vs.length} 筆未列入 CDN 本地對照表之外部請求: ${vs.slice(0, 5).map((v) => `${v.url}(${v.reason})`).join(', ')}`, { violations: vs })
             }
             if (closeErr) {
                 throw closeErr
@@ -1223,7 +1183,7 @@ function createCdnLocal(opt) {
         try {
             await routeBrowser(browser, ropt)
             if (!isRouted(browser)) {
-                throw mkErr('E_CDN_ROUTE', 'createCdnLocal: 啟動之瀏覽器未掛 CDN 本地副本路由(漏接)')
+                throw genErr('E_CDN_ROUTE', 'createCdnLocal: 啟動之瀏覽器未掛 CDN 本地副本路由(漏接)')
             }
         }
         catch (err) {
@@ -1342,7 +1302,7 @@ function createCdnLocal(opt) {
                 catch (err) {
                     let code = err && typeof err.code === 'string' ? err.code : 'unknown'
                     violate(null, 'fetch', u, `本地副本不可用(code ${code})`)
-                    throw mkErr('E_CDN_UNAVAILABLE', `createCdnLocal: Node 端 fetch 之本地副本不可用(code ${code}): ${maskUrl(u)}`, { cause: err, violations: [violations[violations.length - 1]] })
+                    throw genErr('E_CDN_UNAVAILABLE', `createCdnLocal: Node 端 fetch 之本地副本不可用(code ${code}): ${maskUrl(u)}`, { cause: err, violations: [violations[violations.length - 1]] })
                 }
                 served.fetch++
                 emit('served', { kind: 'fetch', url: maskUrl(u) })
@@ -1352,7 +1312,7 @@ function createCdnLocal(opt) {
                 return prev(input, init)
             }
             violate(null, 'fetch', u, '未列入 CDN 本地對照表之外部請求')
-            throw mkErr('E_CDN_EXTERNAL', `createCdnLocal: Node 端 fetch 之外部請求未列入 CDN 本地對照表: ${maskUrl(u)}`, { violations: [violations[violations.length - 1]] })
+            throw genErr('E_CDN_EXTERNAL', `createCdnLocal: Node 端 fetch 之外部請求未列入 CDN 本地對照表: ${maskUrl(u)}`, { violations: [violations[violations.length - 1]] })
         }
         Object.defineProperty(wrapper, WRAPPED, { value: { prev, id } })
         globalThis.fetch = wrapper
@@ -1532,7 +1492,7 @@ function createCdnLocal(opt) {
         }
         let vs = violations.slice(n)
         if (vs.length) {
-            throw mkErr('E_CDN_EXTERNAL', `createCdnLocal: 自標記起有 ${vs.length} 筆未列入 CDN 本地對照表之外部請求: ${brief(vs)}`, { violations: vs })
+            throw genErr('E_CDN_EXTERNAL', `createCdnLocal: 自標記起有 ${vs.length} 筆未列入 CDN 本地對照表之外部請求: ${brief(vs)}`, { violations: vs })
         }
     }
 

@@ -4,6 +4,17 @@
 
 ## 版本與最近驗證
 
+### 2027-01-01(抽屜過場之等待、讀取即拋錯之鍵與訊息不帶原文;晚於 1.0.108)
+
+- `waitDrawerReady`:`state` 穩定後再等抽屜根節點及其子孫執行中之 CSS 過場結束,兩段共用同一時限,沒有過場者不多等;帳本 `rulebook_settle.md` R6.
+- `launchBrowser`、`captureStableWithBox`:讀取即拋錯之鍵照帶(不當成未給),呼叫端之原文不進錯誤;帳本 R-LB-4、R-OR-19.陣列類之鍵與 `root` 之檢測集中於 wsemi 之讀取器(空位、空白、NUL 即拒或取預設);帳本 R-OR-20、R-09.
+- `createTempSettings`:讀基底設定檔失敗之訊息不含路徑與內容,只帶 `code` 或行列;帳本 R-TS-5.
+- 過期之 `.takeover` 守衛與無法判讀之鎖檔:刪除前核對仍為同一檔(`lockFileKit.mjs` 之 `removeExpiredLockFile`);Windows 下殺以完整路徑起 PowerShell;帳本 S-K1、S-K3、S-V7.
+- `createCdnLocal` 之下載紀錄逐列獨立成行、暫存檔名由 wsemi 產生;帳本 R-CL-2、R-CL-7.
+- 已知不改:`warnDistStale` 預設不排除 `index.html`(只有修改時間可判,無從分辨執行時改寫與重新建置),以 `ignore` 排除;`listDirLinks` 之連結判定不改用 wsemi 之同類函數(上層資料夾不可列舉時結果不同).
+- 驗證(2027-01-01):最後一次改動後全套 `npm test` 0 failing、eslint 0;改動行之變異檢查,存活者皆已補案或證明等價;截圖、紅框與比對輸出對拍 0 處不同.
+- `package.json` 之 `dotenv` 本套件未使用,現由使用端之測試經本套件取得(`import 'dotenv/config'`);使用端改用 Node 內建之 `process.loadEnvFile` 後移除.
+
 ### fw2095(2027-01-01,對外之網址與相對路徑之定案;晚於 1.0.107)
 
 - `createCdnLocal`、`genCdnManifest`、`loadCdnManifest` 交給使用端之網址只留來源與路徑,底層錯誤內單獨出現之查詢值與密碼(只有帳號者為其帳號)遮蔽;`captureStable` 樣式表未就緒之訊息同一規則;帳本 R-CL-URL、R-D3.
@@ -115,7 +126,7 @@
 | 截圖就緒條件:樣式表(`waitStyleSheets`;`captureStable` 之 `waitStyles`、`captureStableWithBox` 量框前)與捲入前等捲動結束(`waitScrollIdle`);twe1,2026-11-24 | 完成(預設開;正常頁面開關截圖逐位元相同;strict 下樣式表逾時或同源失敗即拋錯;README §5) | `rulebook_ready.md` R-RD-1～5 | `e2e-readyWaits` `[RS-01]`～`[RS-11]`、`[SI-01]`～`[SI-05]`;`e2e-captureEquivalence` | 504 之平滑捲動動畫於 Chromium 159 headless 預設不播放,以 `--enable-smooth-scrolling` 重現;使用端標準圖不變為推測(依盤點),由發布後全量比對確認 |
 | `pollUntil` 每次判斷之期限(`attemptTimeout`、`ctx.signal`);twe1,2026-11-24 | 完成(最後一次判斷跨過逾時不再等;`fn` 多收一參數) | `rulebook_ready.md` R-PU-1～3 | `unit-harnessHelpers` `[PU-A1]`～`[PU-A9]` | 被放棄而不理會 signal 之工作在背景續跑 |
 | child_process 隱藏視窗(`runIsolatedE2e` 與全庫);twe1,2026-11-24 | 完成 | `rulebook_ready.md` R-CP-1 | `unit-childProcHide`、`[RI-W1]` | 盤點為啟發式(去註解正則＋括號配對) |
-| `dist/` 過期告警(`warnDistStale`)與暫時覆蓋還原(`createDistGuard`);twe1,2026-11-24 | 完成(新增;使用端改用與否由主控排定) | `rulebook_ready.md` R-DS-1、R-DG-1～8 | `unit-distTools` `[DS-01]`～`[DS-07]`、`[DG-01]`～`[DG-24]`、`unit-distGuardLock` `[DGL01]`～`[DGL09]` | 互斥鎖之持有者以 PID 是否存在判定(PID 由無關行程取得時一直拒絕,須人工處理);只依修改時間判過期;路徑守門只判字串(不解析連結) |
+| `dist/` 過期告警(`warnDistStale`)與暫時覆蓋還原(`createDistGuard`);twe1,2026-11-24 | 完成(新增;使用端改用與否由主控排定) | `rulebook_ready.md` R-DS-1、R-DG-1～8 | `unit-distTools` `[DS-01]`～`[DS-08]`、`[DG-01]`～`[DG-24]`、`unit-distGuardLock` `[DGL01]`～`[DGL09]` | 互斥鎖之持有者以 PID 是否存在判定(PID 由無關行程取得時一直拒絕,須人工處理);只依修改時間判過期;路徑守門只判字串(不解析連結) |
 | 測試不連 CDN(`createCdnLocal`、`createDirLock`、`loadCdnManifest`、`genCdnManifest`／`diffCdnManifest`、`tools/genCdnManifest.mjs`;使用端之回饋,2026-11-25) | 完成(純新增;使用端改用由主控另派:各自產生清單、於單一啟動出口呼叫 `routeBrowser`、載入時 `patchFetch()`、`before` 掛 `this.timeout(cdn.hookTimeoutMs)` 呼叫 `ensure()`、快取資料夾列入 `.gitignore`／`.npmignore`、既有自寫攔截移除;README §2.13、§5) | `rulebook_cdn.md`、`rulebook_cdn_wire.md` R-CL-1～R-CL-15(R-CL-12～R-CL-15 為 使用端之回饋:清單內網址被放走之偵測〔破壞性〕、`opt.sources`／`opt.stubs`、`routeLaunch`／`useMocha`、`opt.loopbackPorts`) | `unit-createCdnSources` `[CS*]`(使用端之回饋)、`unit-createDirLock` `[DL*]`、`unit-createCdnLocal` `[CL*]`、`unit-genCdnManifest` `[GM*]`、`api-genCdnManifest` `[GC*]`、`api-createCdnLocal` `[CA*]`、`e2e-createCdnLocal` `[CE*]` | 只記錄不中止(放行之回送位址回 3xx 導向外部、使用端 route 對清單內外網址 `continue()`／自行 `fulfill`／`route.fetch` 轉供〔R-CL-12,使用端之回饋〕);違規於請求完成時才記(非阻塞請求須先等完成再斷言);`fetch`／XHR 之故障模擬〔`fulfill` 錯誤狀態〕會被記;`opt.sources` 之來源檔讀取失敗之歸類(`unreadable`)無法確定性重現而未證;攔不到亦無事件(SharedWorker、Worker 內 WebSocket、`APIRequestContext`、Node 端 `http`／`https`／`undici`／全域 `WebSocket`、先保存之 fetch 參考);`routeBrowser` 須於每個啟動瀏覽器之處呼叫(`isRouted` 供斷言);本機技能 role-coder-for-test 尚無「測試不連外部 CDN」一節,技能同步後須對照(`sgud/feedback/feedback.md`);POSIX 與 Playwright < 1.48 之 `routeWebSocket` 只有注入測試 |
 | `launchBrowser` 之安裝預算與 `before` 時限(具名轉出 `INSTALL_BUDGET_MS`、`LAUNCH_HOOK_TIMEOUT_MS`〔取值自 w-playwright,不另定義〕;`installTimeout` 原樣傳遞;本庫 `before` 啟動瀏覽器者之時限;使用端之回饋,2026-11-26) | 完成(行為變更:`autoInstall` 之安裝有 15 分鐘上限;新增 2 個具名匯出與入口 2 鍵;README §5 之 2026-11-26 條) | `rulebook_launch.md` R-LB-8 | `unit-launchBudget` `[LH01]`～`[LH06]`、`api-launchBrowserWiring` `[LB13]`、`unit-WPackageToolsE2e` | `[LH06]` 只及 `before` 內直接啟動者(`beforeEach`、`it` 與經輔助函數之啟動沿用 describe 層時限);真實安裝上限之行為由 w-playwright 測試涵蓋,本庫不實際下載;使用端改用 `LAUNCH_HOOK_TIMEOUT_MS` 由主控另派 |
 | `createCdnLocal` 之接線文件首選啟動後鉤子、系列不依賴 w-playwright、`before` 時限合用之建議值(使用端之回饋,2026-11-26) | 完成(只改文件與範例,不改行為) | `rulebook_cdn_wire.md` R-CL-16 | `e2e-createCdnLocal` `[CE16c]`、`unit-launchBudget` `[LH04]` | 使用端(已接 `createCdnLocal` 者)改用 `wpw.onBrowserCreated` 並刪各自之替身接線由主控另派;鉤子套在替身之回傳值上,以假物件替身驗接線之測試須先還原鉤子 |

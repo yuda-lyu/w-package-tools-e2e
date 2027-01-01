@@ -117,6 +117,11 @@ describe('unit-genCdnManifest', function() {
             assert.ok(/abs\.mjs/.test(err.message) && /abs2\.mjs/.test(err.message) && !/#h/.test(err.message), err.message)
             let err2 = await genCdnManifest({ roots: { c: HOST + '/x/c.css' }, fetch: srv.fetch, retryDelayMs: 1 }).catch((e) => e)
             assert.strictEqual(err2.code, 'E_CDN_GEN', 'CSS 之絕對網址亦然')
+            let us = [1, 2, 3, 4, 5, 6, 7].map((i) => `${HOST}/z/${i}.mjs`)
+            let many = async () => new Response(us.map((u) => `import '${u}'\n`).join(''))
+            let err7 = await genCdnManifest({ roots: { a: HOST + '/x/many.mjs' }, fetch: many, retryDelayMs: 1 }).catch((e) => e)
+            assert.strictEqual(err7.message, `genCdnManifest: 有未列入 roots 之絕對網址匯入(請把它列入 roots): ${us.slice(0, 5).join(', ')}`)
+            assert.deepStrictEqual(err7.urls, us)
             let m = await genCdnManifest({ roots: { a: HOST + '/x/a.mjs', b: HOST + '/y/abs.mjs', c: HOST + '/y/abs2.mjs' }, fetch: srv.fetch, retryDelayMs: 1 })
             assert.deepStrictEqual(Object.keys(m.files), srv.urls(['/x/a.mjs', '/y/abs.mjs', '/y/abs2.mjs']))
         }
@@ -218,10 +223,28 @@ describe('unit-genCdnManifest', function() {
         let site = makeSite()
         let srv = await srvOf(site)
         try {
-            for (let bad of [undefined, null, {}, [], 'x', 5, { a: 'ftp://x/a.js' }, { a: 'https://x/a b.js' }, { a: 'https://x/a.js#f' }, { a: 5 }, ['not-url']]) {
-                await assert.rejects(() => genCdnManifest({ roots: bad, fetch: srv.fetch }), (e) => e.code === 'E_CDN_GEN', JSON.stringify(bad))
+            let shape = { code: 'E_CDN_GEN', message: 'genCdnManifest: invalid opt.roots: must be a non-empty object of key to url, or an array of urls' }
+            let urls = { code: 'E_CDN_GEN', message: 'genCdnManifest: invalid opt.roots: must contain only http(s) urls without whitespace or #' }
+            for (let bad of [undefined, null, {}, [], 'x', 5]) {
+                await assert.rejects(() => genCdnManifest({ roots: bad, fetch: srv.fetch }), shape, JSON.stringify(bad))
             }
-            await assert.rejects(() => genCdnManifest(), (e) => e.code === 'E_CDN_GEN')
+            for (let bad of [{ a: 'ftp://x/a.js' }, { a: 'https://x/a b.js' }, { a: 'https://x/a.js#f' }, { a: 5 }, ['not-url']]) {
+                await assert.rejects(() => genCdnManifest({ roots: bad, fetch: srv.fetch }), urls, JSON.stringify(bad))
+            }
+            await assert.rejects(() => genCdnManifest(), shape)
+
+            //沒有可用之 fetch
+            let desc = Object.getOwnPropertyDescriptor(globalThis, 'fetch')
+            let pm
+            Object.defineProperty(globalThis, 'fetch', { value: undefined, configurable: true, writable: true })
+            try {
+                pm = genCdnManifest({ roots: { x: HOST + '/m/side.mjs' } }).then(() => null, (e) => e)
+            }
+            finally {
+                Object.defineProperty(globalThis, 'fetch', desc)
+            }
+            let errFetch = await pm
+            assert.deepStrictEqual([errFetch && errFetch.code, errFetch && errFetch.message], ['E_CDN_GEN', 'genCdnManifest: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)'])
             let m = await genCdnManifest({ roots: { x: HOST + '/m/side.mjs' }, fetch: srv.fetch, maxAttempts: 'x', retryDelayMs: -1, concurrency: 99, note: 5 })
             assert.deepStrictEqual(Object.keys(m.files), srv.urls(['/m/side.mjs']))
             let m2 = await genCdnManifest({ roots: { x: HOST + '/m/side.mjs' }, fetch: srv.fetch, note: '自訂說明' })

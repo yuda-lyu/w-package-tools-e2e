@@ -137,13 +137,24 @@ describe('createServiceManager', function() {
         assert.strict.equal(rs[2].reason.code, 'E2E_START_FAILED')
     })
 
-    it('failureMode once: 後續呼叫之包裝錯誤帶首次錯誤之文字(Error 取其 message; 無 message 之 Error 與非 Error 之拋出值以 String 轉換; 拋出 undefined 亦包成同一種錯誤)', async function() {
+    it('failureMode once: 後續呼叫之包裝錯誤帶首次錯誤之文字(Error 取其 message; 非 Error 之拋出值取其文字; 取不到文字者為 unknown error; 不論拋出何值皆包成同一種錯誤)', async function() {
         //首次錯誤由 beforeSpawn 之拋出值決定(其值原樣成為啟動之 rejection 原因, 不經任何包裝)
+        let thrower = Object.defineProperty({}, 'message', {
+            enumerable: true,
+            get: () => {
+                throw new Error('text-thrown-by-caller')
+            },
+        })
         let cases = [
             [new Error('boom-1'), '首次錯誤: boom-1)'],
-            [new Error(''), '首次錯誤: Error)'],
+            [new Error(''), '首次錯誤: unknown error)'],
             ['plain-str', '首次錯誤: plain-str)'],
-            [undefined, '首次錯誤: undefined)'],
+            [undefined, '首次錯誤: unknown error)'],
+            [null, '首次錯誤: unknown error)'],
+            [{ code: 'E1' }, '首次錯誤: {"code":"E1"})'],
+            //轉不成字串、讀取即拋錯者
+            [Object.create(null), '首次錯誤: {})'],
+            [thrower, '首次錯誤: unknown error)'],
         ]
         let settle = (p) => p.then(() => ({ threw: false }), (err) => ({ threw: true, err }))
         for (let [thrown, tail] of cases) {

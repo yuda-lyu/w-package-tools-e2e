@@ -57,14 +57,7 @@ function inkRect(rect, opt = INK_PAD) {
     }
 
     //neighbors: 須為陣列(取檢測當下之副本), 其餘視為未給; 元素非數值矩形者於下方略過
-    let neighbors = []
-    rd('neighbors', null, (v) => {
-        if (!Array.isArray(v)) {
-            return false
-        }
-        neighbors = Array.from(v) //Array.from 使稀疏陣列之空洞成為 undefined, 由 isRect 攔下
-        return true
-    }, 'an array of rectangles', '[]')
+    let neighbors = rd.arr('neighbors', [], {}, 'an array of rectangles', '[]')
     let left = rect.x - pad
     let top = rect.y - pad
     let right = rect.x + rect.width + pad

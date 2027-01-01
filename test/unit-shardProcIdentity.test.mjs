@@ -49,7 +49,7 @@ function fakeExec(o = {}) {
             return { status: 0, stdout: procTableStdout(table, 'win32') }
         }
         if (opt.src === 'kill') {
-            calls.kill.push({ prog, args, targets: opt.targets })
+            calls.kill.push({ prog, args, targets: opt.targets, limits: [opt.timeout, opt.maxBuffer] })
             if (killFail) {
                 return { status: 1, stdout: '' }
             }
@@ -325,12 +325,36 @@ describe('reapShardProcesses', function() {
         assert.strict.equal(b.calls.kill.length, 1)
     })
 
-    it('[S-V14] Windows 下殺腳本: 不帶 /T、不用 taskkill, 每筆帶起始時間供同一 handle 比對', function() {
+    it('[S-V14] Windows 下殺腳本: 以系統資料夾之完整路徑起 PowerShell(不依工作目錄與 PATH), 不帶 /T、不用 taskkill, 每筆帶起始時間供同一 handle 比對', function() {
         let table = [...SELF, { pid: 9000, ppid: DEAD_P, startMs: T0 + 500, image: 'node.exe' }, { pid: 9004, ppid: 9000, startMs: T0 + 501, image: 'c.exe' }]
         let { exec, calls } = fakeExec({ table })
         reap(exec, { known: [{ pid: 9000, startMs: T0 + 500 }] })
         assert.strict.equal(calls.kill.length, 1)
-        assert.strict.equal(calls.kill[0].prog, 'powershell')
+        assert.strict.deepEqual(calls.kill[0].limits, [60000, 1048576], '時限 60 秒、輸出上限 1 MB')
+        let exeOf = (root) => `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+        let prev = process.env.SystemRoot
+        try {
+            //未設、空字串、相對路徑者用 C:\Windows
+            for (let [v, want] of [['D:\\Win', 'D:\\Win'], ['\\\\srv\\win', '\\\\srv\\win'], [undefined, 'C:\\Windows'], ['', 'C:\\Windows'], ['.', 'C:\\Windows'], ['Windows', 'C:\\Windows']]) {
+                if (v === undefined) {
+                    delete process.env.SystemRoot
+                }
+                else {
+                    process.env.SystemRoot = v
+                }
+                let f = fakeExec({ table })
+                reap(f.exec, { known: [{ pid: 9000, startMs: T0 + 500 }] })
+                assert.strict.equal(f.calls.kill[0].prog, exeOf(want), `SystemRoot=${v}`)
+            }
+        }
+        finally {
+            if (prev === undefined) {
+                delete process.env.SystemRoot
+            }
+            else {
+                process.env.SystemRoot = prev
+            }
+        }
         let script = decodePs(calls.kill[0].args)
         assert.strict.ok(!/taskkill|\/T\b|Stop-Process/.test(script), script)
         assert.strict.ok(script.includes(`'9004|${new Date(T0 + 501).toISOString()}'`), script)

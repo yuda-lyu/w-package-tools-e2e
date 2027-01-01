@@ -2,6 +2,7 @@ import assert from 'assert'
 import { spawn, spawnSync } from 'child_process'
 import { fileURLToPath } from 'url'
 import wpw from 'w-playwright'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import launchBrowser from '../src/launchBrowser.mjs'
 import chromiumLaunchArgs from '../src/chromiumLaunchArgs.mjs'
 import withHostLang from './tools/withHostLang.mjs'
@@ -13,6 +14,7 @@ import withHostLang from './tools/withHostLang.mjs'
 //[LB07]、[LB07c]: 子行程內不掛替身之真路徑, 真啟動 headless shell, 讀 Playwright 之 <launching> 紀錄驗實際命令列(含語系開關恰一個)
 //[LB09]～[LB12]: 語系旗標(--lang=zh-TW)與呼叫端自給語系(opt.args、opt.lang)之合併, 以替身取 w-playwright 合併後之 args(R-LB-6)
 //[LB13]: installTimeout(autoInstall 之整體安裝上限; 使用端之回饋 ⑤)與 w-playwright 自用鍵之原樣傳遞(spy 不啟動; 替身層驗自用鍵不轉傳)
+//[LB14]、[LB15]: 讀取即拋錯之鍵照帶給 w-playwright 而不略過, 警告與錯誤不含呼叫端之原文(spy 不啟動; 替身層驗所採之預設)
 //本檔只啟動 headless shell(無頭、未給通道), 不啟動真 Chrome、Edge、完整 Chromium
 
 
@@ -662,6 +664,75 @@ describe('launchBrowser 經 w-playwright(接線)', function() {
             assert.strict.deepEqual([...chromiumLaunchArgs], FULL)
             assert.strict.equal(Object.isFrozen(chromiumLaunchArgs), true)
         }, false)
+    })
+
+    //spec 句(函數說明): 讀取即拋錯之鍵視為無效而取預設(本函數不解讀之鍵由 w-playwright 如此處理, debug 時警告), 呼叫端所拋錯誤之內容不進入回傳之錯誤與警告
+    let SECRET = 'text-thrown-by-caller'
+    let boom = () => {
+        throw new Error(SECRET)
+    }
+    //optOf, 一般鍵取自 plain, bads 各鍵為讀取即拋錯之存取器
+    let optOf = (plain, bads) => {
+        let o = { ...plain }
+        for (let k of bads) {
+            Object.defineProperty(o, k, { get: boom, enumerable: true, configurable: true })
+        }
+        return o
+    }
+
+    it('[LB14] 讀取即拋錯之鍵: 照帶給wpw.launchChromium而不略過(讀之得固定詞彙之錯誤, 不含呼叫端之原文), 其餘鍵原樣; 本函數自讀之args、autoInstall、installDeps取預設', async function() {
+        await withSpy(async (raw) => {
+            await launchBrowser(optOf({ channel: 'chromium', timeout: 7 }, ['headless', 'lang', 'zzz', '__proto__', 'args', 'autoInstall', 'installDeps']))
+            assert.strict.equal(raw.length, 1)
+            let o = raw[0]
+            assert.strict.deepEqual(Object.keys(o).sort(), ['__proto__', 'args', 'autoInstall', 'channel', 'headless', 'installDeps', 'lang', 'timeout', 'zzz'])
+            for (let k of ['headless', 'lang', 'zzz', '__proto__']) {
+                assert.strict.throws(() => o[k], { message: `invalid opt.${k}: must be a readable value` })
+            }
+            assert.strict.equal(Object.getPrototypeOf(o), Object.prototype)
+            assert.strict.deepEqual([o.channel, o.timeout, o.autoInstall, o.installDeps, o.args], ['chromium', 7, true, true, [...FULL]])
+
+            //對照: 讀得到者原樣(含明給之undefined; lang為undefined者不帶), 未給者只補headless
+            await launchBrowser({ headless: undefined, lang: undefined, u: undefined, [Symbol('s')]: 1 })
+            await launchBrowser({ lang: null })
+            assert.strict.deepEqual(Reflect.ownKeys(raw[1]).sort(), ['args', 'autoInstall', 'headless', 'installDeps', 'u'])
+            assert.strict.equal(raw[1].headless, undefined)
+            assert.strict.deepEqual([raw[2].headless, raw[2].lang], [true, null])
+        }, false)
+    })
+
+    it('[LB16] opt.lang為不可列舉者照樣送給wpw.launchChromium(旗標組之--lang已據以不帶), 其餘不可列舉之鍵不帶', async function() {
+        await withSpy(async (raw) => {
+            let opt = Object.defineProperties({}, { lang: { value: 'ja' }, timeout: { value: 7 } })
+            await launchBrowser(opt)
+            assert.strict.deepEqual(Object.keys(raw[0]).sort(), ['args', 'autoInstall', 'headless', 'installDeps', 'lang'])
+            assert.strict.equal(raw[0].lang, 'ja')
+            assert.strict.deepEqual(raw[0].args, FULL.filter((a) => !a.startsWith('--lang=')))
+        }, false)
+    })
+
+    it('[LB15] 讀取即拋錯之鍵、列舉鍵名即拋錯之opt: 照常以預設啟動(無頭), debug時各鍵皆有警告, 警告不含呼叫端之原文', async function() {
+        let warns = []
+        let funLog = (...a) => warns.push(a.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join(' '))
+        let bads = ['headless', 'channel', 'executablePath', 'lang', 'installTimeout', 'timeout', 'args', 'autoInstall', 'installDeps']
+        await withFake(async () => stub, async (calls) => {
+            getOptReader.resetWarned()
+            await launchBrowser(optOf({ debug: true, funLog }, bads))
+            getOptReader.resetWarned()
+            await launchBrowser(new Proxy({ headless: false, timeout: 7 }, { ownKeys: boom }))
+            await launchBrowser(new Proxy({ headless: false, timeout: 7 }, { getOwnPropertyDescriptor: boom }))
+            assert.strict.equal(calls.length, 3)
+            for (let c of calls) {
+                assert.strict.deepEqual([c.headless, c.channel, c.executablePath, c.timeout], [true, undefined, undefined, undefined])
+                assert.strict.deepEqual(c.args.slice(0, 8), [...FULL])
+            }
+        })
+        let text = warns.join('\n')
+        for (let k of ['headless', 'channel', 'executablePath', 'lang', 'installTimeout', 'args', 'autoInstall', 'installDeps']) {
+            assert.strict.ok(text.includes(`invalid opt.${k}: must be `), `${k} 應有警告`)
+        }
+        assert.strict.ok(text.includes('could not be read'), 'timeout(Playwright之鍵)應有警告')
+        assert.strict.ok(!text.includes(SECRET), '警告不含呼叫端之原文')
     })
 
 })

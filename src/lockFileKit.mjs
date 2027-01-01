@@ -1,5 +1,7 @@
 import fs from 'fs'
+import path from 'path'
 import fsReadText from 'wsemi/src/fsReadText.mjs'
+import genTmpFilePath from 'wsemi/src/genTmpFilePath.mjs'
 
 
 /**
@@ -75,4 +77,59 @@ export function releaseOwnLockFile(fp, text) {
  */
 export function removeOwnLockFile(fp, text) {
     return releaseOwnLockFile(fp, text).removed
+}
+
+
+/**
+ * 清除逾時之守衛檔：最後修改距今超過ageMs者才清除，未逾時、已不存在者不動
+ *
+ * 判定與清除之間，他行程可能已清掉舊守衛並建立新守衛，逕依路徑刪除會刪到新守衛而使兩個行程都以為取得；故先改名移到同資料夾之唯一暫存名，再看移走之檔是否仍為逾時者，不是者即為他行程之新守衛，以排他方式放回原處。
+ * 移走與放回之間原名短暫不存在：恰於其間又有第三個行程建立守衛者，放回不成，該新守衛即遺失；持有者恰於其間釋放者，放回之守衛留待逾時後清除
+ *
+ * @param {String} fp 輸入守衛檔路徑字串
+ * @param {Number} ageMs 輸入逾時毫秒數
+ * @returns {Boolean} 回傳是否由本呼叫清除布林值；他行程先清除者、他行程之新守衛已放回者為false。取狀態、改名或刪除不成(無權限、被占用)者拋出系統錯誤，不為檔案者(資料夾)不移動而由刪除拋錯
+ * @example
+ *
+ * import fs from 'fs'
+ * import { removeExpiredLockFile } from './lockFileKit.mjs'
+ *
+ * fs.writeFileSync('./a.lock', 'me')
+ * removeExpiredLockFile('./a.lock', 60000) //false, 未逾時, 檔案仍在
+ * fs.utimesSync('./a.lock', 0, 0)
+ * removeExpiredLockFile('./a.lock', 60000) //true, 檔案已刪除
+ *
+ */
+export function removeExpiredLockFile(fp, ageMs) {
+    let expiredOf = (p) => {
+        let st = fs.statSync(p, { throwIfNoEntry: false })
+        return st && Date.now() - st.mtimeMs > ageMs ? st : null
+    }
+    let st = expiredOf(fp)
+    if (st === null) {
+        return false
+    }
+    if (!st.isFile()) {
+        fs.rmSync(fp, { force: true })
+        return true
+    }
+    let fpGone = genTmpFilePath('stale', { fd: path.dirname(fp), prefix: `${path.basename(fp)}.` })
+    try {
+        fs.renameSync(fp, fpGone)
+    }
+    catch (err) {
+        if (err.code === 'ENOENT') {
+            return false
+        }
+        throw err
+    }
+    let isExpired = expiredOf(fpGone) !== null
+    if (!isExpired) {
+        try {
+            fs.copyFileSync(fpGone, fp, fs.constants.COPYFILE_EXCL)
+        }
+        catch (err) {} //原名已由第三個行程建立: 不覆蓋
+    }
+    fs.rmSync(fpGone, { force: true })
+    return isExpired
 }

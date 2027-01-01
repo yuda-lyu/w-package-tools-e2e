@@ -4,6 +4,7 @@ import pixelmatch from 'pixelmatch'
 import { PNG } from 'pngjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import foldFileName from 'wsemi/src/foldFileName.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import pixelmatchOpt from './pixelmatchOpt.mjs'
@@ -64,7 +65,7 @@ import { readMaxDiffPixels, readThreshold } from './compareTolKit.mjs'
  * @param {RegExp} [opt.pattern=/\.png$/i] 輸入納入之檔名樣式，無效取預設，預設/\.png$/i
  * @param {Number|String} [opt.threshold=0.1] 輸入pixelmatch之色差門檻(0至1之數字或十進位數字字串)，無效取預設，預設0.1
  * @param {Number|String} [opt.maxDiffPixels=100] 輸入容許之真不同像素數(不小於0之有限數字或十進位數字字串；Infinity無效)，無效取預設，預設100
- * @param {Array} [opt.drift=[]] 輸入登錄漂移點陣列[{x,y,maxDelta,files}]，x,y為像素座標、maxDelta為各通道差上限、files為適用檔名之RegExp(省略則全部；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex))，無效取預設，預設[]
+ * @param {Array} [opt.drift=[]] 輸入登錄漂移點陣列[{x,y,maxDelta,files}]，x,y為像素座標、maxDelta為各通道差上限、files為適用檔名之RegExp(省略則全部；帶g或y旗標者以去除該兩旗標之複本比對，不改動傳入之物件(含lastIndex))，無效(含任一元素不合、有空位)取預設，預設[]
  * @param {String} [opt.sideBySideDir] 輸入並排圖(左A、中B、右為差異遮罩)之輸出目錄字串，未給(undefined、null)則不寫任何檔；給了須為非空路徑字串且不得與dirA、dirB同一目錄，否則拋錯；於Windows另拒收任一段以點或空白結尾、或為不含副檔名之保留裝置名之路徑(其他程式無法開啟或刪除)
  * @param {Boolean} [opt.debug=false] 輸入是否輸出無效之鍵之警告，須恰為true才生效(警告不含傳入之值)，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
@@ -125,7 +126,7 @@ function compareImageDirs(dirA, dirB, opt) {
     let threshold = readThreshold(ro)
     //Infinity 非有效數字(跨套件規則: 只收有限數), 與其餘無效值同取預設(2026-12-21 起; 之前數字型 Infinity 為有效, 見 JSDoc 該日之追加)
     let maxDiffPixels = readMaxDiffPixels(ro)
-    let driftOpt = ro('drift', [], (v) => Array.isArray(v) && v.every((p) => p !== null && typeof p === 'object' && (p.files === undefined || p.files === null || p.files instanceof RegExp)), 'an array of objects', '[]')
+    let driftOpt = ro.arr('drift', [], { check: (p) => p !== null && typeof p === 'object' && (p.files === undefined || p.files === null || p.files instanceof RegExp) }, 'an array of objects', '[]')
 
     //並排圖輸出目錄(寫入目標路徑: 給了而無效即拋錯, 固定詞彙不回顯值, 先於讀取來源檔與任何寫入; 驗證只查路徑中繼資料)
     let sbsRoot = null
@@ -145,7 +146,7 @@ function compareImageDirs(dirA, dirB, opt) {
             if (r !== null) {
                 q = r
             }
-            return process.platform === 'win32' ? q.toLowerCase() : q
+            return process.platform === 'win32' ? foldFileName(q) : q
         }
         let cs = canon(sbsRoot)
         if ([dirA, dirB].some((d) => canon(d) === cs)) {

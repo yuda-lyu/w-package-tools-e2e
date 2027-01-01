@@ -18,6 +18,13 @@ function execDef(prog, args, { timeout, maxBuffer }) {
 }
 
 
+//Windows 內建 PowerShell 之絕對路徑: 以裸名起程式時 Windows 先搜工作目錄與 PATH, 同名檔案會取代它; SystemRoot 未設或為相對路徑者用 C:\Windows
+function powershellExe() {
+    let root = process.env.SystemRoot
+    return `${/^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/.test(root || '') ? root : 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+}
+
+
 //讀 exec 與 platform 兩鍵之選項袋(ctx): 須為一般物件(undefined、null 為未給; 非一般物件各鍵視為未給取預設, 不拋錯), 只讀自有屬性; 給了而無效者取預設
 //  platformDef 為 platform 未給時之預設(undefined 代表交由下游取其預設)
 function readCtx(name, ctx, platformDef) {
@@ -349,7 +356,7 @@ function killIdentified(rows, ctx = {}) {
         ].join('\n')
         let r
         try {
-            r = run('powershell', psArgs(script), { src: 'kill', targets, timeout: 60000, maxBuffer: 1024 * 1024 })
+            r = run(powershellExe(), psArgs(script), { src: 'kill', targets, timeout: 60000, maxBuffer: 1024 * 1024 })
         }
         catch (err) {
             r = null

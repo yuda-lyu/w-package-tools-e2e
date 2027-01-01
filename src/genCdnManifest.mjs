@@ -1,4 +1,6 @@
 import crypto from 'crypto'
+import genErr from 'wsemi/src/genErr.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import pmMap from 'wsemi/src/pmMap.mjs'
 import pmRetry from 'wsemi/src/pmRetry.mjs'
@@ -13,13 +15,6 @@ let RE_URL = /^https?:\/\/[^\s#]+$/
 
 //setTimeout 之上限(超過會立即以 1 毫秒觸發; wsemi delay 對超界值改用預設 10 毫秒, 皆非預期之等待時間)
 let TIMER_MAX = 2147483647
-
-
-function mkErr(msg, extra = {}) {
-    let err = new Error(msg)
-    err.code = 'E_CDN_GEN'
-    return Object.assign(err, extra)
-}
 
 
 //ESM之匯入指定詞(靜態from/import與動態import())
@@ -97,16 +92,16 @@ async function genCdnManifest(opt) {
         roots = Object.fromEntries(roots.map((u) => [u, u]))
     }
     if (!roots || typeof roots !== 'object' || Object.keys(roots).length === 0) {
-        throw mkErr('genCdnManifest: invalid opt.roots: must be a non-empty object of key to url, or an array of urls')
+        throw genErr('E_CDN_GEN', 'genCdnManifest: invalid opt.roots: must be a non-empty object of key to url, or an array of urls')
     }
     for (let u of Object.values(roots)) {
         if (typeof u !== 'string' || !RE_URL.test(u)) {
-            throw mkErr('genCdnManifest: invalid opt.roots: must contain only http(s) urls without whitespace or #')
+            throw genErr('E_CDN_GEN', 'genCdnManifest: invalid opt.roots: must contain only http(s) urls without whitespace or #')
         }
     }
     let fetchFn = rd('fetch', null, isfun, 'a function', 'the native fetch') || cdnNativeFetch()
     if (!fetchFn) {
-        throw mkErr('genCdnManifest: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)')
+        throw genErr('E_CDN_GEN', 'genCdnManifest: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)')
     }
     //數值選項合格(整數或其十進位數字字串, K4)即轉為數字使用, 其餘視為未給取預設(K3); 重試間隔須在計時器上限內(超界者視為未給)
     let maxAttempts = rd.int('maxAttempts', 3, { use: 'safe', min: 1, max: 10 }, 'an integer from 1 to 10')
@@ -133,7 +128,7 @@ async function genCdnManifest(opt) {
             }, { maxAttempts, delayMs: (n) => Math.min(retryDelayMs * n, TIMER_MAX) }) //乘上次數後可能超過計時器上限, 夾在上限內
         }
         catch (last) {
-            throw mkErr(`genCdnManifest: 下載失敗 ${maskUrl(url)}: ${maskUrlText(last && last.message, url)}`, { url: maskUrl(url) })
+            throw genErr('E_CDN_GEN', `genCdnManifest: 下載失敗 ${maskUrl(url)}: ${maskUrlText(getErrorMessage(last) || 'unknown error', url)}`, { url: maskUrl(url) })
         }
     }
 
@@ -182,7 +177,7 @@ async function genCdnManifest(opt) {
     let have = new Set(Object.keys(files).map((u) => new URL(u).href))
     let lost = [...absolutes].filter((u) => !have.has(u))
     if (lost.length) {
-        throw mkErr(`genCdnManifest: 有未列入 roots 之絕對網址匯入(請把它列入 roots): ${lost.slice(0, 5).map((u) => maskUrl(u)).join(', ')}`, { urls: lost.map((u) => maskUrl(u)) })
+        throw genErr('E_CDN_GEN', `genCdnManifest: 有未列入 roots 之絕對網址匯入(請把它列入 roots): ${lost.slice(0, 5).map((u) => maskUrl(u)).join(', ')}`, { urls: lost.map((u) => maskUrl(u)) })
     }
     let sorted = {}
     for (let u of Object.keys(files).sort()) {

@@ -43,7 +43,7 @@
 22. 祖先有啟用之收集範圍(含被遮蔽者)即 `insideEnabledCollect()`;產製端據以拒絕,任意層數(G3).
 23. 測試框架之略過訊號(建構函數名 `Pending`)於已收集不符時失敗優先(G4).
 24. 案例清單逐目錄各自寫入,失敗彙報不中斷其餘;無清單之證據預設拒收,舊證據須明示 `legacy:true`(G7).
-25. 清單紀錄以完整證據路徑(依 cwd 解析)對應證據目錄(G8);採用目的地判重(G9):標準圖已存在者以檔案身分(dev:ino),尚不存在者以 wsemi `fsRealPath` 之實際位置(資料夾尚不存在、經目標尚不存在之懸空連結者亦解到同一處),Windows 不分大小寫;實際位置取不到者(連結成環、磁碟不存在、無權限)以路徑字串比對.採用於寫第一檔之前逐一確認各標準圖所在資料夾已存在或可建立(自該資料夾往上第一個既存項目須為資料夾或指向既存資料夾之連結;標準圖本身為懸空連結者,其指向所在之資料夾須已存在),不合即整批拒收,`dryRun` 亦然(其餘檢查與寫入之分段見規則 29).
+25. 清單紀錄以完整證據路徑(依 cwd 解析)對應證據目錄(G8);採用目的地判重(G9):標準圖已存在者以檔案身分(dev:ino),尚不存在者以 wsemi `fsRealPath` 之實際位置(資料夾尚不存在、經目標尚不存在之懸空連結者亦解到同一處),Windows 不分大小寫(鍵以 wsemi `foldFileName` 逐字轉換,詞尾之 Σ 與 σ 為同一字母,`[R14c]`);實際位置取不到者(連結成環、磁碟不存在、無權限)以路徑字串比對.採用於寫第一檔之前逐一確認各標準圖所在資料夾已存在或可建立(自該資料夾往上第一個既存項目須為資料夾或指向既存資料夾之連結;標準圖本身為懸空連結者,其指向所在之資料夾須已存在),不合即整批拒收,`dryRun` 亦然(其餘檢查與寫入之分段見規則 29).
 26. 預設路徑之 `runBaselineCase` 直接回傳案例本體之 Promise(完成時序同 1.0.10;G11),組態錯誤以 rejected Promise 交回.
 27. 比對之色差度量為 pixelmatch 8(OKLab 之 toe 校正明度與色度、HyAB 距離大於 `threshold` 即判為差異;2026-11-09 使用者裁示:有新版且沒問題就升,破壞性更新由下游連動更新),`package.json` 為 `^8.0.0`;所有比對與判定處——`assertBaselineMatch`、`runBaselineCase`、`createBaselineGate` 之 changed、`writeBaselineIfChanged`、`compareImageDirs`、`reviewPendingShots`——共用同一版本與同一組選項 `src/pixelmatchOpt.mjs`(`threshold:0.1`、`includeAA:false`、`checkerboard:true`),一律 `{ ...pixelmatchOpt, threshold }`、不內嵌選項;`opt.threshold` 仍可由呼叫端覆寫(預設即本物件之值).任一值之變動屬度量變更,影響全部標準圖之比對,不以放寬容差(`maxDiffPixels`／`threshold`)或整批重產吸收;守門 `unit-compareMetric` `[M01]`～`[M10]`(回到 7.x 之判定、改預設、拿掉 `checkerboard`、改 `includeAA`、有呼叫處不經 `pixelmatchOpt` 皆失敗).
 28. 度量改變所致之下游標準圖比對失敗,處置為:以 7.2.0 與 8.0.0 對同一對(標準圖、當次截圖)雙算;7.2.0 計數 ≤ 容差而 8 計數 > 容差、且差異圖顯示落在 8 較敏感處(近黑區明度、飽和色色偏、半透明邊緣)並目視確認畫面內容未改變者,才屬「只因度量而失敗」,只重產這些張;兩版皆失敗者依一般流程查成因;不整批重產(README §5〈pixelmatch 8 之比對度量〉).

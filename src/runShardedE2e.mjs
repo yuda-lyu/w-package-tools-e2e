@@ -23,7 +23,7 @@ import removeE2eInstance, { snapshotLinkTarget } from './removeE2eInstance.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 import killOwnTree from './killOwnTree.mjs'
 import isChildAlive from './isChildAlive.mjs'
-import { releaseOwnLockFile, removeOwnLockFile } from './lockFileKit.mjs'
+import { releaseOwnLockFile, removeExpiredLockFile, removeOwnLockFile } from './lockFileKit.mjs'
 import pidExists from './pidExists.mjs'
 import { waitPortsFree } from './checkPortFree.mjs'
 import { createE2ePortClaimer } from './reserveE2ePorts.mjs'
@@ -221,10 +221,7 @@ function acquireLock(workDir, info, ctx = {}) {
     if (first.alive) {
         throw new Error(`runShardedE2e: 同一專案已有執行者(鎖 ${fp}${first.cur ? `, PID ${first.cur.pid}` : ''}), 不可並行`)
     }
-    let stGuard = fs.statSync(fpGuard, { throwIfNoEntry: false })
-    if (stGuard && Date.now() - stGuard.mtimeMs > 60000) {
-        fs.rmSync(fpGuard, { force: true })
-    }
+    removeExpiredLockFile(fpGuard, 60000)
     let textGuard = String(process.pid)
     try {
         fs.writeFileSync(fpGuard, textGuard, { flag: 'wx' })
@@ -436,15 +433,7 @@ async function runShardedE2e(opt = {}) {
     let portTries = readInt(rdOf('portTries'), probs, 'portTries', 20, { use: 'count', min: 1 }, 'a positive integer')
     let portWaitMs = readInt(rdOf('portWaitMs'), probs, 'portWaitMs', 1800000, TIMER_SPEC, TIMER_DESC)
     //mochaArgs: 字串陣列(取檢測當下之副本: 檢測之值即使用之值), 給了而無效者改用預設並記錄
-    let mochaArgs = null
-    rd('mochaArgs', null, (v) => {
-        let c = Array.isArray(v) ? [...v] : null
-        if (c === null || c.some((s) => typeof s !== 'string')) {
-            return false
-        }
-        mochaArgs = c
-        return true
-    }, 'an array of strings', '["--timeout","180000"]')
+    let mochaArgs = rd.arr('mochaArgs', null, { check: (s) => typeof s === 'string' }, 'an array of strings', '["--timeout","180000"]')
     if (mochaArgs === null) {
         if (rd.status('mochaArgs') !== 'absent') {
             noteBad(probs, 'mochaArgs', 'an array of strings', '["--timeout","180000"]')

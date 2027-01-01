@@ -33,6 +33,7 @@ rg -n "(from\s+|import\(\s*|require\(\s*)['\"\`]playwright(-core)?['\"\`/]" <w-p
 - `opt.args` 含無效元素時整個 `args`(含六旗標)視為 `[]`、只留守門之一串:`[LB03]`.
 - 呼叫端之 `--enable-features` 另合併為唯一一串,守門功能與被呼叫端停用之項剔除:`[LB02c]`.
 - `opt` 之有效鍵(`headless`、`channel`、`executablePath`、布林之 `autoInstall`／`installDeps`、`timeout`)原樣送出:`[LB02d]`(spy 不轉呼叫 w-playwright);非布林之 `autoInstall`／`installDeps` 用預設 `true`:`[LB08]`;`installTimeout` 與自用鍵 `debug`／`funLog`／`onTrace` 原樣送出、未給不帶、不轉傳給 BrowserType:`[LB13]`(R-LB-8).
+- 讀取即拋錯之鍵不得當成未給(晚於 1.0.108):本函數不解讀之鍵以 wsemi `getOptReader` 之 `rest` 照帶給 `wpw.launchChromium`,讀之得固定詞彙之 `invalid opt.<鍵>: must be a readable value`,由 w-playwright 視為無效、取預設,`debug` 時警告;列舉鍵名即拋錯之 `opt` 以預設啟動.呼叫端所拋錯誤之內容不進入錯誤與警告:`[LB14]`、`[LB15]`.合成送出之物件用屬性描述複製,不用展開運算子(展開會讀值).
 - 旗標組之內容(六旗標原序＋`--lang=zh-TW`)以測試內之獨立契約值比對(`[LB00]`),不以受測陣列自比.
 - `opt.args` 含無效元素時整個 `args`(含旗標組之 `--lang=zh-TW`)被捨棄,w-playwright 改補主機語系:`[LB03]`(模擬主機語系 de-DE).
 

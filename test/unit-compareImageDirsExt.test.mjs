@@ -386,6 +386,23 @@ describe('compareImageDirs 擴充: maxChannelDelta、onlyInA、sideBySideDir', f
         }
     })
 
+    it('[CI10b] Windows 上路徑之同一性以檔名之比對鍵判定: 鍵相同者(磁碟上雖可並存)亦拒, 且不建立該夾', function() {
+        if (process.platform !== 'win32') {
+            this.skip()
+        }
+        let a = mkPng(5, 5)
+        let src = path.join(root, 'kk')
+        write(src, 'd.png', enc(shifted(a, [[2, 2, [50, 0, 0, 0]]])))
+        write(dirB, 'd.png', enc(a))
+        let same = path.join(root, '\u{212A}k') //克耳文符號與 k 之比對鍵相同
+        assert.throws(() => compareImageDirs(src, dirB, { sideBySideDir: same }), { message: MSG_SBS_SAME })
+        assert.ok(!fs.existsSync(same))
+        //對照: 鍵不同者照寫
+        let other = path.join(root, 'kk2')
+        compareImageDirs(src, dirB, { sideBySideDir: other })
+        assert.deepStrictEqual(listFiles(other), ['d.png'])
+    })
+
     it('[CI11] 給了 sideBySideDir 而無任何應寫之檔(全相同、只缺檔、只尺寸不同)時不建輸出夾(首次要寫時才建), 各檔 sideBySide 為 null', function() {
         let a = mkPng(6, 5)
         write(dirA, 'same.png', enc(a))
@@ -677,7 +694,9 @@ describe('compareImageDirs 輸入檢查(dirA、dirB、opt)、sizeA/sizeB、檔�
             assert.strictEqual(eq({ drift: [{ ...ok, files: f }] }), true, `drift 項之 files ${lab(f)} 視為未給(適用全部檔)`)
         }
         assert.strictEqual(eq({ drift: [{ ...ok, files: /^zzz/ }] }), false, '前提: files 為 RegExp 但不含 eng.png 者不適用')
-        for (let v of ['x', 5, true, {}, () => [], [null], [5], ['x'], [ok, null], [ok, 5], [{ ...ok, files: 'eng' }]]) {
+        let hole = [ok, ok]
+        delete hole[1]
+        for (let v of ['x', 5, true, {}, () => [], [null], [5], ['x'], [ok, null], [ok, 5], [{ ...ok, files: 'eng' }], hole]) {
             assert.strictEqual(eq({ drift: v }), false, `drift ${lab(v)} 無效, 取預設(無漂移點)`)
         }
     })

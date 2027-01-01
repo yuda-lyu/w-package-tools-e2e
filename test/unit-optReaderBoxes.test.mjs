@@ -13,7 +13,7 @@ import captureStableWithBox from '../src/captureStableWithBox.mjs'
 //  K3: 各鍵給了而無效取預設; K3 之例外鍵(canvasInkRects 之 alpha、bg, inkRect 之 pad: 墨跡判準與外擴量錯誤會使框錯位)給了而無效仍拋原訊息(null 為未給, 取預設);
 //  K4: 數字字串轉為數字後使用(composeBox 原以 JS 隱式轉型, pad 與 margin 為數字字串時成為字串連接而不畫框);
 //  1182⑤: 布林之鍵(guardSmall、allowNoBox、trimY 等)須恰為布林才採用, 字串 'false'、數字 0 與 1 皆視為未給(原以真假值判定: 'false' 與 1 使 allowNoBox 成立、0 與 null 使 guardSmall 失效);
-//  debug:true 時於鍵無效處以 funLog(msg, { fn, reason, key }) 輸出固定詞彙之警告; 轉傳給 capture 之 opt 為去掉自用鍵之淺複本(含 Symbol 鍵), 不在本層檢測(V8);
+//  debug:true 時於鍵無效處以 funLog(msg, { fn, reason, key }) 輸出固定詞彙之警告; 轉傳給 capture 之 opt 為去掉自用鍵之淺複本(只取字串鍵; 讀取即拋錯之鍵照帶為會拋固定詞彙錯誤之存取器), 不在本層檢測(V8);
 //  全程以頁面替身進行, 不啟動瀏覽器, 不連網, 不寫檔
 
 
@@ -443,7 +443,7 @@ describe('紅框類函數之 opt 讀取(getOptReader)', function() {
             }
         })
 
-        it('[OB18] V4、V11: opt 為非一般物件視為未給(其 allowNoBox 不被採用, 仍拋錯; 轉傳給 capture 者為 {}); 自用鍵之存取器拋錯取預設; 轉傳之鍵存取器拋錯不拋原錯', async function() {
+        it('[OB18] V4、V11: opt 為非一般物件視為未給(其 allowNoBox 不被採用, 仍拋錯; 轉傳給 capture 者為 {}); 自用鍵之存取器拋錯取預設; 轉傳之鍵存取器拋錯者照帶, 讀之得固定詞彙之錯誤而非 undefined', async function() {
             for (let [label, o] of nonPlain({ ...mkStubs({ captureOpts: [] }), allowNoBox: true })) {
                 let { page } = mkPage()
                 await assert.rejects(captureStableWithBox(page, NONE, o), M_NONE, `opt=${label}`)
@@ -452,10 +452,30 @@ describe('紅框類函數之 opt 讀取(getOptReader)', function() {
             await assert.rejects(captureStableWithBox(page, NONE, withGetters(['allowNoBox'], mkOpt(rec, {}))), M_NONE, 'allowNoBox 存取器拋錯取預設')
             let g = mkPage()
             await captureStableWithBox(g.page, A, withGetters(['zzz'], mkOpt(g.rec, {})))
-            assert.ok('zzz' in g.rec.captureOpts[0] && g.rec.captureOpts[0].zzz === undefined, '轉傳之鍵存取器拋錯者轉傳 undefined')
+            assert.throws(() => g.rec.captureOpts[0].zzz, { message: 'invalid opt.zzz: must be a readable value' }, '不含呼叫端之原文')
+
+            //本層亦用之轉傳鍵(樣式表、截圖方式)讀取拋錯: 本層取預設而不拋錯, 照帶給 capture
+            for (let k of ['waitStyles', 'shotOpts', 'styleTimeoutMs']) {
+                let h = mkPage()
+                let n = 0
+                let base = mkOpt(h.rec, {
+                    waitStylesFn: async () => {
+                        n++
+                        return { pending: [], failed: [] }
+                    },
+                })
+                await captureStableWithBox(h.page, A, withGetters([k], base))
+                assert.strictEqual(n, 1, `${k}: 照等樣式表`)
+                assert.throws(() => h.rec.captureOpts[0][k], { message: `invalid opt.${k}: must be a readable value` })
+            }
+
+            //列舉鍵名即拋錯者轉傳 {}(自用之鍵仍逐鍵讀取)
+            let q = mkPage()
+            await captureStableWithBox(q.page, A, new Proxy(mkOpt(q.rec, { strict: true }), { ownKeys: boom }))
+            assert.deepStrictEqual(q.rec.captureOpts, [{}])
         })
 
-        it('[OB19] 非自用之鍵整批轉傳給 capture(淺複本, 含 Symbol 鍵、undefined 與 null 值), 自用之鍵不外洩; 自用鍵之存取器只讀一次', async function() {
+        it('[OB19] 非自用之字串鍵整批轉傳給 capture(淺複本, 含 undefined 與 null 值), 自用之鍵與 Symbol 鍵不轉傳; 自用鍵之存取器只讀一次', async function() {
             let settle = []
             let reads = 0
             let extra = { settle, strict: false, u: undefined, n: null, [SY]: 1, mask: [], clampTo: 'buffer', guardSmall: true, allowNoBox: false, coverCheck: 'off', boxOpts: {}, scrollTimeoutMs: 1, scrollTall: true, waitScrollIdle: true, scrollIdleTimeoutMs: 1, preWaitMs: 1 }
@@ -468,9 +488,7 @@ describe('紅框類函數之 opt 讀取(getOptReader)', function() {
             assert.strictEqual(reads, 1, '自用鍵存取器只讀一次')
             assert.strictEqual(rec.captureOpts.length, 1)
             let o = rec.captureOpts[0]
-            let own = Reflect.ownKeys(o)
-            assert.deepStrictEqual(own.filter((k) => typeof k === 'string').sort(), ['n', 'settle', 'strict', 'u', 'waitStylesFn'])
-            assert.ok(own.includes(SY) && o[SY] === 1, 'Symbol 鍵轉傳')
+            assert.deepStrictEqual(Reflect.ownKeys(o).sort(), ['n', 'settle', 'strict', 'u', 'waitStylesFn'], '不含 Symbol 鍵')
             assert.ok(o.settle === settle && o.strict === false && o.n === null && o.u === undefined)
             for (let k of ['mask', 'clampTo', 'guardSmall', 'allowNoBox', 'coverCheck', 'boxOpts', 'scrollTimeoutMs', 'scrollTall', 'waitScrollIdle', 'scrollIdleTimeoutMs', 'preWaitMs', 'waitScrollIdleFn', 'capture']) {
                 assert.ok(!(k in o), `自用鍵 ${k} 不轉傳`)

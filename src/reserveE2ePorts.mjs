@@ -16,7 +16,7 @@ import resolveE2ePort, { resolvedBasePorts } from './resolveE2ePort.mjs'
 import pidExists from './pidExists.mjs'
 import sleepSync from './sleepSync.mjs'
 import isChildAlive from './isChildAlive.mjs'
-import { removeOwnLockFile } from './lockFileKit.mjs'
+import { removeExpiredLockFile, removeOwnLockFile } from './lockFileKit.mjs'
 import listenerPids, { PORT_QUERY_TIMEOUT_MS } from './listenerPids.mjs'
 import reapShardProcesses, { describePortOwners, keyOf, listProcessTable, sampleShardKnown, toProcessTable } from './reapShardProcesses.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
@@ -138,12 +138,9 @@ function judgeHolder(fp, c) {
 //回收殘留之預約: 在接手守衛(.takeover)內再判一次, 免兩個回收者都以為取得
 function reclaim(fp, write, c) {
     let fpGuard = `${fp}.takeover`
-    let stGuard = fs.statSync(fpGuard, { throwIfNoEntry: false })
-    if (stGuard && Date.now() - stGuard.mtimeMs > UNREADABLE_GRACE_MS) {
-        fs.rmSync(fpGuard, { force: true })
-    }
     let textGuard = String(process.pid)
     try {
+        removeExpiredLockFile(fpGuard, UNREADABLE_GRACE_MS) //Windows 上數個行程同時清除同一守衛時, 落後者得 EPERM、EBUSY: 與建立不成同樣視為他行程回收中
         fs.writeFileSync(fpGuard, textGuard, { flag: 'wx' })
     }
     catch (err) {
@@ -245,7 +242,7 @@ function probeDef(ports) {
  * 持有者已死(PID不存在，或PID存在而起始時間差逾60秒＝PID回收)之預約可回收；同一專案(root相同)之殘留預約記有已確認身分之行程時，依identity與chain下殺其殘留(只殺這些)，其餘占用者一律不動。
  *
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為未給)，只讀其自有屬性，預設{}；給了而非一般物件(陣列、函數、數字、字串、類別實例、Map、已撤銷之Proxy)者，於任何預約與下殺前拋錯(invalid opt: must be a readable object)，因root、regDir決定下殺範圍與預約檔位置，不得靜默改用預設
- * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串(非空字串)，判定殘留是否屬本專案(決定下殺範圍)，預設process.cwd()；給了而非非空字串者拋錯(invalid opt.root: must be a non-empty string)
+ * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串(非空白且不含NUL)，判定殘留是否屬本專案(決定下殺範圍)，預設process.cwd()；給了而非非空字串、只有空白、含NUL字元者拋錯(依序為invalid opt.root: must be a non-empty string、must be a non-blank string、must not contain a NUL character)
  * @param {String} [opt.regDir] 輸入登錄目錄字串(預約檔之寫入與刪除位置)，預設取環境變數E2E_PORT_REG_DIR，再預設<家目錄>/.w-package-tools-e2e/port-reservations；給了而非非空字串者拋錯(invalid opt.regDir: must be a non-empty string)，含NUL字元者拋錯(invalid opt.regDir: must not contain a NUL character)
  * @param {Object} [opt.env=process.env] 輸入環境變數物件，預設process.env；給了而非物件者視為未給
  * @param {String} [opt.token] 輸入本持有者之識別碼字串(非空字串)，預設隨機UUID；給了而非非空字串者視為未給
@@ -273,7 +270,7 @@ export function createE2ePortClaimer(opt) {
     let env = rd('env', process.env, isEnvBox, 'an object', 'process.env')
     let token = rd('token', null, isestr, 'a non-empty string', 'a random UUID') || randomUUID()
     //root(決定殘留是否屬本專案而下殺)、regDir(預約檔之寫入與刪除位置)為 K3 之例外鍵: 未給取預設, 給了而無效即拋錯; opt 給了而非一般物件(V4)者同拒(invalid opt: must be a readable object), 先於任何預約與下殺
-    let rootGiven = rd.strict('root', undefined, isestr, 'a non-empty string')
+    let rootGiven = rd.strictPath('root', undefined, { nonBlank: true })
     let regDirGiven = rd.strictPath('regDir', undefined)
     let root = path.resolve(rootGiven === undefined ? process.cwd() : rootGiven)
     let regDir = regDirOf(regDirGiven, env)
@@ -282,15 +279,7 @@ export function createE2ePortClaimer(opt) {
     let exec = rd('exec', undefined, isfun, 'a function')
     let exists = rd('exists', pidExists, isfun, 'a function', 'pidExists')
     //ownTokens: 取檢測當下之副本
-    let extraTokens = []
-    rd('ownTokens', null, (v) => {
-        if (!Array.isArray(v)) {
-            return false
-        }
-        extraTokens = [...v]
-        return true
-    }, 'an array', '[]')
-    let ownTokens = [token, ...extraTokens]
+    let ownTokens = [token, ...rd.arr('ownTokens', [], {}, 'an array', '[]')]
     let held = new Set()
     let tableCache
     let c = {
@@ -728,7 +717,7 @@ function hookExit() {
  * @param {Number} [opt.waitTimeoutMs=1800000] 輸入baseOnly時等待上限毫秒數(正整數或其十進位數字字串)，預設1800000(30分)；給了而無效者視為未給
  * @param {Number} [opt.waitPollMs=1000] 輸入baseOnly時輪詢間隔毫秒數(1至2147483647之整數或其十進位數字字串)，預設1000；給了而無效者視為未給
  * @param {Boolean} [opt.applyEnv=true] 輸入是否寫入環境變數布林值，預設true；給了而非布林者視為未給
- * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串(非空字串)，判定殘留預約是否屬本專案，預設process.cwd()；給了而非非空字串者拋錯(invalid opt.root: must be a non-empty string)
+ * @param {String} [opt.root=process.cwd()] 輸入專案根目錄字串(非空白且不含NUL)，判定殘留預約是否屬本專案，預設process.cwd()；給了而非非空字串、只有空白、含NUL字元者拋錯(依序為invalid opt.root: must be a non-empty string、must be a non-blank string、must not contain a NUL character)
  * @param {String} [opt.regDir] 輸入登錄目錄字串(預約檔之寫入與刪除位置)，預設取環境變數E2E_PORT_REG_DIR，再預設<家目錄>/.w-package-tools-e2e/port-reservations；給了而非非空字串者拋錯(invalid opt.regDir: must be a non-empty string)，含NUL字元者拋錯(invalid opt.regDir: must not contain a NUL character)
  * @param {Object} [opt.env=process.env] 輸入環境變數物件(位移與持有識別碼之寫入目標)，預設process.env；給了而非物件者拋錯(invalid opt.env: must be an object)，不改寫到process.env
  * @param {Function} [opt.probe] 輸入偵測函數(ports)=>元素為{port,free,host,code}之陣列或null，預設以子行程實際綁定；非函數視為未給
@@ -773,15 +762,7 @@ function reserveE2ePorts(basePorts, opt = {}) {
     let waitPollMs = rd.int('waitPollMs', 1000, TIMER_SPEC, 'an integer from 1 to 2147483647')
     let sleepFn = rd('sleepFn', sleepSync, isfun, 'a function', 'sleepSync')
     //avoid: 只收合格之埠(整數或其十進位數字字串), 其餘元素略過(原 map(Number) 會把 '0x50'、true、[80]、'' 轉成可誤避開之數字); 取檢測當下之副本
-    let avoidPorts = []
-    rd('avoid', null, (v) => {
-        if (!Array.isArray(v)) {
-            return false
-        }
-        avoidPorts = Array.from(v).filter((p) => iseint(p, { use: 'port' })).map(Number)
-        return true
-    }, 'an array of ports', '[]')
-    let avoid = new Set(avoidPorts)
+    let avoid = new Set(rd.arr('avoid', [], {}, 'an array of ports', '[]').filter((p) => iseint(p, { use: 'port' })).map(Number))
     let baseOnly = rd('baseOnly', false, isbol, 'a boolean', 'false')
     let applyEnv = rd('applyEnv', true, isbol, 'a boolean', 'true')
     let exec = rd('exec', undefined, isfun, 'a function')
@@ -799,7 +780,7 @@ function reserveE2ePorts(basePorts, opt = {}) {
     //同一行程再次呼叫: 位移已定, 只補預約新增之埠
     if (applyEnv && active && active.env === env) {
         //root、regDir 於再次呼叫時亦須檢測(K3 之例外鍵: 給了而無效即拋錯, 與首次呼叫由 createE2ePortClaimer 檢測者同一讀法與訊息), 不因此處先返回而漏檢; 先於補預約
-        rd.strict('root', undefined, isestr, 'a non-empty string')
+        rd.strictPath('root', undefined, { nonBlank: true })
         rd.strictPath('regDir', undefined)
         return extendActive(active, bases, log)
     }

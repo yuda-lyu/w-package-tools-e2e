@@ -2,7 +2,9 @@ import fs from 'fs'
 import path from 'path'
 import { PNG } from 'pngjs'
 import reviewPendingShots from './reviewPendingShots.mjs'
+import foldFileName from 'wsemi/src/foldFileName.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
+import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import fsRenameFileSafe from 'wsemi/src/fsRenameFileSafe.mjs'
 import genTmpFilePath from 'wsemi/src/genTmpFilePath.mjs'
@@ -55,7 +57,7 @@ function ancestorsOf(ps) {
     let isWin = process.platform === 'win32'
     let keys = ps.map((p) => {
         let q = path.resolve(p)
-        return isWin ? q.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i, '').toLowerCase() : q
+        return isWin ? foldFileName(q.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i, '')) : q
     })
     let first = new Map()
     keys.forEach((k, i) => {
@@ -80,25 +82,22 @@ function ancestorsOf(ps) {
 //  自標準圖所在資料夾逐層往上找第一個已存在之項目(lstat, 連結不解開), 其須為資料夾或指向既存資料夾之連結; 懸空連結(其目標不存在)與檔案皆使 mkdir 失敗
 //  標準圖本身為懸空連結者, 複製時寫入其指向: 不會為其建立資料夾, 故其指向所在之資料夾須已存在
 function blockedBy(to) {
-    let statOf = (fn, p) => {
+    let statOf = (p) => {
         try {
-            return fn(p)
+            return fs.lstatSync(p)
         }
         catch (err) {
             return ['ENOENT', 'ENOTDIR'].includes(err.code) ? null : err //其他錯誤(無權限、連結成環)即無從確認, 視為不可
         }
     }
-    let isFolder = (p) => {
-        let st = statOf(fs.statSync, p)
-        return st !== null && !(st instanceof Error) && st.isDirectory()
-    }
-    let self = statOf(fs.lstatSync, to)
+    let isFolder = (p) => fsIsFolder(p, { followLink: true })
+    let self = statOf(to)
     if (self !== null && !(self instanceof Error) && self.isSymbolicLink() && !fs.existsSync(to)) {
         let real = fsRealPath(to)
         return real !== null && isFolder(path.dirname(real)) ? null : to
     }
     let fd = path.dirname(to)
-    while (statOf(fs.lstatSync, fd) === null) {
+    while (statOf(fd) === null) {
         let up = path.dirname(fd)
         if (up === fd) {
             return fd //磁碟或分享不存在
@@ -326,7 +325,7 @@ async function acceptPendingShots(opt = {}) {
             return `ino:${st.dev}:${st.ino}`
         }
         let id = fsRealPath(abs) ?? abs
-        return process.platform === 'win32' ? id.toLowerCase() : id
+        return process.platform === 'win32' ? foldFileName(id) : id
     }
     let seen = new Map()
     for (let p of plan) {

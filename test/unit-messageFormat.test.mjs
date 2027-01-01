@@ -98,9 +98,10 @@ describe('unit-messageFormat: 輸入無效之失敗訊息(V19; 逐字釘住)', f
         }
         assert.doesNotThrow(() => createCdnLocal({ manifest: dup({ ...e }), cacheDir: dirOf('dup') }))
         //opt.cacheDir 給了而無效
-        for (let bad of ['', 5, true, ['a'], {}, 'a\0b']) {
-            assert.throws(() => createCdnLocal({ manifest: MANIFEST, cacheDir: bad }), msgIs('createCdnLocal: invalid opt.cacheDir: must be a non-empty string without NUL', 'E_CDN_ARG'), String(bad))
+        for (let bad of ['', 5, true, ['a'], {}]) {
+            assert.throws(() => createCdnLocal({ manifest: MANIFEST, cacheDir: bad }), msgIs('createCdnLocal: invalid opt.cacheDir: must be a non-empty string', 'E_CDN_ARG'), String(bad))
         }
+        assert.throws(() => createCdnLocal({ manifest: MANIFEST, cacheDir: 'a\0b' }), msgIs('createCdnLocal: invalid opt.cacheDir: must not contain a NUL character', 'E_CDN_ARG'), '含 NUL')
         //opt.allow 給了而無效
         for (let bad of ['x', 5, {}, [5], [/a/, 'b'], [null]]) {
             assert.throws(() => createCdnLocal({ manifest: MANIFEST, cacheDir: dirOf('allow'), allow: bad }), msgIs('createCdnLocal: invalid opt.allow: must be an array of RegExps or functions', 'E_CDN_ARG'), String(bad))

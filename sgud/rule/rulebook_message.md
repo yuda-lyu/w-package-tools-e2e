@@ -187,6 +187,9 @@
 | 158(2026-12-28 新增) | src/createTempSettings.mjs | (無;原照常寫入或拋原生錯誤) | createTempSettings: invalid opt.prefix: …(取自 wsemi `chkPath`) / genTempSettings: invalid overrides: must be a plain object / genTempSettings: invalid opt.basePath: must be a JSON5 file containing an object |
 | 159(2026-12-28 新增) | src/cropRegion.mjs | (原由 sharp 拋錯) | cropRegion: invalid rect: must overlap the image |
 | 160(2026-12-28 新增) | src/runShardedE2e.mjs(opt.outDir) | (無;原照常建立) | runShardedE2e: invalid opt.outDir: must not contain a name that is reserved on Windows or ends with a dot or space(取自 wsemi `chkPath`) |
+| 161(2027-01-01) | src/createTempSettings.mjs(基底設定檔讀不到、不是 JSON5) | (原生讀檔錯誤帶完整路徑;JSON5 之錯誤帶內容之字元) | genTempSettings: failed to read the file of opt.basePath(帶 `code`) / genTempSettings: invalid opt.basePath: must be a JSON5 file containing an object(帶 `lineNumber`、`columnNumber`) |
+| 162(2027-01-01) | src/createCdnLocal.mjs(opt.cacheDir;承 #35) | invalid opt.cacheDir: must be a non-empty string without NUL | 取自 wsemi `chkPath`:createCdnLocal: invalid opt.cacheDir: must be a non-empty string / …must be a non-blank string / …must not contain a NUL character |
+| 163(2027-01-01) | src/reserveE2ePorts.mjs(opt.root;含 createE2ePortClaimer) | (原只拒非字串與空字串) | 另拒全為空白者與含 NUL 者:invalid opt.root: must be a non-blank string / …must not contain a NUL character(取自 wsemi `chkPath`) |
 
 ## 4. 順帶觀察(未處理,不屬本輪範圍)
 

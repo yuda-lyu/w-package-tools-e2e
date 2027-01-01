@@ -40,7 +40,8 @@ function isLangSwitch(a) {
  * 呼叫端自給語系者(opt.args含語系開關，如--lang=en-US、-lang=en-US、--LANG=en-US、--lang；或opt.lang為語系字串或false)以呼叫端者為準，launchBrowser不帶旗標組之--lang，
  * 故最終命令列之語系開關恰為呼叫端所給者(opt.args與opt.lang並存時以opt.args為準，opt.lang被w-playwright忽略；opt.lang為false則不帶任何--lang)；opt.lang為無效值時視為未給，仍用zh-TW。
  * 啟動與安裝之失敗reject w-playwright之固定詞彙錯誤(帶code，如E_LAUNCH、E_BROWSER_MISSING、E_INSTALL、E_ENV)，不附Playwright原錯誤(原錯誤只交opt.funLog)；
- * opt須為一般物件(undefined、null視為未給；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性
+ * opt須為一般物件(undefined、null視為未給；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性；
+ * 讀取即拋錯之鍵視為無效而取預設(本函數不解讀之鍵由w-playwright如此處理，opt.debug為true時以固定詞彙警告)，呼叫端所拋錯誤之內容不進入回傳之錯誤與警告
  *
  * 安裝之整體上限：autoInstall(預設true)之安裝有真實上限opt.installTimeout(毫秒；預設INSTALL_BUDGET_MS，w-playwright 1.0.6起為15分鐘；0表不限，須明確給0才不限；
  * 受管瀏覽器與Linux系統相依兩次安裝共用)，逾時即結束安裝子行程樹並reject E_INSTALL。installTimeout與其他未宣告之鍵同樣原樣交給wpw.launchChromium(本函數不解讀、不補預設、不改寫；無效值由w-playwright依其規則改用預設)，
@@ -92,26 +93,20 @@ async function launchBrowser(opt = {}) {
     let callerLang = extra.some(isLangSwitch) || lang === false || isLangStr(lang)
     let base = callerLang ? chromiumLaunchArgs.filter((a) => !isLangSwitch(a)) : chromiumLaunchArgs
 
-    //其餘之鍵(headless、channel、timeout、installTimeout、debug、funLog、onTrace 等 Playwright 與 w-playwright 自用鍵)原樣交給 wpw.launchChromium, 本函數不解讀:
-    //  只取一般物件之自有可列舉屬性、逐鍵只讀一次(讀取拋錯之鍵略過); 非一般物件時無此類鍵
-    let rest = {}
-    if (rd.opt === 'object') {
-        for (let k of Object.keys(opt)) {
-            if (k === 'args' || k === 'lang' || k === 'autoInstall' || k === 'installDeps') {
-                continue
-            }
-            try {
-                rest[k] = opt[k]
-            }
-            catch (err) {}
+    //其餘之鍵(headless、channel、timeout、installTimeout、debug、funLog、onTrace 等 Playwright 與 w-playwright 自用鍵; lang 未給者不帶)原樣交給 wpw.launchChromium, 本函數不解讀:
+    //  只取一般物件之自有可列舉字串鍵、每鍵只讀一次; 讀取拋錯之鍵照帶為會拋固定詞彙錯誤之存取器, 由 w-playwright 視為無效(不當成未給), 故以屬性描述複製而不以展開運算子讀值
+    //  lang 已據以取捨語系旗標, 讀得到者以所讀之值明給(不可列舉者不在上述範圍, 只靠整批轉交會遺漏)
+    let omit = ['args', 'autoInstall', 'installDeps']
+    let own = { autoInstall, installDeps, args: [...base, ...extra] }
+    if (rd.status('lang') !== 'unreadable') {
+        omit.push('lang')
+        if (lang !== undefined) {
+            own.lang = lang
         }
     }
-    let o = { headless: true, ...rest, autoInstall, installDeps, args: [...base, ...extra] }
-    if (lang !== undefined) {
-        o.lang = lang
-    }
+    let o = Object.defineProperties({ headless: true }, Object.getOwnPropertyDescriptors(rd.rest(omit)))
 
-    return wpw.launchChromium(o)
+    return wpw.launchChromium(Object.assign(o, own))
 }
 
 

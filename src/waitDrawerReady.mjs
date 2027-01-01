@@ -3,10 +3,13 @@ import waitInPage from './waitInPage.mjs'
 
 
 /**
- * 【w-component-vue】等WDrawer抽屜到達穩定態(opened或hidden)才放行
+ * 【w-component-vue】等WDrawer抽屜到達穩定態(opened或hidden)，且抽屜內執行中之過場結束才放行
  *
- * 讀WDrawer根節點之[state]屬性(平移transitionend決定性標記hidden/opening/opened/hiding)，所有抽屜皆為opened或hidden即放行；
- * 事件驅動，不受主執行緒負載影響(取代易被減速尾段騙而截到半途之座標取樣)。頁面無WDrawer時立即放行；逾時(預設10000ms)不拋錯，交由呼叫端之連拍穩定兜底
+ * 先讀WDrawer根節點之[state]屬性(平移transitionend決定性標記hidden/opening/opened/hiding)，所有抽屜皆為opened或hidden後，
+ * 再等各抽屜根節點及其子孫執行中之過場(CSS transition，含延遲期)結束——切換佔版時撐開區之寬度過場進行中，state不變，只看state會截到半途之版面；沒有過場者不多等。
+ * 事件驅動，不受主執行緒負載影響(取代易被減速尾段騙而截到半途之座標取樣)。頁面無WDrawer時立即放行；兩段等待共用同一時限，逾時(預設10000ms)不拋錯，交由呼叫端之連拍穩定兜底。
+ * 不等：CSS動畫(animation)與程式動畫(element.animate)，載入圖示等循環播放者不會結束；已暫停之過場；抽屜根節點以外之過場；shadow DOM與iframe內之過場。
+ * 抽屜根節點含其內容區：內容區不斷重新觸發過場者會等到逾時，可給較短之opt.timeout
  *
  * 只認WDrawer根節點，不認其他帶state之元件：w-component-vue 2.5.35起WDialog(根節點)、WTooltip／WPopup／WTextSelect等之浮層(.WPopperFix)、
  * WGroupDragdrop、WGroupTags、WListExpandItem(根節點)亦帶state屬性，其中WDialog與浮層之值域(hidden／opening／opened)與WDrawer重疊，
@@ -70,14 +73,14 @@ async function waitDrawerReady(page, opt) {
     }
 
     await waitInPage(page, (sel) => {
-        let drawerStates = Array.from(document.querySelectorAll(sel))
-            .map((e) => e.getAttribute('state'))
-            .filter((s) => ['hidden', 'opening', 'opened', 'hiding'].includes(s))
-        if (drawerStates.length === 0) {
-            return true //無WDrawer, 放行
+        let drawers = Array.from(document.querySelectorAll(sel))
+            .filter((e) => ['hidden', 'opening', 'opened', 'hiding'].includes(e.getAttribute('state')))
+        //所有抽屜須為穩定態, 不可停在opening/hiding過渡中(無WDrawer者放行)
+        if (!drawers.every((e) => ['opened', 'hidden'].includes(e.getAttribute('state')))) {
+            return false
         }
-        //所有抽屜須為穩定態, 不可停在opening/hiding過渡中
-        return drawerStates.every((s) => s === 'opened' || s === 'hidden')
+        //state只標記平移: 切換佔版時撐開區之寬度過場進行中state不變, 故另等根節點及其子孫執行中之過場(CSS transition; 含延遲期)結束; 循環播放之CSS動畫與程式動畫不是過場, 不等
+        return !drawers.some((e) => e.getAnimations({ subtree: true }).some((a) => a instanceof globalThis.CSSTransition && a.playState === 'running'))
     }, selector, { timeout, polling: 100 }).catch(() => {})
 }
 

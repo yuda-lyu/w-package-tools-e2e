@@ -301,6 +301,13 @@ describe('opt 讀取改用 getOptReader(pollUntil、killPortListeners、planE2eS
                 let err2 = attempt(() => createE2ePortClaimer({ ...fx2.opt, root: bad }))
                 assert.ok(err2 && err2.message === M_ROOT, `createE2ePortClaimer root=${String(typeof bad === 'object' ? JSON.stringify(bad) : bad)}: ${err2 && err2.message}`)
             }
+            //非空字串而不能作為路徑者: 純空白(會解析為工作目錄下以空白為名之資料夾)、含 NUL
+            for (let [bad, msg] of [[' ', 'must be a non-blank string'], ['\u3000', 'must be a non-blank string'], ['a\0b', 'must not contain a NUL character']]) {
+                let fx = mk()
+                assert.strictEqual(attempt(() => reserveE2ePorts([8080], { ...fx.opt, root: bad })).message, `invalid opt.root: ${msg}`)
+                assert.deepStrictEqual([fx.probes, regFiles(fx)], [[], []], '不得偵測與寫預約檔')
+                assert.strictEqual(attempt(() => createE2ePortClaimer({ ...mk().opt, root: bad })).message, `invalid opt.root: ${msg}`)
+            }
             let fx = mk()
             assert.strictEqual(attempt(() => reserveE2ePorts([8080], withThrowing('root', fx.opt))).message, M_ROOT, 'getter 拋錯')
             assert.deepStrictEqual(fx.probes, [], '不得偵測')
@@ -396,6 +403,45 @@ describe('opt 讀取改用 getOptReader(pollUntil、killPortListeners、planE2eS
             }
             assert.strictEqual(createE2ePortClaimer({ ...fx.opt, token: 'my-token' }).token, 'my-token')
             assert.doesNotThrow(() => createE2ePortClaimer({ ...fx.opt, ownTokens: revoked() }))
+        })
+
+        it('[OP19] ownTokens、avoid 為陣列類: 合格之 ownTokens 取副本, 以其內識別碼預約之埠視同自己所有; 非陣列者取預設, debug 時警告不含其值', function() {
+            let fx = mk()
+            let holder = createE2ePortClaimer({ ...fx.opt, token: 'secret' })
+            let warns = []
+            let debug = { debug: true, funLog: (msg) => warns.push(msg) }
+            try {
+                assert.strictEqual(holder.tryOffset([8080], 0).ok, true)
+                let list = ['x', 'secret']
+                let same = createE2ePortClaimer({ ...fx.opt, ...debug, ownTokens: list })
+                list.length = 0
+                assert.strictEqual(same.tryOffset([8080], 0).ok, true)
+                assert.deepStrictEqual(warns, [])
+                let r = createE2ePortClaimer({ ...fx.opt, ...debug, ownTokens: 'secret' }).tryOffset([8080], 0)
+                assert.deepStrictEqual([r.ok, r.blocked.map((b) => b.code)], [false, ['RESERVED']])
+            }
+            finally {
+                holder.releaseAll()
+            }
+            assert.deepStrictEqual(warns, ['[w-package-tools-e2e createE2ePortClaimer] invalid opt.ownTokens: must be an array, using default []'])
+            warns.length = 0
+            fx = mk()
+            assert.strictEqual(attempt(() => reserveE2ePorts([8080], { ...fx.opt, ...debug, applyEnv: false, avoid: 'secret' })), null)
+            assert.deepStrictEqual(fx.probes, [[8080]])
+            assert.deepStrictEqual(warns, ['[w-package-tools-e2e reserveE2ePorts] invalid opt.avoid: must be an array of ports, using default []'])
+        })
+
+        it('[OP20] 同一行程再次呼叫(位移已定): root、regDir 無效者照樣先拒, 不補預約', function() {
+            let fx = mk()
+            assert.strictEqual(attempt(() => reserveE2ePorts([8080], fx.opt)), null)
+            let files = regFiles(fx)
+            for (let [o, msg] of [[{ root: ' ' }, 'invalid opt.root: must be a non-blank string'], [{ root: 5 }, M_ROOT], [{ regDir: 'a\0b' }, M_REGDIR_NUL]]) {
+                assert.strictEqual(attempt(() => reserveE2ePorts([9000], { ...fx.opt, ...o }))?.message, msg)
+            }
+            assert.deepStrictEqual([fx.probes, regFiles(fx)], [[[8080]], files])
+            //對照: 合格者補預約
+            assert.strictEqual(attempt(() => reserveE2ePorts([9000], { ...fx.opt, root: fdRoot })), null)
+            assert.ok(regFiles(fx).length > files.length)
         })
 
         it('[OP17] assertE2eBasePort: opt 為類別實例(其 env 不得被讀)、null、已撤銷之 Proxy 視為未給(取 process.env); env 之 getter 讀取即拋錯取預設; 合格之 env 照用', function() {

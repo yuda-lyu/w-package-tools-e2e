@@ -53,14 +53,7 @@ function killPortListeners(port, opt) {
     let ex = [String(process.pid)]
     let list = null
     try {
-        rd.strict('exclude', null, (v) => {
-            let c = Array.isArray(v) ? Array.from(v) : null
-            if (c === null || c.some((p) => !iseint(p, { use: 'int32', min: 0 }))) {
-                return false
-            }
-            list = c
-            return true
-        }, 'an array of integer PIDs')
+        list = rd.strictArr('exclude', null, { check: (p) => iseint(p, { use: 'int32', min: 0 }) }, 'an array of integer PIDs')
     }
     catch (err) {
         throw new Error(`killPortListeners: ${err.message}`)

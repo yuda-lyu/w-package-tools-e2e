@@ -33,7 +33,7 @@
 | compareImageDirs | maxDiffPixels | 數字 ≥ 0 | 100 | 一般(`ro.num`;`Infinity` 為無效,取預設;規格 §11 第 20 項) | 第三輪:原視 `Infinity` 為有效(不限差異像素) |
 | compareImageDirs | sideBySideDir | 路徑(寫入目標) | null | 嚴格(`strictPath`;訊息沿用 `must be a non-empty path string`;另以 `winName` 檢核,`rulebook_input.md` R-IC-16) | 第二輪既有 |
 | compareImageDirs | threshold | 數字 0–1(或十進位數字字串) | pixelmatch 預設 | 一般(`ro.num`) | 容差(`rulebook_compare.md` R-CI-13) |
-| compareImageDirs | pattern、drift | `RegExp`、物件陣列 | `/\.png$/i`、`[]` | 一般(給了而無效取預設,`rulebook_compare.md` R-CI-14) | 篩選與等價判定,不寫刪殺 |
+| compareImageDirs | pattern、drift | `RegExp`、物件陣列(有空位即無效) | `/\.png$/i`、`[]` | 一般(給了而無效取預設,`rulebook_compare.md` R-CI-14) | 篩選與等價判定,不寫刪殺 |
 | createBaselineCollector | pendingDir | 路徑(寫入目標: 證據落點) | `./testPending` | 嚴格(`strictPath` 加 `winName`,R-IC-16;`assertBaselineMatch`、`runBaselineCase` 之 `pendingDir` 與 `reviewPendingShots` 之 `cropDir` 同) | 收集模式寫證據 |
 | createBaselineCollector | caseKey、env、enabled、manifest、log | 字串、物件、布林、函數 | '', process.env, 未給, true | 一般 | |
 | createBaselineGate | langs、cases、argv、env、idPattern、outDirEnv、threshold、maxDiffPixels、log、pathOf | 陣列、物件、RegExp、字串、數字、函數 | 見 JSDoc | 一般(`maxDiffPixels` 之 `Infinity` 為無效) | 篩選與參數;無寫刪殺 |
@@ -45,7 +45,7 @@
 | createTempSettings | tmpDir | 路徑(寫入目標) | 必給 | 嚴格(`strictPath`) | 寫設定檔 |
 | createTempSettings | forbiddenKeys | 陣列(保護清單: 不得出現之鍵) | [] | 嚴格(`strict`;於建立時複製) | 給了而非陣列不得靜默改為空清單 |
 | createTempSettings | prefix | 單一檔名片段 | 'settings-e2e' | 嚴格(`strictPath` 之 `segment`;2026-12-28 前為一般) | 決定寫入與刪除之檔案 |
-| createTempSettings | basePath | 字串 | 必給 | 一般 | 唯讀;內容須為物件(`rulebook_input.md` R-TS-3) |
+| createTempSettings | basePath | 字串 | 必給 | 一般 | 唯讀;內容須為物件(`rulebook_input.md` R-TS-3);讀不到或內容不合之訊息見 R-TS-5 |
 | findOrphanBaselines | cases、langs、pathOf | 原樣讀 | 無 | 一般 | 唯讀盤點 |
 | findOrphanBaselines | idPattern | RegExp | `/^(E2E-\d+)(?=-\|$)/` | 一般 | |
 | getE2eMode | argv、env、guard | 陣列、物件、布林 | process.argv、process.env、true | 一般 | |
@@ -57,7 +57,7 @@
 | killPortListeners | port(參數) | 整數 1–65535(或十進位數字字串) | 必給 | 嚴格(拋 `killPortListeners: invalid port: must be an integer from 1 to 65535`,先於查詢與下殺) | 下殺目標 |
 | killPortListeners | exclude | 陣列(PID 保護清單) | [process.pid] | 嚴格(`strict`;訊息不變) | 保護清單 |
 | killPortListeners | timeout、exec、platform | 數字、函數、字串 | 10000、內建、process.platform | 一般 | 查監聽者、取行程表(判定用一次、每個目標下殺前各一次)與下殺共用 |
-| launchBrowser | args、autoInstall、installDeps、lang | 陣列、布林、原樣 | []、true、true | 一般(其餘鍵原樣交 w-playwright) | 啟動參數;不讀未知鍵 |
+| launchBrowser | args、autoInstall、installDeps、lang | 陣列、布林、原樣 | []、true、true | 一般(其餘鍵原樣交 w-playwright,讀取即拋錯者照帶,`rulebook_launch.md` R-LB-4) | 啟動參數;不讀未知鍵 |
 | listenerPids | port(參數) | 整數 | 必給 | **不拋**:無效 port 由 wsemi 同步查詢拋錯、本函數接住回 `null`(契約: 查詢失敗回 `null`) | 使用端之測試釘 `null`,故不與 `killPortListeners` 同改 |
 | listenerPids | exec、platform、timeout、useBoth、onTrace | 函數、字串、數字、布林、函數 | 內建 | 一般 | 唯讀查詢 |
 | openCasePage | contextOptions、onDialog | 物件、函數 | {}、預設處理 | 一般 | |
@@ -77,7 +77,7 @@
 | snapshotLinkTarget | depth、meta | 整數或 `Infinity`、布林 | `Infinity`、true | 一般 | 唯讀快照;`depth` 之 `Infinity` 為「不限深」,保留 |
 | listDirLinks | skip | 函數 | null | 一般 | 唯讀 |
 | reserveE2ePorts | env | 物件(寫入目標: 寫 `E2E_PORT_OFFSET`) | process.env | 嚴格(`strict`;訊息無函數前綴) | 改環境變數 |
-| reserveE2ePorts | root、regDir | 字串、路徑(預約檔落點) | 專案根慣例、其預設 | 嚴格(`strict`、`strictPath`);**同行程第二次呼叫(已有預約)於 `extendActive` 回傳前亦驗** | 寫預約檔(第三輪 3(d)) |
+| reserveE2ePorts | root、regDir | 路徑(預約檔落點) | 專案根慣例、其預設 | 嚴格(皆 `strictPath`;`root` 另拒全為空白者,2027-01-01 起,`createE2ePortClaimer` 同);**同行程第二次呼叫(已有預約)於 `extendActive` 回傳前亦驗** | 寫預約檔(第三輪 3(d)) |
 | reserveE2ePorts | noteRetryMs | 數字(計時 0–2147483647) | 1000 | 一般(`rd.num {use:'timer'}`;超過上限視為未給取預設,不夾) | 第三輪 3(a);原夾限於上限 |
 | reserveE2ePorts | noteTimeoutMs | 整數(計時 1–2147483647) | PORT_QUERY_TIMEOUT_MS | 一般(`rd.int`;超過上限取預設) | 第三輪 3(a) |
 | reserveE2ePorts | noteTries、portStep、maxTries、waitTimeoutMs、waitPollMs、baseOnly、applyEnv、token、log、probe、exec、exists、sleepFn、avoid、ownTokens、tableAsync、onTrace | 整數、布林、函數、陣列等 | 見程式 | 一般 | 第二輪既有,第三輪未改其處置 |

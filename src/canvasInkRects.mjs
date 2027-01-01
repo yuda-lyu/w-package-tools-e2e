@@ -65,16 +65,8 @@ async function canvasInkRects(page, rects, opt) {
     }
     try {
         //取檢測當下之副本並轉為數字(三值為有限數字或其十進位數字字串)
-        let nums = null
-        rd.strict('bg', null, (v) => {
-            let c = Array.isArray(v) ? Array.from(v) : null
-            if (c === null || c.length !== 3 || !c.every((n) => isenum(n))) {
-                return false
-            }
-            nums = c.map(Number)
-            return true
-        }, 'null or an array of 3 numbers')
-        bg = nums
+        let nums = rd.strictArr('bg', null, { check: (n) => isenum(n), min: 3, max: 3 }, 'null or an array of 3 numbers')
+        bg = nums === null ? null : nums.map(Number)
     }
     catch (err) {
         throw new Error(`canvasInkRects: ${err.message}`)

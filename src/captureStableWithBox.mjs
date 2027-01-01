@@ -26,40 +26,6 @@ let isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const SELF_KEYS = ['mask', 'clampTo', 'guardSmall', 'allowNoBox', 'coverCheck', 'boxOpts', 'scrollTimeoutMs', 'scrollTall', 'waitScrollIdle', 'scrollIdleTimeoutMs', 'waitScrollIdleFn', 'preWaitMs', 'capture']
 
 
-//取 opt 之自有可列舉鍵(字串與 Symbol)去掉自用之鍵之淺複本, 同物件解構之 ...rest(轉傳給 capture 之 opt, 方式不變);
-//字串鍵之值取自 rd 之快照(與自用之鍵共用, 每鍵只讀一次, 存取器拋錯者為 undefined), Symbol 鍵直接讀(拋錯者略過); opt 非一般物件(V4)時回 {}
-function pickRest(rd, opt, skip) {
-    let ent = []
-    if (rd.opt === 'object') {
-        try {
-            for (let k of Reflect.ownKeys(opt)) {
-                if (typeof k === 'string' && skip.has(k)) {
-                    continue
-                }
-                if (!Object.prototype.propertyIsEnumerable.call(opt, k)) {
-                    continue
-                }
-                if (typeof k === 'string') {
-                    ent.push([k, rd.read(k)])
-                }
-                else {
-                    try {
-                        ent.push([k, opt[k]])
-                    }
-                    catch (err) {
-                        //存取器拋錯之 Symbol 鍵略過
-                    }
-                }
-            }
-        }
-        catch (err) {
-            //列舉鍵拋錯(Proxy 之陷阱)者, 保留已取得者
-        }
-    }
-    return Object.fromEntries(ent) //以 CreateDataProperty 建立自有屬性(自有之 '__proto__' 鍵不會改寫原型)
-}
-
-
 //於頁面內對單一元素做版面判定(經 evaluate 序列化, 須自足, 不得引用模組內之變數)
 //  arg.mode 'tall'：回傳目標是否「比其可視區(視窗與各層捲動/裁切祖先之交集)大且已部分入鏡」(捲入前判定)
 //  arg.mode 'cover'：回傳 { kind, desc } 或 null——kind 'center' 為中心點被他物蓋住、'top' 為上緣探測點(arg.probePx)被他物蓋住, desc 為蓋住者之簡述；
@@ -147,7 +113,7 @@ function inspectInPage(el, arg) {
  *
  * opt須為一般物件，只讀其自有屬性且每鍵只讀一次；opt為undefined、null、非一般物件(陣列、函數、類別實例等)時整份視為未給(轉傳給capture者亦為{})，
  * 自用之各鍵為undefined、null或給了而無效(型別不符、超範圍、NaN、存取器拋錯)者視為未給、取預設，不拋錯(K3、V4)；
- * 自用以外之鍵(含strict、settle、debug、funLog等)本層不檢測，整批轉傳給capture由其檢測(V8)。
+ * 自用以外之字串鍵(含strict、settle、debug、funLog等)本層不檢測，整批轉傳給capture由其檢測(V8)；其中讀取即拋錯之鍵照帶，capture讀之得固定詞彙之錯誤(預設之captureStable視為無效而取預設)，不含呼叫端所拋錯誤之內容。Symbol鍵不轉傳。
  * 布林之鍵(guardSmall、allowNoBox、scrollTall、waitScrollIdle)須恰為布林才採用，字串'false'、數字0與1皆視為未給(取預設)，不以真假值判定。
  *
  * @param {Page} page 輸入Playwright之Page
@@ -198,13 +164,16 @@ async function captureStableWithBox(page, target, opt) {
     let preWaitMs = rd.num('preWaitMs', 300, { use: 'timer' }, 'a number from 0 to 2147483647')
     let capture = rd('capture', captureStable, isfun, 'a function', 'captureStable')
 
-    //其餘之鍵不在本層檢測, 整批轉傳給 capture(V8)
-    let captureOpts = pickRest(rd, opt, new Set(SELF_KEYS))
+    //其餘之鍵(自有可列舉之字串鍵)不在本層檢測, 整批轉傳給 capture(V8); 讀取拋錯之鍵照帶為會拋固定詞彙錯誤之存取器, 由下層視為無效而非未給
+    //本層亦用之轉傳鍵(waitStyles、waitStylesFn、shotOpts)經 rdPass 自同一份取值: 與 capture 所見一致(不可列舉者兩處皆無, 否則框之座標與圖不符), 讀取拋錯者得 undefined
+    let captureOpts = rd.rest(SELF_KEYS)
+    let rdPass = getOptReader('w-package-tools-e2e captureStableWithBox', captureOpts)
     let items = Array.isArray(target) ? target : [target]
 
     //量框前先等樣式表載入(與 captureStable 同一組選項, 照常透傳給 capture; 本處不拋錯)
-    if (captureOpts.waitStyles !== false) {
-        let fnStyles = isfun(captureOpts.waitStylesFn) ? captureOpts.waitStylesFn : waitStyleSheets
+    if (rdPass.read('waitStyles') !== false) {
+        let waitStylesFn = rdPass.read('waitStylesFn')
+        let fnStyles = isfun(waitStylesFn) ? waitStylesFn : waitStyleSheets
         let st = await fnStyles(page, { timeout: rd.num('styleTimeoutMs', 30000, { use: 'timer' }, 'a number from 0 to 2147483647') })
         let np = (st && Array.isArray(st.pending)) ? st.pending.length : 0
         let nf = (st && Array.isArray(st.failed)) ? st.failed.length : 0
@@ -363,7 +332,8 @@ async function captureStableWithBox(page, target, opt) {
 
     //截圖座標 = 視窗座標 + (dx,dy): 全頁截圖為捲動量, 視窗截圖為 0, 給 clip 者再減去其左上角; shotOpts 之有效性與 captureStable 同一判定
     let env = await page.evaluate(() => ({ vw: window.innerWidth, vh: window.innerHeight, sx: window.scrollX, sy: window.scrollY }))
-    let frame = shotFrame(isObj(captureOpts.shotOpts) ? captureOpts.shotOpts : {})
+    let shotOpts = rdPass.read('shotOpts')
+    let frame = shotFrame(isObj(shotOpts) ? shotOpts : {})
     let dx = (frame.fullPage ? env.sx : 0) - frame.x
     let dy = (frame.fullPage ? env.sy : 0) - frame.y
 

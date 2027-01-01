@@ -209,6 +209,190 @@ describe('waitDrawerReady 只認WDrawer根節點', function() {
         })
     })
 
+    //state穩定後另等根節點內執行中之過場(CSS transition): 切換佔版時撐開區之寬度過場進行中, 而根節點之state不變
+    describe('state穩定後, 等根節點內執行中之過場結束', function() {
+
+        //mountZone, 於根節點dr內放撐開區zone(寬0), 另於根節點外放out(寬0); 過場時長與其他樣式由css給
+        let mountZone = async ({ state = 'opened', css = 'transition:width 60s linear;', outCss = '' } = {}) => {
+            await mount([{ id: 'dr', kind: 'WDrawer', state }])
+            await page.evaluate(({ css, outCss }) => {
+                let zone = document.createElement('div')
+                zone.id = 'zone'
+                zone.style.cssText = `width:0px; height:20px; ${css}`
+                document.getElementById('dr').appendChild(zone)
+                let out = document.createElement('div')
+                out.id = 'out'
+                out.style.cssText = `width:0px; height:20px; ${outCss}`
+                document.body.appendChild(out)
+                zone.getBoundingClientRect() //先定下起點, 其後改寬才有過場
+                out.getBoundingClientRect()
+            }, { css, outCss })
+        }
+
+        //widen, 改寬為200px而起過場, 回傳該元素執行中之過場數(前提: 過場確已開始)
+        let widen = async (id) => {
+            return await page.evaluate((i) => {
+                let e = document.getElementById(i)
+                e.style.width = '200px'
+                return e.getAnimations().filter((a) => a instanceof globalThis.CSSTransition && a.playState === 'running').length
+            }, id)
+        }
+
+        //finish, 使該元素之過場立即結束(不以時間等候)
+        let finish = async (id) => {
+            await page.evaluate((i) => document.getElementById(i).getAnimations().forEach((a) => a.finish()), id)
+        }
+
+        //widthOf, 元素此刻之寬
+        let widthOf = async (id) => {
+            return await page.evaluate((i) => document.getElementById(i).getBoundingClientRect().width, id)
+        }
+
+        it('[WT01] 切換佔版之寬度過場(0.3秒, state全程為opened): 放行時寬度已為終值', async function() {
+            await mountZone({ css: 'transition:all 0.3s cubic-bezier(.25,.8,.5,1);' })
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            await waitDrawerReady(page, { timeout: 8000 })
+            assert.strict.deepStrictEqual(await widthOf('zone'), 200)
+        })
+
+        for (let state of ['opened', 'hidden']) {
+            it(`[WT02] state=${state}而根節點內有執行中之過場: 等待; 過場結束後放行`, async function() {
+                await mountZone({ state })
+                assert.strict.deepStrictEqual(await widen('zone'), 1)
+                let t = startWait({ timeout: 8000 })
+                await observe()
+                assert.strict.ok(!t.done, '過場仍在執行, 不應放行')
+                await finish('zone')
+                await t.p
+                assert.strict.ok(t.err === null)
+                assert.strict.ok(t.ms < 4000, `過場結束後應即放行, 實際共${t.ms}ms`)
+            })
+        }
+
+        it('[WT03] 先等state落定, 其後仍有過場者續等: opening→opened後過場未結束即不放行', async function() {
+            await mountZone({ state: 'opening' })
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            let t = startWait({ timeout: 8000 })
+            await setState('dr', 'opened')
+            await observe()
+            assert.strict.ok(!t.done, 'state已落定而過場仍在執行, 不應放行')
+            await finish('zone')
+            await t.p
+            assert.strict.ok(t.ms < 4000, `實際共${t.ms}ms`)
+        })
+
+        it('[WT04] 根節點自身之過場、尚在延遲期之過場: 亦等待', async function() {
+            await mountZone({ css: 'transition:width 1s linear 60s;' })
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            let t = startWait({ timeout: 700 })
+            await t.p
+            assert.strict.ok(t.ms >= 650, `延遲期之過場應等待, 實際${t.ms}ms`)
+            await mountZone({ css: '' })
+            await page.evaluate(() => {
+                let e = document.getElementById('dr')
+                e.style.cssText = 'width:0px; transition:width 60s linear;'
+                e.getBoundingClientRect()
+            })
+            assert.strict.deepStrictEqual(await widen('dr'), 1)
+            t = startWait({ timeout: 700 })
+            await t.p
+            assert.strict.ok(t.ms >= 650, `根節點自身之過場應等待, 實際${t.ms}ms`)
+        })
+
+        it('[WT05] 多個抽屜: 任一根節點內有執行中之過場即等待', async function() {
+            await mountZone()
+            await page.evaluate(() => {
+                let e = document.getElementById('dr').cloneNode(false)
+                e.id = 'd0'
+                document.body.insertBefore(e, document.body.firstChild)
+            })
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            let t = startWait({ timeout: 8000 })
+            await observe()
+            assert.strict.ok(!t.done, '第2個抽屜內仍有過場, 不應放行')
+            await finish('zone')
+            await t.p
+            assert.strict.ok(t.ms < 4000, `實際共${t.ms}ms`)
+        })
+
+        it('[WT06] 過場長於時限: 等滿時限即回, 不拋錯', async function() {
+            await mountZone()
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            let t = startWait({ timeout: 700 })
+            await t.p
+            assert.strict.ok(t.err === null)
+            assert.strict.ok(t.ms >= 650 && t.ms < 5000, `應在時限700ms附近回, 實際${t.ms}ms`)
+        })
+
+        it('[WT07] timeout為0: 只檢查一次, 過場仍在執行亦立即回', async function() {
+            await mountZone()
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            let t = startWait({ timeout: 0 })
+            await t.p
+            assert.strict.ok(t.err === null)
+            assert.strict.ok(t.ms < IMMEDIATE, `實際等了${t.ms}ms`)
+        })
+
+        it('[WT08] 沒有過場、過場已結束、過場已暫停: 不多等', async function() {
+            await mountZone()
+            let t = startWait({ timeout: TIMEOUT })
+            await t.p
+            assert.strict.ok(t.ms < IMMEDIATE, `沒有過場, 實際等了${t.ms}ms`)
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            await finish('zone')
+            t = startWait({ timeout: TIMEOUT })
+            await t.p
+            assert.strict.ok(t.ms < IMMEDIATE, `過場已結束, 實際等了${t.ms}ms`)
+            await mountZone()
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            await page.evaluate(() => document.getElementById('zone').getAnimations().forEach((a) => a.pause()))
+            t = startWait({ timeout: TIMEOUT })
+            await t.p
+            assert.strict.ok(t.ms < IMMEDIATE, `過場已暫停, 實際等了${t.ms}ms`)
+        })
+
+        it('[WT09] 根節點內循環播放之CSS動畫與程式動畫(載入圖示等): 不是過場, 不等待', async function() {
+            await mountZone({ css: 'animation:spin 1s linear infinite;' })
+            let n = await page.evaluate(() => {
+                let s = document.createElement('style')
+                s.textContent = '@keyframes spin { from { opacity:0 } to { opacity:1 } }'
+                document.head.appendChild(s)
+                let e = document.getElementById('zone')
+                e.animate([{ height: '10px' }, { height: '20px' }], { duration: 1000, iterations: Infinity })
+                return e.getAnimations().filter((a) => a.playState === 'running').length
+            })
+            assert.strict.deepStrictEqual(n, 2) //前提: 兩個動畫皆在執行
+            let t = startWait({ timeout: TIMEOUT })
+            await t.p
+            assert.strict.ok(t.ms < IMMEDIATE, `實際等了${t.ms}ms`)
+        })
+
+        it('[WT10] 抽屜以外之元素、state為值域外之根節點內之過場: 不等待', async function() {
+            await mountZone({ outCss: 'transition:width 60s linear;' })
+            assert.strict.deepStrictEqual(await widen('out'), 1)
+            let t = startWait({ timeout: TIMEOUT })
+            await t.p
+            assert.strict.ok(t.ms < IMMEDIATE, `抽屜以外之過場, 實際等了${t.ms}ms`)
+            await mountZone({ state: 'weird' })
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            t = startWait({ timeout: TIMEOUT })
+            await t.p
+            assert.strict.ok(t.ms < IMMEDIATE, `不計入之根節點, 實際等了${t.ms}ms`)
+        })
+
+        it('[WT11] opt.selector所選之根節點: 同樣等其內之過場', async function() {
+            await mountZone()
+            await page.evaluate(() => document.getElementById('dr').removeAttribute('changedrawerwidth'))
+            assert.strict.deepStrictEqual(await widen('zone'), 1)
+            let t = startWait({ timeout: TIMEOUT })
+            await t.p
+            assert.strict.ok(t.ms < IMMEDIATE, `預設選擇器選不到, 實際等了${t.ms}ms`)
+            t = startWait({ selector: '#dr', timeout: 700 })
+            await t.p
+            assert.strict.ok(t.ms >= 650, `自訂選擇器選到者應等待, 實際${t.ms}ms`)
+        })
+    })
+
     describe('opt.selector(取代預設選擇器)', function() {
 
         it('傳[state]: 還原2.5.35前之行為, 浮層opening亦被等待(等到逾時)', async function() {

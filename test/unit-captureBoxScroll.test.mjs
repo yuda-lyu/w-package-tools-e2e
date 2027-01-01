@@ -98,6 +98,50 @@ describe('量框前之捲入與截圖座標(替身)', function() {
         assert.deepEqual(await shoot(rect, { shotOpts: null }), [84, 84])
     })
 
+    it('[CB06] waitStyles 為 false 者量框前不等樣式表; 未給或為 true 者恰等一次', async function() {
+        let rect = { x: 60, y: 50, width: 40, height: 20 }
+        let times = async (opt) => {
+            let n = 0
+            let waitStylesFn = async () => {
+                n++
+                return { pending: [], failed: [] }
+            }
+            await shoot(rect, { waitStylesFn, ...opt })
+            return n
+        }
+        assert.equal(await times({ waitStyles: false }), 0)
+        assert.equal(await times({ waitStyles: undefined }), 1)
+        assert.equal(await times({ waitStyles: true }), 1)
+    })
+
+    it('[CB07] 不可列舉之鍵不轉交給 capture, 本層亦不採用: 框依全頁截圖之座標, 照等樣式表', async function() {
+        let rect = { x: 60, y: 50, width: 40, height: 20 }
+        let n = 0
+        let got = null
+        let opt = {
+            preWaitMs: 0,
+            waitScrollIdle: false,
+            coverCheck: 'off',
+            waitStylesFn: async () => {
+                n++
+                return { pending: [], failed: [] }
+            },
+            capture: async (page, o) => {
+                got = Object.keys(o)
+                return white(260, 220)
+            },
+        }
+        Object.defineProperty(opt, 'shotOpts', { enumerable: false, value: { fullPage: false } })
+        Object.defineProperty(opt, 'waitStyles', { enumerable: false, value: false })
+        let page = {
+            waitForTimeout: async () => {},
+            mouse: { move: async () => {} },
+            evaluate: async (fn, arg) => (arg === undefined ? { vw: 200, vh: 150, sx: 30, sy: 40 } : []),
+        }
+        assert.deepEqual(await boxAt(await captureStableWithBox(page, rect, opt)), [84, 84])
+        assert.deepEqual([n, got], [1, ['waitStylesFn']])
+    })
+
     it('[CB05] captureStable: 只取含動畫之 SVG 圖片, 其區域依截圖方式換算後交給遮罩函數', async function() {
         let img = (src, left) => ({ src, getBoundingClientRect: () => ({ left, top: 7, width: 20, height: 10 }) })
         let moving = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><animate/></svg>')

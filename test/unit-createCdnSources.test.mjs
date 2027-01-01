@@ -126,8 +126,24 @@ describe('unit-createCdnSources', function() {
                 sources[urlOf(i)] = srcOf(i)
             }
             let cdn = createCdnLocal({ manifest: fx.manifest, cacheDir: cache, sources, fetch: f, onTrace: (e) => events.push(e) })
-            await cdn.ensure()
+            let parts = []
+            let createWriteStream = fs.createWriteStream
+            fs.createWriteStream = (fp, ...a) => {
+                parts.push(fp)
+                return createWriteStream(fp, ...a)
+            }
+            try {
+                await cdn.ensure()
+            }
+            finally {
+                fs.createWriteStream = createWriteStream
+            }
             assert.deepStrictEqual(f.calls, [], '本機來源不得連網')
+
+            //暫存檔建在快取資料夾內(更名入快取不跨磁碟), 名稱以該內容之 sha256 起首、以 .part 結尾(殘留者為清除所認得)
+            assert.deepStrictEqual(parts.map((fp) => path.dirname(fp)), Array(6).fill(path.resolve(cache)))
+            assert.deepStrictEqual(parts.map((fp) => path.basename(fp).split('.')[0]), Object.values(fx.manifest.files).map((e) => e.sha256))
+            assert.ok(parts.every((fp) => fp.endsWith('.part')), String(parts.map((fp) => path.extname(fp))))
             let st = cdn.stats()
             assert.deepStrictEqual([st.files, st.contents, st.ready, st.downloaded, st.sourced, st.stubs], [6, 6, true, 0, 6, 0])
             for (let i = 0; i < 6; i++) {
@@ -196,7 +212,7 @@ describe('unit-createCdnSources', function() {
                     assert.strictEqual(err.code, 'E_CDN_SOURCE', reason)
                     assert.strictEqual(err.reason, reason)
                     assert.ok(!err.message.includes(fp) && !err.message.includes(fx.manifest.files[urlOf(0)].sha256), '訊息不得含路徑與 sha256: ' + err.message)
-                    assert.ok(err.message.includes(urlOf(0)), '訊息指明網址')
+                    assert.strictEqual(err.message, `createCdnLocal: 本機來源無法供應(原因 ${reason}): ${urlOf(0)}`)
                     assert.strictEqual(fs.existsSync(path.join(cache, fx.manifest.files[urlOf(0)].sha256)), false, '不留未驗證之內容')
                     assert.deepStrictEqual(partsOf(cache), [], '無暫存檔')
                     assert.strictEqual(fs.existsSync(cdn.lockDir), false, '鎖已釋放')

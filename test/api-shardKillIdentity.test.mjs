@@ -712,6 +712,93 @@ describe('runShardedE2e 之下殺判定(注入行程表與下殺)', function() {
         }
     })
 
+    //逾時守衛之清除: 判定後、清除前已由他行程清掉並重建者, 不刪他人之新守衛
+    it('[S-W18] 逾時之接手守衛於判定後、清除前已由他行程清掉並重建: 不刪他人之新守衛, 拋錯不並行(原鎖檔不動); 未被重建者照舊清除、接手並跑完', async function() {
+        for (let isSwap of [true, false]) {
+            let fx = mkProj()
+            let fpGuard = `${fx.fpLock}.takeover`
+            writeStaleLock(fx, { pid: process.pid, procCreateMs: 1, startMs: 1, root: fx.root, known: [] })
+            let textLock = fs.readFileSync(fx.fpLock, 'utf8')
+            fs.writeFileSync(fpGuard, '999001')
+            let old = new Date(Date.now() - 120000)
+            fs.utimesSync(fpGuard, old, old)
+            let { exec } = overlayExec()
+            let statSync = fs.statSync
+            let seen = 0
+            fs.statSync = (p, ...args) => {
+                let st = statSync(p, ...args)
+                if (path.resolve(String(p)) === path.resolve(fpGuard) && seen === 0) {
+                    seen++
+                    if (isSwap) {
+                        fs.unlinkSync(fpGuard)
+                        fs.writeFileSync(fpGuard, '999002')
+                    }
+                }
+                return st
+            }
+            let r = null
+            let err = null
+            try {
+                r = await runProj(fx, { exec }).pm
+            }
+            catch (e) {
+                err = e
+            }
+            finally {
+                fs.statSync = statSync
+            }
+            assert.strict.equal(seen, 1, '前提: 確有取守衛之狀態')
+            if (isSwap) {
+                assert.strict.match(String(err && err.message), /另一執行者正在接手已死之鎖/)
+                assert.strict.equal(fs.readFileSync(fpGuard, 'utf8'), '999002')
+                assert.strict.equal(fs.readFileSync(fx.fpLock, 'utf8'), textLock)
+            }
+            else {
+                assert.strict.equal(err, null)
+                assert.strict.equal(r.exitCode, 0)
+                assert.strict.equal(fs.existsSync(fpGuard), false)
+                assert.strict.equal(fs.existsSync(fx.fpLock), false)
+            }
+        }
+    })
+
+    it('[S-W19] 接手守衛逾 60 秒才清除: 恰滿者保留, 多 1 毫秒者清除', async function() {
+        for (let [age, isKept] of [[60000, true], [60001, false]]) {
+            let fx = mkProj()
+            let fpGuard = `${fx.fpLock}.takeover`
+            writeStaleLock(fx, { pid: process.pid, procCreateMs: 1, startMs: 1, root: fx.root, known: [] })
+            fs.writeFileSync(fpGuard, '999001')
+            let isGuard = (p) => path.resolve(String(p)) === path.resolve(fpGuard)
+            let { exec } = overlayExec()
+            let orig = { statSync: fs.statSync, writeFileSync: fs.writeFileSync, now: Date.now }
+            let kept = []
+            //自取守衛之狀態起把時鐘定在該年齡, 至要建立自己之守衛為止(於此記下舊守衛是否還在, 並使其失敗而不往下跑)
+            fs.statSync = (p, ...args) => {
+                let st = orig.statSync(p, ...args)
+                if (isGuard(p) && st) {
+                    Date.now = () => st.mtimeMs + age
+                }
+                return st
+            }
+            fs.writeFileSync = (p, ...args) => {
+                if (isGuard(p)) {
+                    Date.now = orig.now
+                    kept.push(fs.existsSync(p))
+                    throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' })
+                }
+                return orig.writeFileSync(p, ...args)
+            }
+            try {
+                await assert.rejects(async () => await runProj(fx, { exec }).pm, /另一執行者正在接手已死之鎖/)
+            }
+            finally {
+                Object.assign(fs, { statSync: orig.statSync, writeFileSync: orig.writeFileSync })
+                Date.now = orig.now
+            }
+            assert.strict.deepEqual(kept, [isKept], `${age} 毫秒`)
+        }
+    })
+
     //占埠殘留: 開跑後才起之監聽者不一定是本次的, 無證據不殺(修前以「起始晚於開跑」即下殺)
     it('[S-W11] 收尾時埠仍被占用: 監聽者無證據不下殺, 大聲報錯、實例保留、離開碼非 0', async function() {
         let fx = mkProj(waitGateBody)

@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import createDirLock from '../src/createDirLock.mjs'
 import genCdnManifest from '../src/genCdnManifest.mjs'
 import createServiceManager from '../src/createServiceManager.mjs'
@@ -86,7 +87,7 @@ let M_MODE = 'createServiceManager: invalid opt.failureMode: must be one of once
 let M_MANIFEST = 'createCdnLocal: invalid opt.manifest: must be a manifest object or a manifest file path'
 let M_STUBS = 'createCdnLocal: invalid opt.stubs: must be an array of urls or { url, type } objects'
 let M_SOURCES = 'createCdnLocal: invalid opt.sources: must be a plain object of url to local file path'
-let M_CACHE = 'createCdnLocal: invalid opt.cacheDir: must be a non-empty string without NUL'
+let M_CACHE = 'createCdnLocal: invalid opt.cacheDir: must be a non-empty string'
 let M_ALLOW = 'createCdnLocal: invalid opt.allow: must be an array of RegExps or functions'
 let M_PORTS = 'createCdnLocal: invalid opt.loopbackPorts: must be an array of integers from 1 to 65535'
 let isArgErr = (msg) => (err) => err.code === 'E_CDN_ARG' && err.message === msg
@@ -221,7 +222,18 @@ describe('opt 讀取改用 getOptReader(OC, TE7 與 1182④)', function() {
             assert.strictEqual(r.out.err.message, `genCdnManifest: 下載失敗 ${URL_T}: HTTP 500`)
             //丟出非 Error 者: 訊息取其 message(無則為 null 之字串)
             r = await run([null], { maxAttempts: 2, retryDelayMs: 0 })
-            assert.strictEqual(r.out.err.message, `genCdnManifest: 下載失敗 ${URL_T}: null`)
+            assert.strictEqual(r.out.err.message, `genCdnManifest: 下載失敗 ${URL_T}: unknown error`)
+            //非 Error 之拋出值取其文字, 網址之查詢值照遮
+            r = await run(['plain text'], { maxAttempts: 1 })
+            assert.strictEqual(r.out.err.message, `genCdnManifest: 下載失敗 ${URL_T}: plain text`)
+            let thrower = Object.defineProperty({}, 'message', {
+                enumerable: true,
+                get: () => {
+                    throw new Error('text-thrown-by-caller')
+                },
+            })
+            r = await run([thrower], { maxAttempts: 1 })
+            assert.deepStrictEqual([r.out.err.message, r.out.err.code], [`genCdnManifest: 下載失敗 ${URL_T}: unknown error`, 'E_CDN_GEN'])
             //重試間隔夾在計時器上限內; 數字字串轉為數值; 預設 1000×n
             r = await run([new Error('x')], { retryDelayMs: 2147483647 })
             assert.deepStrictEqual(r.delays, [2147483647, 2147483647])
@@ -482,7 +494,8 @@ describe('opt 讀取改用 getOptReader(OC, TE7 與 1182④)', function() {
                 [{ manifest: undefined }, M_MANIFEST], [{ manifest: null }, M_MANIFEST],
                 ...['x', {}, 5, true].map((v) => [{ stubs: v }, M_STUBS]),
                 ...[[], 'x', 5, new Map(), new Holder({})].map((v) => [{ sources: v }, M_SOURCES]),
-                ...['', 5, {}, [], true, 'a\0b'].map((v) => [{ cacheDir: v }, M_CACHE]),
+                ...['', 5, {}, [], true].map((v) => [{ cacheDir: v }, M_CACHE]),
+                [{ cacheDir: 'a\0b' }, 'createCdnLocal: invalid opt.cacheDir: must not contain a NUL character'],
                 ...['x', {}, 5, [5], [null], [/a/, 'b']].map((v) => [{ allow: v }, M_ALLOW]),
                 ...['3000', 3000, {}, true, [0], [65536], [1.5], ['0x10'], [1n], [null]].map((v) => [{ loopbackPorts: v }, M_PORTS]),
                 [{ allowLoopback: false, loopbackPorts: [80] }, 'createCdnLocal: invalid opt.allowLoopback: must be true or omitted when opt.loopbackPorts is non-empty'],
@@ -546,13 +559,19 @@ describe('opt 讀取改用 getOptReader(OC, TE7 與 1182④)', function() {
             assert.doesNotThrow(() => mkCdn({ allowLoopback: false, loopbackPorts: [] }))
         })
 
-        it('[OC20] allow 為 K3 例外鍵: 讀取拋錯(已撤銷 Proxy)亦以固定訊息拋; 稀疏陣列與凍結陣列(以檢測當下之副本使用)照舊通過', function() {
+        it('[OC20] allow 為 K3 例外鍵: 讀取拋錯(已撤銷 Proxy、RegExp 之 source 讀取即拋錯)與稀疏陣列之空位亦以固定訊息拋; 凍結陣列(以檢測當下之副本使用)照收', function() {
             let revoked = Proxy.revocable([], {})
             revoked.revoke()
             assert.throws(() => mkCdn({ allow: revoked.proxy }), isArgErr(M_ALLOW))
             let sparse = [/a/, /b/]
             delete sparse[0]
-            assert.doesNotThrow(() => mkCdn({ allow: sparse }))
+            assert.throws(() => mkCdn({ allow: sparse }), isArgErr(M_ALLOW), '空位')
+            let bad = Object.defineProperty(/a/, 'source', {
+                get: () => {
+                    throw new Error('text-thrown-by-caller')
+                },
+            })
+            assert.throws(() => mkCdn({ allow: [bad] }), isArgErr(M_ALLOW), 'source 讀取拋錯')
             assert.doesNotThrow(() => mkCdn({ allow: Object.freeze([/a/, () => true]) }))
         })
 
@@ -619,6 +638,7 @@ describe('opt 讀取改用 getOptReader(OC, TE7 與 1182④)', function() {
     describe('opt.debug 警告詞彙', function() {
 
         it('[OC24] opt.debug 為 true 時, 無效之一般鍵以固定詞彙警告(含 tag 與鍵, 不含輸入值); 各檔之 tag 為 w-package-tools-e2e <函數名>(routeBrowser 與 useMocha 為 createCdnLocal.<名>)', async function() {
+            getOptReader.resetWarned() //同一 tag、鍵每個行程只警告一次: 先清, 不受同行程較早執行之測試檔影響
             let M_MARK = 'S3NT1N3L'
             let collect = () => {
                 let logs = []

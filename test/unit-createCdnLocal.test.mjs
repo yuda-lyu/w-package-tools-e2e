@@ -235,6 +235,40 @@ describe('unit-createCdnLocal', function() {
             }
         })
 
+        it('[CL51] 下載紀錄之檔尾沒有換行(前次寫入中斷)者: 原最末列維持原樣獨立一列, 本次各列另起一列而皆可解析; 附寫不成者取得失敗並帶系統錯誤碼, 訊息不含快取路徑', async function() {
+            let srv = await startServer(fx.bodies)
+            try {
+                let cache = dirOf('journal-half')
+                fs.mkdirSync(cache, { recursive: true })
+                let half = '{"t":"2026-01-01T00:00:00.000Z","pid":1,"url":"https://a'
+                fs.writeFileSync(path.join(cache, 'downloads.jsonl'), `{"pid":1}\n${half}`)
+                await createCdnLocal({ manifest: fx.manifest, cacheDir: cache, fetch: srv.fetch, retryDelayMs: 10, concurrency: 1 }).ensure()
+                let rows = fs.readFileSync(path.join(cache, 'downloads.jsonl'), 'utf8').split('\n')
+                assert.deepStrictEqual(rows.slice(0, 2), ['{"pid":1}', half])
+                assert.strictEqual(rows[rows.length - 1], '', '檔尾為換行')
+                let j = rows.slice(2, -1).map((l) => JSON.parse(l))
+                assert.deepStrictEqual(j.map((x) => x.sha256).sort(), Object.values(fx.manifest.files).map((e) => e.sha256).sort())
+                assert.ok(j.every((x) => x.pid === process.pid))
+                for (let x of j) {
+                    assert.deepStrictEqual(Object.keys(x), ['t', 'pid', 'url', 'sha256', 'size'])
+                    assert.strictEqual(new Date(x.t).toISOString(), x.t)
+                    assert.strictEqual(x.size, fx.manifest.files[x.url].size)
+                }
+
+                let bad = dirOf('journal-folder')
+                fs.mkdirSync(path.join(bad, 'downloads.jsonl'), { recursive: true })
+                await assert.rejects(createCdnLocal({ manifest: fx.manifest, cacheDir: bad, fetch: srv.fetch, retryDelayMs: 10, concurrency: 1 }).ensure(), (err) => {
+                    assert.strictEqual(err.code, 'EISDIR')
+                    assert.match(err.message, /^createCdnLocal: 本地副本取得失敗: /)
+                    assert.ok(!err.message.includes('journal-folder'), '訊息不含快取路徑')
+                    return true
+                })
+            }
+            finally {
+                await srv.close()
+            }
+        })
+
         it('[CL06] 殘留鎖(持有者行程已結束)被回收, 取得照常完成', async function() {
             let srv = await startServer(fx.bodies)
             try {
@@ -320,7 +354,7 @@ describe('unit-createCdnLocal', function() {
                 fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, token: 'live', t: Date.now() }))
                 let evs = []
                 let cdn = createCdnLocal({ manifest: fx.manifest, cacheDir: cache, fetch: srv.fetch, waitMs: 300, staleMs: 3600000, pollMs: 10, onTrace: (e) => evs.push(e.type) })
-                await assert.rejects(() => cdn.ensure(), (err) => err.code === 'E_CDN_ACQUIRE_TIMEOUT')
+                await assert.rejects(() => cdn.ensure(), { code: 'E_CDN_ACQUIRE_TIMEOUT', message: 'createCdnLocal: 等候他行程取得本地副本逾時(300 ms)' })
                 assert.ok(evs.includes('lock-wait') && !evs.includes('lock-acquired'))
                 assert.ok(fs.existsSync(lock), '不得刪除活著之持有者之鎖')
                 assert.deepStrictEqual(srv.hits, {}, '等候期間不得對伺服器發出請求')
@@ -491,6 +525,87 @@ describe('unit-createCdnLocal', function() {
             }
         })
 
+        it('[CL52] 預算以毫秒計而恰滿者仍派發, 逾 1 毫秒即不再派發; 訊息寫明預算', async function() {
+            let three = makeFixture(3)
+            let srv = await startServer(three.bodies)
+            let now = Date.now
+            let t0 = now()
+            let add = 0
+            Date.now = () => t0 + add //停住時鐘, 只於每檔下載完成時推進
+            try {
+                let nd = 0
+                let onTrace = (e) => {
+                    if (e.type === 'downloaded') {
+                        nd++
+                        add = nd === 1 ? 200 : 201
+                    }
+                }
+                let cdn = createCdnLocal({ manifest: three.manifest, cacheDir: dirOf('budget-edge'), fetch: srv.fetch, budgetMs: 200, concurrency: 1, retryDelayMs: 10, onTrace })
+                await assert.rejects(() => cdn.ensure(), { code: 'E_CDN_ACQUIRE_TIMEOUT', message: 'createCdnLocal: 本地副本之下載逾預算(200 ms)' })
+                assert.strictEqual(nd, 2, '恰滿預算時之第 2 檔照常下載, 逾 1 毫秒之第 3 檔不派發')
+            }
+            finally {
+                Date.now = now
+                await srv.close()
+            }
+        })
+
+        it('[CL53] 下載之嘗試次數、重試間隔、停滯時限(單檔上限與 30 秒取小)與整體時限依選項; 大小不符者以 E_SIZE_MISMATCH 拒收', async function() {
+            let one = makeFixture(1)
+            let run = async (opt) => {
+                let calls = 0
+                let delays = []
+                let orig = globalThis.setTimeout
+                globalThis.setTimeout = (f, ms, ...a) => {
+                    delays.push(ms)
+                    return orig(f, ms, ...a)
+                }
+                try {
+                    let fetch = async () => {
+                        calls++
+                        throw new TypeError('fetch failed')
+                    }
+                    let err = await createCdnLocal({ manifest: one.manifest, cacheDir: dirOf('dl-opts'), fetch, ...opt }).ensure().then(() => null, (e) => e)
+                    return { code: err && err.code, calls, delays }
+                }
+                finally {
+                    globalThis.setTimeout = orig
+                }
+            }
+            let a = await run({ maxAttempts: 4, retryDelayMs: 3, fileTimeoutMs: 40000 })
+            assert.deepStrictEqual([a.code, a.calls], ['E_NETWORK', 4])
+            assert.ok([3, 6, 9].every((ms) => a.delays.includes(ms)), `重試間隔: ${a.delays}`)
+            assert.ok(a.delays.filter((ms) => ms === 30000).length >= 4, `停滯時限至多 30 秒: ${a.delays}`)
+            assert.ok(a.delays.some((ms) => ms > 35000 && ms <= 40000), `整體時限為單檔上限: ${a.delays}`)
+            let b = await run({ maxAttempts: 1, retryDelayMs: 3, fileTimeoutMs: 20000 })
+            assert.deepStrictEqual([b.code, b.calls], ['E_NETWORK', 1])
+            assert.ok(b.delays.includes(20000) && b.delays.every((ms) => ms <= 20000), `停滯時限不逾單檔上限: ${b.delays}`)
+
+            let srv = await startServer(one.bodies)
+            try {
+                let [url, e] = Object.entries(one.manifest.files)[0]
+                let manifest = { ...one.manifest, files: { [url]: { ...e, size: e.size + 1 } } }
+                await assert.rejects(createCdnLocal({ manifest, cacheDir: dirOf('dl-size'), fetch: srv.fetch, maxAttempts: 1 }).ensure(), { code: 'E_SIZE_MISMATCH' })
+            }
+            finally {
+                await srv.close()
+            }
+        })
+
+        it('[CL54] 沒有可用之 fetch: 有檔須下載時以 E_CDN_DOWNLOAD 與固定訊息拋錯, 鎖已釋放', async function() {
+            let desc = Object.getOwnPropertyDescriptor(globalThis, 'fetch')
+            let cdn
+            Object.defineProperty(globalThis, 'fetch', { value: undefined, configurable: true, writable: true })
+            try {
+                cdn = createCdnLocal({ manifest: fx.manifest, cacheDir: dirOf('no-fetch') })
+            }
+            finally {
+                Object.defineProperty(globalThis, 'fetch', desc)
+            }
+            await assert.rejects(cdn.ensure(), { code: 'E_CDN_DOWNLOAD', message: 'createCdnLocal: 無可用之 fetch(需 Node 18 以上或傳入 opt.fetch)' })
+            assert.ok(!fs.existsSync(cdn.lockDir))
+        })
+
         it('[CL49] 殘留判定所用之時長與 timeouts.staleMs 相同: fileTimeoutMs 為上限值時, 持有者仍在而心跳為 200 秒前之鎖不判為殘留; 明給 staleMs 150 秒者判為殘留而接手', async function() {
             let run = async (opt) => {
                 let cache = dirOf('staleMax')
@@ -652,7 +767,7 @@ describe('unit-createCdnLocal', function() {
                 let m0 = err.missing[0]
                 assert.deepStrictEqual(Object.keys(m0).sort(), ['cachePath', 'sha256', 'size', 'url'])
                 assert.strictEqual(m0.cachePath, path.join(cache, m0.sha256))
-                assert.ok(/f0\.js/.test(err.message), '訊息含檔名: ' + err.message)
+                assert.strictEqual(err.message, 'createCdnLocal: 本地副本缺 6 檔且為離線(opt.offline 或 W_CDN_OFFLINE): f0.js, f1.js, f2.js')
                 assert.ok(!err.message.includes(m0.sha256) && !err.message.includes(cache), '訊息不得含 sha256 與路徑')
                 assert.ok(!fs.existsSync(path.join(cache, '.lock')), '離線不取鎖')
 
@@ -778,7 +893,8 @@ describe('unit-createCdnLocal', function() {
                 let err = await fetch(u).catch((e) => e)
                 assert.strictEqual(err.code, 'E_CDN_UNAVAILABLE')
                 assert.strictEqual(err.cause.code, 'E_CDN_OFFLINE_MISSING')
-                assert.ok(!err.message.includes(cacheDir), '訊息不得含本機路徑: ' + err.message)
+                assert.strictEqual(err.message, `createCdnLocal: Node 端 fetch 之本地副本不可用(code E_CDN_OFFLINE_MISSING): ${u}`)
+                assert.deepStrictEqual(err.violations.map((v) => [v.kind, v.url, v.reason]), [['fetch', u, '本地副本不可用(code E_CDN_OFFLINE_MISSING)']])
                 assert.throws(() => cdn.assertNoViolation(mark), (e) => e.code === 'E_CDN_EXTERNAL' && e.violations[0].kind === 'fetch' && /不可用/.test(e.violations[0].reason))
             }
             finally {
@@ -1157,6 +1273,17 @@ describe('unit-createCdnLocal', function() {
             assert.ok(/example\.invalid\/x\.js/.test(err.message))
             await b.close()
             assert.strictEqual(b.closed, 3, '違規已回報過, 不再拋')
+
+            //逾 5 筆: 筆數為全部, 網址只列前 5 筆
+            let mark7 = cdn.violationMark()
+            for (let i = 0; i < 7; i++) {
+                await c1.routes[0][1](mkRoute(`https://example.invalid/v${i}.js`))
+            }
+            let first5 = [0, 1, 2, 3, 4].map((i) => `https://example.invalid/v${i}.js(未列入 CDN 本地對照表之外部請求)`).join(', ')
+            let err7 = await b.close().catch((e) => e)
+            assert.strictEqual(err7.message, `createCdnLocal: 瀏覽器載入了 7 筆未列入 CDN 本地對照表之外部請求: ${first5}`)
+            assert.strictEqual(err7.violations.length, 7)
+            assert.throws(() => cdn.assertNoViolation(mark7), (e) => e.message.startsWith('createCdnLocal: 自標記起有 7 筆未列入 CDN 本地對照表之外部請求: ') && e.message.includes('/v0.js') && e.violations.length === 7)
 
             //failOnClose:false
             let b2 = mkBrowser()

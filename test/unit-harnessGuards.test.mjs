@@ -149,6 +149,71 @@ describe('測試輔助函數之輸入檢核與收尾', function() {
             ts.cleanupTempSettings()
         })
 
+        //spec 句(JSDoc): 基底設定檔讀不到或內容不合者以固定訊息拋錯(讀不到者帶原錯誤之 code, 不是 JSON5 者帶其列與欄), 訊息、堆疊與其他欄位皆不含路徑與檔案內容
+        let M_READ = 'genTempSettings: failed to read the file of opt.basePath'
+        let M_BASE = 'genTempSettings: invalid opt.basePath: must be a JSON5 file containing an object'
+        let caught = (fn) => {
+            try {
+                fn()
+            }
+            catch (err) {
+                return err
+            }
+            return assert.fail('應拋錯')
+        }
+        //err 可見之全部文字: 訊息、堆疊首列、自有欄位(含不可列舉者; stack 之其餘列為呼叫位置, 不取)、cause
+        let textOf = (err) => [err.message, err.stack.split('\n')[0], String(err), err.cause, ...Object.getOwnPropertyNames(err).filter((k) => k !== 'stack').map((k) => `${k}=${String(err[k])}`)].join('\n')
+
+        it('[TG11] 基底檔讀不到(不存在、為資料夾、被占用): 固定訊息帶原錯誤之 code, 不含路徑, 不寫檔', function() {
+            let lack = createTempSettings({ basePath: path.join(fdTmp, 'secret-name.json'), tmpDir })
+            let errLack = caught(() => lack.genTempSettings({}))
+            assert.deepEqual([errLack.message, errLack.code], [M_READ, 'ENOENT'])
+            fs.mkdirSync(path.join(fdTmp, 'secret-folder'))
+            let errDir = caught(() => createTempSettings({ basePath: path.join(fdTmp, 'secret-folder'), tmpDir }).genTempSettings({}))
+            assert.deepEqual([errDir.message, errDir.code], [M_READ, 'EISDIR'])
+
+            //被占用: 讀該檔時由替身拋 EBUSY(訊息與 path 欄位帶完整路徑, 同原生錯誤), 其他檔照原樣
+            let ts = mk()
+            let basePath = path.join(fdTmp, 'base.json')
+            let org = fs.readFileSync
+            let n = 0
+            fs.readFileSync = function(fp, ...args) {
+                if (path.resolve(String(fp)) === path.resolve(basePath)) {
+                    n++
+                    throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${fp}'`), { code: 'EBUSY', syscall: 'open', path: String(fp) })
+                }
+                return org.call(this, fp, ...args)
+            }
+            let errBusy
+            try {
+                errBusy = caught(() => ts.genTempSettings({}))
+            }
+            finally {
+                fs.readFileSync = org
+            }
+            assert.ok(n > 0, '前提: 替身確被呼叫')
+            assert.deepEqual([errBusy.message, errBusy.code], [M_READ, 'EBUSY'])
+
+            for (let err of [errLack, errDir, errBusy]) {
+                assert.ok(!/secret|harnessGuards|base\.json/.test(textOf(err)), '不含路徑')
+            }
+            assert.deepEqual(listOut(), [])
+            ts.genTempSettings({}) //其後讀得到者照常產生
+            assert.equal(listOut().length, 1)
+        })
+
+        it('[TG12] 基底檔不是 JSON5(含空檔): 與內容不是物件者同一固定訊息, 帶列與欄, 不含內容字元與路徑, 不寫檔', function() {
+            for (let [base, line, col] of [['{ token: 鑰 }', 1, 10], ['{\n  a: 1,\n  b: §\n}', 3, 6], ['', 1, 1], ['{ "a": ', 1, 8]]) {
+                let err = caught(() => mk({}, base).genTempSettings({}))
+                assert.deepEqual([err.message, err.lineNumber, err.columnNumber], [M_BASE, line, col], JSON.stringify(base))
+                assert.ok(!/[鑰§]|token|harnessGuards|base\.json/.test(textOf(err)), '不含內容與路徑')
+            }
+            //是 JSON5 而不是物件者沒有列與欄
+            let err = caught(() => mk({}, '[1]').genTempSettings({}))
+            assert.deepEqual([err.message, 'lineNumber' in err, 'columnNumber' in err], [M_BASE, false, false])
+            assert.deepEqual(listOut(), [])
+        })
+
     })
 
     describe('runIsolatedE2e 之 afterAll', function() {

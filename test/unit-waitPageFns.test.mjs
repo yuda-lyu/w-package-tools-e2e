@@ -80,14 +80,38 @@ describe('等待函數之頁面判斷與時限邊界', function() {
         }
     })
 
-    it('[WP03] waitDrawerReady: 沒有抽屜或皆為穩定態才成立, 過渡中不成立; 等到頁面判斷有結果才返回', async function() {
-        let doc = (states) => ({ querySelectorAll: () => states.map((s) => ({ getAttribute: () => s })) })
-        for (let [states, want] of [[[], true], [['opened'], true], [['hidden', 'opened'], true], [['opening'], false], [['opened', 'hiding'], false], [['other'], true]]) {
-            let page = mkPage(doc(states))
-            await waitDrawerReady(page, { timeout: 700 })
-            assert.deepEqual(page.opts, [{ timeout: 700, polling: 100 }])
-            assert.deepEqual(page.results, [want], states.join())
+    it('[WP03] waitDrawerReady: 沒有抽屜或皆為穩定態、且其內沒有執行中之過場才成立, 過渡中不成立; 等到頁面判斷有結果才返回', async function() {
+        class CSSTransition {
+            constructor(playState) {
+                this.playState = playState
+            }
         }
+        let run = new CSSTransition('running')
+        let end = new CSSTransition('finished')
+        let other = { playState: 'running' } //不是過場之動畫
+        let asked = []
+        let doc = (items) => {
+            let els = items.map(([s, anims = []]) => ({
+                getAttribute: (k) => (k === 'state' ? s : null),
+                getAnimations: (o) => {
+                    asked.push(o)
+                    return anims
+                },
+            }))
+            return { querySelectorAll: (sel) => (sel === '[state][changedrawerwidth]' ? els : []) }
+        }
+        let cases = [
+            [[], true], [[['opened']], true], [[['hidden'], ['opened']], true], [[['opening']], false], [[['opened'], ['hiding']], false], [[['other']], true],
+            [[['opened', [run]]], false], [[['hidden', [run]]], false], [[['opened'], ['opened', [end, other, run]]], false],
+            [[['opened', [end]]], true], [[['opened', [other]]], true], [[['other', [run]], ['opened']], true],
+        ]
+        for (let [items, want] of cases) {
+            let page = mkPage(doc(items))
+            await withGlobals({ CSSTransition }, () => waitDrawerReady(page, { timeout: 700 }))
+            assert.deepEqual(page.opts, [{ timeout: 700, polling: 100 }])
+            assert.deepEqual(page.results, [want], JSON.stringify(items))
+        }
+        assert.ok(asked.length > 0 && asked.every((o) => o.subtree === true), '含子孫元素')
         let release
         let gate = new Promise((resolve) => {
             release = resolve

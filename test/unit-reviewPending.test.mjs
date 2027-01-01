@@ -338,6 +338,22 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
         }
     })
 
+    it('[R14c] 尚不存在之標準圖, 其名稱只差大小寫(含詞尾之希臘字母 Σ 與 σ)者於 Windows 為同一檔: 視為同一而全部不採用; 為另一張之上層資料夾者亦然', async function() {
+        if (process.platform !== 'win32') {
+            this.skip()
+        }
+        let col = createBaselineCollector({ caseKey: 'flow-eng-E2E-006', enabled: true, log: () => {} })
+        await assert.rejects(col.run(async () => {
+            assertBaselineMatch(BASE, path.join(fdPics, '\u0391\u03a3_x.png'), 'sA', { pendingDir: fdPending })
+            assertBaselineMatch(png(300, 200, 150), path.join(fdPics, '\u03b1\u03c3_x.png'), 'sB', { pendingDir: fdPending })
+            assertBaselineMatch(png(300, 200, 170), path.join(fdPics, '\u03b1\u03c3_x.png', 'in.png'), 'sC', { pendingDir: fdPending })
+        }), /×3\/3/)
+        let before = snap()
+        await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['sA', 'sB'], log: null }), /未採用任何截圖:\n {2}- sB: 與 sA 指向同一標準圖/)
+        await assert.rejects(acceptPendingShots({ pendingDir: fdPending, labels: ['sA', 'sC'], log: null }), /未採用任何截圖:\n {2}- sC: /)
+        assert.strict.deepStrictEqual(snap(), before, '未改寫任何標準圖')
+    })
+
     it('[R14b] 已存在之標準圖互為硬連結者視為同一(以檔案身分判定, 實際位置之字串不同), 不分先後皆拒收且不改寫(帳本 §8.2 規則 25)', async function() {
         let h1 = path.join(fdPics, 'h1.png')
         let h2 = path.join(fdPics, 'h2.png')
@@ -607,6 +623,40 @@ describe('reviewPendingShots／acceptPendingShots／tools/reviewPending.mjs', fu
                 for (let labels of [['up', 'low'], ['low', 'up']]) {
                     await assert.rejects(accept(labels, { dryRun: true }), (e) => e.message.split('\n').length === 2 && e.message.includes('  - low: ') && e.message.includes('之資料夾與 up 之標準圖檔'), `${up} ${low}`)
                 }
+            }
+        })
+
+        it('[R17i] 取不到實際位置者以路徑字串判定上下層: 本機與網路分享之長路徑前綴視同沒有', async function() {
+            if (!win) {
+                this.skip()
+            }
+            let fd = at('noreal')
+            fs.mkdirSync(fd, { recursive: true })
+            //替身: 分享路徑 //srv/share(含長路徑寫法)對到本測試之資料夾, 不連線; 實際位置一律取不到
+            let toLocal = (p) => (typeof p === 'string' ? p.replace(/^\\\\(?:\?\\UNC\\)?srv\\share(?=\\|$)/i, () => fd) : p)
+            let orig = { existsSync: fs.existsSync, lstatSync: fs.lstatSync, statSync: fs.statSync, native: fs.realpathSync.native }
+            let long = '\\\\?\\'
+            let cases = [
+                [path.join(fd, 'a.png'), `${long}${path.join(fd, 'a.png', 'b.png')}`],
+                [`${long}${path.join(fd, 'a.png')}`, path.join(fd, 'a.png', 'b.png')],
+                ['\\\\srv\\share\\a.png', `${long}UNC\\srv\\share\\a.png\\b.png`],
+                [`${long}UNC\\srv\\share\\a.png`, '\\\\srv\\share\\a.png\\b.png'],
+            ]
+            try {
+                for (let k of ['existsSync', 'lstatSync', 'statSync']) {
+                    fs[k] = (p, ...rest) => orig[k](toLocal(p), ...rest)
+                }
+                fs.realpathSync.native = () => {
+                    throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+                }
+                for (let [up, low] of cases) {
+                    await collect({ up: [up, imgA], low: [low, imgB] })
+                    await assert.rejects(accept(['low', 'up'], { dryRun: true }), { message: `acceptPendingShots: 未採用任何截圖:\n  - low: 正式標準圖 ${low} 之資料夾與 up 之標準圖檔 ${up} 為同一路徑，請先修好其一` })
+                }
+            }
+            finally {
+                Object.assign(fs, { existsSync: orig.existsSync, lstatSync: orig.lstatSync, statSync: orig.statSync })
+                fs.realpathSync.native = orig.native
             }
         })
 

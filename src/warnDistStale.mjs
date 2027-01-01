@@ -43,13 +43,15 @@ function newestFile(root, rel, ignore) {
  * opt 之非預期輸入(型別不符、空字串、空陣列、非 RegExp)視為未給、改用預設，不拋錯。
  * 判定只依修改時間(建置把 dist/ 寫在 src/ 之後)；git checkout／pull 同時改到兩者時兩者之時間相近、先後不定，可能誤報或漏報(告警不擋即為此)；
  * 要以內容判定者須由建置另寫戳記，不在本函數範圍。不跟進目錄連結；讀取失敗不拋錯，回傳 reason:'error' 並告警。
+ * 只看修改時間，分不出 dist/ 內之檔是建置所寫或執行時所寫：執行時(例如後端啟動時填入設定而改寫 dist/index.html)產生或改寫於 dist/ 之檔須以 opt.ignore 排除，
+ * 否則該檔恆為最新，src/ 改後未建置亦不告警。預設不排除任何檔(含 index.html)：只改 index.html 之範本時，有些建置只重寫該檔，一律不計入即會誤報。
  * 使用端於 e2e 啟動輔助(例如 startServersOnce 起後端之前)呼叫一次即可；本函數不建置、不改任何檔。
  *
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(undefined、null視為{}；陣列、字串、函數、類別實例、Map、已撤銷之Proxy等非一般物件，各鍵視為未給而取預設，不拋錯)，只讀其自有屬性，預設{}
  * @param {String} [opt.projRoot=process.cwd()] 輸入專案根目錄字串，預設process.cwd()
  * @param {String|Array} [opt.srcDirs=['src']] 輸入原始碼目錄字串或其陣列(相對projRoot或絕對)，預設['src']，不存在者略過
  * @param {String} [opt.distDir='dist'] 輸入建置輸出目錄字串(相對projRoot或絕對)，預設'dist'
- * @param {Array} [opt.ignore=[]] 輸入不計入之路徑樣式RegExp陣列，以「目錄參數原字串/相對路徑」(正斜線，例如'src/assets/x.png')比對；帶g或y旗標者以去除該兩旗標之複本比對(兩者會使比對自上次命中處續找而漏判)，不改動傳入之物件(含lastIndex)，預設[]
+ * @param {Array} [opt.ignore=[]] 輸入不計入之路徑樣式RegExp陣列(執行時產生或改寫於dist/之檔須列入)，以「目錄參數原字串/相對路徑」(正斜線，例如'src/assets/x.png')比對；帶g或y旗標者以去除該兩旗標之複本比對(兩者會使比對自上次命中處續找而漏判)，不改動傳入之物件(含lastIndex)，預設[]
  * @param {Function} [opt.log=console.warn] 輸入告警輸出函數，預設console.warn；傳null不印
  * @param {Boolean} [opt.debug=false] 輸入是否輸出警告布林值，須恰為true才生效；本函數各鍵無效時逕用預設，目前無會輸出警告之鍵，預設false
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數(msg, { fn, reason, key })=>{}，未給則用console.warn，預設null
@@ -61,6 +63,9 @@ function newestFile(root, rel, ignore) {
  * //startServersOnce 起後端(serve dist/)之前
  * warnDistStale({ projRoot, srcDirs: ['src'], distDir: 'dist' })
  * //dist 舊於 src 時印: [dist-stale] dist/ 舊於 src/ …(本告警不擋測試)
+ *
+ * //後端啟動時改寫 dist/index.html、執行中於 dist/uploads/ 存檔者: 兩者皆不計入
+ * warnDistStale({ projRoot, ignore: [/^dist\/index\.html$/, /^dist\/uploads\//] })
  *
  */
 function warnDistStale(opt = {}) {
