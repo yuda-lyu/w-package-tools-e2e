@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>urlMaskKit.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#BOX_PAD">BOX_PAD</a></li><li><a href="global.html#INK_PAD">INK_PAD</a></li><li><a href="global.html#WPackageToolsE2e">WPackageToolsE2e</a></li><li><a href="global.html#acceptPendingShots">acceptPendingShots</a></li><li><a href="global.html#activeBaselineCollector">activeBaselineCollector</a></li><li><a href="global.html#assertBaselineMatch">assertBaselineMatch</a></li><li><a href="global.html#assertE2eBasePort">assertE2eBasePort</a></li><li><a href="global.html#assertTextSpec">assertTextSpec</a></li><li><a href="global.html#canvasInkRects">canvasInkRects</a></li><li><a href="global.html#captureStable">captureStable</a></li><li><a href="global.html#captureStableWithBox">captureStableWithBox</a></li><li><a href="global.html#cdnMimeOf">cdnMimeOf</a></li><li><a href="global.html#cdnNativeFetch">cdnNativeFetch</a></li><li><a href="global.html#checkPortFree">checkPortFree</a></li><li><a href="global.html#chromiumLaunchArgs">chromiumLaunchArgs</a></li><li><a href="global.html#clipRect">clipRect</a></li><li><a href="global.html#collectDomText">collectDomText</a></li><li><a href="global.html#compareImageDirs">compareImageDirs</a></li><li><a href="global.html#createBaselineCollector">createBaselineCollector</a></li><li><a href="global.html#createBaselineGate">createBaselineGate</a></li><li><a href="global.html#createCdnLocal">createCdnLocal</a></li><li><a href="global.html#createDirLock">createDirLock</a></li><li><a href="global.html#createDistGuard">createDistGuard</a></li><li><a href="global.html#createE2ePortClaimer">createE2ePortClaimer</a></li><li><a href="global.html#createKnownDefect">createKnownDefect</a></li><li><a href="global.html#createServiceManager">createServiceManager</a></li><li><a href="global.html#createTempSettings">createTempSettings</a></li><li><a href="global.html#cropRegion">cropRegion</a></li><li><a href="global.html#describePortOwners">describePortOwners</a></li><li><a href="global.html#diffBaselineSnapshots">diffBaselineSnapshots</a></li><li><a href="global.html#diffCdnManifest">diffCdnManifest</a></li><li><a href="global.html#diffLinkTarget">diffLinkTarget</a></li><li><a href="global.html#findOrphanBaselines">findOrphanBaselines</a></li><li><a href="global.html#findProcessDescendants">findProcessDescendants</a></li><li><a href="global.html#genCdnManifest">genCdnManifest</a></li><li><a href="global.html#getActiveE2ePortReservation">getActiveE2ePortReservation</a></li><li><a href="global.html#getE2eMode">getE2eMode</a></li><li><a href="global.html#gridContentBox">gridContentBox</a></li><li><a href="global.html#hasArea">hasArea</a></li><li><a href="global.html#hasMaxDiffPixels">hasMaxDiffPixels</a></li><li><a href="global.html#insideEnabledCollect">insideEnabledCollect</a></li><li><a href="global.html#isChildAlive">isChildAlive</a></li><li><a href="global.html#isLinkPath">isLinkPath</a></li><li><a href="global.html#isOwnLockFile">isOwnLockFile</a></li><li><a href="global.html#isRect">isRect</a></li><li><a href="global.html#itemsUnionBox">itemsUnionBox</a></li><li><a href="global.html#judgePortOwner">judgePortOwner</a></li><li><a href="global.html#killIfSame">killIfSame</a></li><li><a href="global.html#killOwnTree">killOwnTree</a></li><li><a href="global.html#killPortListeners">killPortListeners</a></li><li><a href="global.html#launchBrowser">launchBrowser</a></li><li><a href="global.html#listDirLinks">listDirLinks</a></li><li><a href="global.html#listProcessTable">listProcessTable</a></li><li><a href="global.html#listenerPids">listenerPids</a></li><li><a href="global.html#loadCdnManifest">loadCdnManifest</a></li><li><a href="global.html#maskRegions">maskRegions</a></li><li><a href="global.html#maskUrl">maskUrl</a></li><li><a href="global.html#maskUrlText">maskUrlText</a></li><li><a href="global.html#normalizeShots">normalizeShots</a></li><li><a href="global.html#openCasePage">openCasePage</a></li><li><a href="global.html#overlayImageAt">overlayImageAt</a></li><li><a href="global.html#overlayRegions">overlayRegions</a></li><li><a href="global.html#pageHasText">pageHasText</a></li><li><a href="global.html#pidExists">pidExists</a></li><li><a href="global.html#pixelmatchOpt">pixelmatchOpt</a></li><li><a href="global.html#planE2eShards">planE2eShards</a></li><li><a href="global.html#pollUntil">pollUntil</a></li><li><a href="global.html#probeHttp">probeHttp</a></li><li><a href="global.html#probeStuckTooltip">probeStuckTooltip</a></li><li><a href="global.html#readMaxDiffPixels">readMaxDiffPixels</a></li><li><a href="global.html#readThreshold">readThreshold</a></li><li><a href="global.html#reapShardProcesses">reapShardProcesses</a></li><li><a href="global.html#registerCleanupHooks">registerCleanupHooks</a></li><li><a href="global.html#releaseHandle">releaseHandle</a></li><li><a href="global.html#releaseOwnLockFile">releaseOwnLockFile</a></li><li><a href="global.html#removeE2eInstance">removeE2eInstance</a></li><li><a href="global.html#removeOwnLockFile">removeOwnLockFile</a></li><li><a href="global.html#reserveE2ePorts">reserveE2ePorts</a></li><li><a href="global.html#resetAgGridScroll">resetAgGridScroll</a></li><li><a href="global.html#resolveE2ePort">resolveE2ePort</a></li><li><a href="global.html#resolveKeepSame">resolveKeepSame</a></li><li><a href="global.html#reviewPendingShots">reviewPendingShots</a></li><li><a href="global.html#rowBoxSel">rowBoxSel</a></li><li><a href="global.html#runBaselineCase">runBaselineCase</a></li><li><a href="global.html#runIsolatedE2e">runIsolatedE2e</a></li><li><a href="global.html#runOutsideCollector">runOutsideCollector</a></li><li><a href="global.html#runShardedE2e">runShardedE2e</a></li><li><a href="global.html#runTaggedCall">runTaggedCall</a></li><li><a href="global.html#sampleShardKnown">sampleShardKnown</a></li><li><a href="global.html#shotFrame">shotFrame</a></li><li><a href="global.html#sleepSync">sleepSync</a></li><li><a href="global.html#snapshotBaselines">snapshotBaselines</a></li><li><a href="global.html#snapshotLinkTarget">snapshotLinkTarget</a></li><li><a href="global.html#stepShots">stepShots</a></li><li><a href="global.html#toRect">toRect</a></li><li><a href="global.html#typeIntoInput">typeIntoInput</a></li><li><a href="global.html#typeIntoNthInput">typeIntoNthInput</a></li><li><a href="global.html#waitAlertGone">waitAlertGone</a></li><li><a href="global.html#waitChildExit">waitChildExit</a></li><li><a href="global.html#waitColResizeOverlay">waitColResizeOverlay</a></li><li><a href="global.html#waitDrawerReady">waitDrawerReady</a></li><li><a href="global.html#waitGridIdle">waitGridIdle</a></li><li><a href="global.html#waitInPage">waitInPage</a></li><li><a href="global.html#waitPortsFree">waitPortsFree</a></li><li><a href="global.html#waitScrollIdle">waitScrollIdle</a></li><li><a href="global.html#waitStyleSheets">waitStyleSheets</a></li><li><a href="global.html#waitUntilExist">waitUntilExist</a></li><li><a href="global.html#warnDistStale">warnDistStale</a></li><li><a href="global.html#withAlertHeld">withAlertHeld</a></li><li><a href="global.html#writeBaselineFile">writeBaselineFile</a></li><li><a href="global.html#writeBaselineIfChanged">writeBaselineIfChanged</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">urlMaskKit.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import maskDiagHttpUrl from 'wsemi/src/maskDiagHttpUrl.mjs'
+import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
+
+
+//交給使用端之網址與訊息之遮蔽(內部, 清單產生、清單檢核、本地副本與截圖前樣式表未就緒之訊息共用): 網址只留來源與路徑, 訊息另遮該網址之查詢值與密碼(只有帳號者為其帳號)
+//  樣式與秘密清單一律取自 wsemi, 本檔只決定怎麼組合
+
+
+//含查詢、片段或帳密段者才需刪減; 路徑含 @ 者(如 /npm/pkg@1.0.0/x.js)一併進入而結果不變
+let RE_EXTRA = /[?#@]/
+
+//文字內之網址(至空白、引號或角括號為止)
+let RE_URL_IN_TEXT = /(?:https?|wss?):\/\/[^\s"'&lt;>]+/gi
+
+let RE_WS = /^ws(?=s?:)/i
+
+
+/**
+ * 網址只留來源與路徑(查詢、片段與帳密段一律移除)；ws、wss 比照 http、https；沒有查詢、片段與帳密段者只經 maskDiagText，
+ * 有而無法解析者回 '(invalid-url)'，其他協定者只回協定名稱(同 wsemi maskDiagHttpUrl)
+ *
+ * @param {String} url 輸入網址字串
+ * @returns {String} 回傳可交給使用端之網址字串
+ */
+export function maskUrl(url) {
+    let u = String(url)
+    if (!RE_EXTRA.test(u)) {
+        return maskDiagText(u)
+    }
+    if (RE_WS.test(u)) {
+        return maskDiagHttpUrl(u.replace(RE_WS, 'http'), { keepPath: true }).replace(/^http/, 'ws')
+    }
+    return maskDiagHttpUrl(u, { keepPath: true })
+}
+
+
+//secretsOf, 網址之秘密清單: 全部查詢值與密碼(含各編碼變體), 不含主機、路徑與單獨之帳號; 只有帳號而沒有密碼者, 帳號即憑證(如權杖), 另列
+let secretsOf = (url) => {
+    let values = []
+    try {
+        let x = new URL(url)
+        if (x.username !== '' &amp;&amp; x.password === '') {
+            values.push(x.username) //編碼形; 解碼形由 getDiagSecrets 衍生
+        }
+    }
+    catch (err) {} //無法解析者由 getDiagSecrets 自行處置
+    return getDiagSecrets({ urls: [url], values }, { queryValues: 'all', keepHttpHost: true }).reject
+}
+
+
+/**
+ * 與某網址有關之訊息(多為底層函數所拋)：其內之網址只留來源與路徑，單獨出現之該網址之查詢值與密碼(只有帳號者為其帳號)遮蔽；主機與路徑仍可辨認
+ *
+ * @param {String} text 輸入訊息字串
+ * @param {String} [url=''] 輸入該訊息所關之網址字串，不知何者時不給，此時只處置文字內之網址與憑證樣式，預設''
+ * @returns {String} 回傳可交給使用端之訊息字串
+ */
+export function maskUrlText(text, url = '') {
+    let t = String(text).replace(RE_URL_IN_TEXT, (u) => (RE_EXTRA.test(u) ? maskUrl(u) : u))
+    return maskDiagText(t, url === '' ? [] : secretsOf(String(url)))
+}
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Jan 01 2027 10:09:30 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
